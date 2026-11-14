@@ -1,0 +1,30 @@
+plugins {
+    alias(libs.plugins.android.application)
+}
+
+android {
+    namespace 'com.ahheng.latt2d.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.ahheng.latt2d.app'
+        minSdk 22
+        targetSdk 34
+        versionName project.findProperty('version.name')
+        versionCode project.findProperty('version.code').toInteger()
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation libs.androidx.appcompat
+    implementation libs.material
+    implementation libs.hdsl
+    implementation project(":latt2d")
+    implementation project(":demo:basic")
+    implementation project(":demo:grid")
+}
