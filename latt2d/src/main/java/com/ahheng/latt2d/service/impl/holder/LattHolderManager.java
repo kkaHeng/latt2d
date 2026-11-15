@@ -130,7 +130,7 @@ public class LattHolderManager extends BaseService implements HolderManager {
                 vp.enterHolder(holder);
             }
             holder.onEnter();
-            withService(EventListenerManager.KEY, em -> em.publish(LattHolderEventListener.KEY, l -> l.onEnter(holder)));
+            withService(EventListenerManager.KEY, em -> em.fire(LattHolderEventListener.KEY, l -> l.onEnter(holder)));
         }
     }
 
@@ -145,7 +145,7 @@ public class LattHolderManager extends BaseService implements HolderManager {
                 vp.exitHolder(holder);
             }
             holder.onExit();
-            withService(EventListenerManager.KEY, em -> em.publish(LattHolderEventListener.KEY, l -> l.onExit(holder)));
+            withService(EventListenerManager.KEY, em -> em.fire(LattHolderEventListener.KEY, l -> l.onExit(holder)));
             if (dyingEnabled) {
                 // 先进濒死区
                 dyingHolders.put(id, holder);
@@ -243,7 +243,7 @@ public class LattHolderManager extends BaseService implements HolderManager {
         array.push(holder);
         holder.onRecycled();
         recycledCount++;
-        withService(EventListenerManager.KEY, em -> em.publish(LattHolderEventListener.KEY, l -> l.onRecycled(holder)));
+        withService(EventListenerManager.KEY, em -> em.fire(LattHolderEventListener.KEY, l -> l.onRecycled(holder)));
     }
 
     @Override
@@ -644,7 +644,7 @@ public class LattHolderManager extends BaseService implements HolderManager {
                     vp.exitHolder(holder);
                 }
                 holder.onExit();
-                withService(EventListenerManager.KEY, em -> em.publish(LattHolderEventListener.KEY, l -> l.onExit(holder)));
+                withService(EventListenerManager.KEY, em -> em.fire(LattHolderEventListener.KEY, l -> l.onExit(holder)));
                 recycle(holder);
             }
             enter(col, row);
@@ -790,7 +790,7 @@ public class LattHolderManager extends BaseService implements HolderManager {
         for (LongObjectMap.Iterator<BaseLattHolder> it = activeHolders.it(); it.next();) {
             BaseLattHolder h = it.value();
             h.onExit();
-            if (em != null) em.publish(LattHolderEventListener.KEY, l -> l.onExit(h));
+            if (em != null) em.fire(LattHolderEventListener.KEY, l -> l.onExit(h));
             recycle(h);
         }
         for (LongObjectMap.Iterator<BaseLattHolder> it = dyingHolders.it(); it.next();) {

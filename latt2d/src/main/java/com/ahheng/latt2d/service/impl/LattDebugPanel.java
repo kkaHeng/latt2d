@@ -15,7 +15,7 @@ import com.ahheng.latt2d.service.impl.BaseService;
 
 import java.util.Arrays;
 
-// 调试面板(主线程专用，非线程安全)
+// 调试面板
 // 统计窗口 1 秒:帧率按帧计数，准备/绘制耗时取 最近/均值/峰值
 // 面板由渲染端在绘制收尾时传入画布直接叠加绘制，自身不是视图
 public class LattDebugPanel extends BaseService implements DebugPanel, Choreographer.FrameCallback {

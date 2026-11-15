@@ -122,11 +122,11 @@ public class LattEventListenerManager extends BaseService implements EventListen
     }
 
     @Override
-    public <T extends EventListener> List<Throwable> publish(Key<T> type, ListenerAction<T> action) {
+    public <T extends EventListener> void fire(Key<T> type, ListenerAction<T> action) {
         Objects.requireNonNull(type, "事件类型不能为空");
         Objects.requireNonNull(action, "触发动作不能为空");
         EventListener[] arr = getListenerArray(type);
-        if (arr.length == 0) return null; // 0 个人在意窝
+        if (arr.length == 0) return; // 0 个人在意窝
         List<Throwable> errors = null;
         for (EventListener listener : arr) {
             try {
@@ -137,7 +137,10 @@ public class LattEventListenerManager extends BaseService implements EventListen
                 errors.add(e);
             }
         }
-        return errors;
+        if (errors == null) return;
+        for (Throwable error : errors) {
+            error.printStackTrace(); // 按序打印堆栈
+        }
     }
 
 }

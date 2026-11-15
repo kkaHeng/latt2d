@@ -14,6 +14,8 @@ import com.ahheng.latt2d.service.impl.holder.LattHolderManager;
 import com.ahheng.latt2d.util.WindowRect;
 
 // 核心调度器
+// 谷歌会把所有摸多线程的人打飞
+// 我怎么会为了错误的行为去让所有正常人支付代价？
 public class LattScheduler extends BaseService implements Scheduler {
 
     private LayoutEngine layoutEngine; // 布局引擎(软绑定)

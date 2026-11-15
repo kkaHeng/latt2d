@@ -35,6 +35,11 @@ public class LattLayoutEngine implements LayoutEngine {
     }
 
     // 同步视窗(帧间高频滚动)
+    // 检查视窗是否存在(尺寸尚未确立时为不存在)
+    private boolean hasWindow() {
+        return windowWidth > 0 && windowHeight > 0;
+    }
+
     @Override
     public boolean sync(float dx, float dy) {
         // dx/dy 单次短位移距离。为正时，内容向右/下移动，反之向左/上移动
@@ -54,7 +59,7 @@ public class LattLayoutEngine implements LayoutEngine {
             // 视窗超出数据范围，拒了
             return false;
         }
-        if (windowWidth <= 0 || windowHeight <= 0) {
+        if (!hasWindow()) {
             // 视窗不存在，拒了
             return false;
         }
@@ -275,7 +280,19 @@ public class LattLayoutEngine implements LayoutEngine {
     // 定义原点(距离无关跳转)
     @Override
     public boolean seek(int col, int row, float dx, float dy) {
-        if (isEmpty() || !checkLocationInBounds(col, row)) {
+        int leftBound = boundaryInterface.getLeftBound();
+        int topBound = boundaryInterface.getTopBound();
+        int rightBound = boundaryInterface.getRightBound();
+        int bottomBound = boundaryInterface.getBottomBound();
+        if (col > rightBound ||
+            row > bottomBound ||
+            col < leftBound ||
+            row < topBound) {
+            // 视窗超出数据范围，拒了
+            return false;
+        }
+        if (!hasWindow()) {
+            // 视窗不存在，拒了
             return false;
         }
         int lastColStart = original.colStart;
@@ -543,22 +560,6 @@ public class LattLayoutEngine implements LayoutEngine {
     @Override
     public LayoutModel getLayoutModel() {
         return output;
-    }
-
-    // 检查是否在边界内
-    @Override
-    public boolean checkLocationInBounds(int col, int row) {
-        return col >= boundaryInterface.getLeftBound() &&
-                col <= boundaryInterface.getRightBound() &&
-                row >= boundaryInterface.getTopBound() &&
-                row <= boundaryInterface.getBottomBound();
-    }
-
-    // 检查边界是否为空
-    @Override
-    public boolean isEmpty() {
-        return boundaryInterface.getLeftBound() > boundaryInterface.getRightBound()
-            || boundaryInterface.getTopBound() > boundaryInterface.getBottomBound();
     }
 
     // 检查是否触及数据边界(像素级)

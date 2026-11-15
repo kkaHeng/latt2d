@@ -27,8 +27,8 @@ public interface EventListenerManager extends Service {
     // 获取快照
     <T extends EventListener> T[] getListeners(Key<T> type);
 
-    // 发布事件
-    <T extends EventListener> List<Throwable> publish(Key<T> type, ListenerAction<T> action);
+    // 发布事件(监听者异常不打断后续，执行完毕按序打印堆栈)
+    <T extends EventListener> void fire(Key<T> type, ListenerAction<T> action);
 
     // 事件触发动作
     interface ListenerAction <T extends EventListener> extends Action<T> {}

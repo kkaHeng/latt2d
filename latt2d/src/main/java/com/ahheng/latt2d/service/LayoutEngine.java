@@ -47,12 +47,6 @@ public interface LayoutEngine extends Service {
     // 获取输出布局模型
     LayoutModel getLayoutModel();
 
-    // 检查是否在边界内
-    boolean checkLocationInBounds(int col, int row);
-
-    // 检查边界是否为空
-    boolean isEmpty();
-
     // 检查是否触及数据边界(像素级)
     boolean isAtLeftBound();
 
