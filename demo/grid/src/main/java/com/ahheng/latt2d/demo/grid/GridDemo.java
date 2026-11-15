@@ -9,17 +9,18 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextPaint;
-import android.view.Menu;
 
 import com.ahheng.hdsl.HDSL;
-import com.ahheng.latt2d.demo.DemoPage;
-import com.ahheng.latt2d.demo.menu.MenuToggle;
+import com.ahheng.latt2d.demo.UiPage;
+import com.ahheng.latt2d.demo.menu.MenuItem;
+import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
+import com.ahheng.latt2d.demo.menu.impl.Int32MenuItem;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
-import com.ahheng.latt2d.render.view.LattView;
+import com.ahheng.latt2d.render.canvas.LattView;
 
 // 表格类 Demo(LattView 版)：单元格内容为自身坐标
 // LattLayout 版实现已整体冻结，保留在本文件末尾作对照
-public class GridDemo extends DemoPage implements HDSL, UiMod {
+public class GridDemo extends UiPage implements HDSL, UiMod {
 
     // 适配器范围：-50..50（101×101）
     private static final int RANGE = 50;
@@ -38,25 +39,16 @@ public class GridDemo extends DemoPage implements HDSL, UiMod {
     private boolean verticalPhase; // false=横向拉伸列宽 true=纵向拉伸行高
     private LattView lattView; // 画布引用(供动画使用)
 
-    private final MenuToggle int32Toggle = new MenuToggle("展开/折叠 Int32", false, checked -> {
-        maxMode = checked;
-        LattView latt = lattView;
-        if (latt != null) {
-            latt.snap();
-        }
-    });
-    private boolean maxMode; // 伪无限模式开关(适配器边界动态读取)
-
-    private final MenuToggle debugToggle = new MenuToggle("调试面板", false, checked -> {
-        LattView latt = lattView;
-        if (latt != null) {
-            latt.setDebugPanelEnabled(checked);
-        }
-    });
+    private final Int32MenuItem int32MenuItem = new Int32MenuItem(-RANGE, -RANGE, RANGE, RANGE); // Int32 伪无限菜单
+    private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         setTitle("表格 Demo");
+        // 页面开头注册菜单(缓存于 UiPage，避免每次开菜单重建)
+        addMenuItem(int32MenuItem);
+        addMenuItem(debugMenuItem);
+
         setContentView(build(linear(pageLayout -> {
             pageLayout.vertical();
             pageLayout.view(LattView.class, latt -> {
@@ -69,6 +61,10 @@ public class GridDemo extends DemoPage implements HDSL, UiMod {
                 lattView.setUserWidth(50, dp2px(220), LattView.DIMEN_GRAVITY_END);
             });
         })));
+
+        // 调试面板动作注入(菜单状态翻转后应用到视图)
+        debugMenuItem.setAction(() -> lattView.setDebugPanelEnabled(debugMenuItem.isChecked()));
+        int32MenuItem.setAction(() -> lattView.snap());
 
         // 尺寸动态测试：先横向拉伸列 1，间隔后再纵向拉伸行 1
         anim.setDuration(DURATION);
@@ -95,13 +91,6 @@ public class GridDemo extends DemoPage implements HDSL, UiMod {
     }
 
     @Override
-    protected boolean onCreateOptionsMenu(Menu menu) {
-        int32Toggle.addTo(menu);
-        debugToggle.addTo(menu);
-        return true;
-    }
-
-    @Override
     protected void onDestroy() {
         animHandler.removeCallbacksAndMessages(null);
         anim.cancel();
@@ -109,27 +98,27 @@ public class GridDemo extends DemoPage implements HDSL, UiMod {
         super.onDestroy();
     }
 
-    // 坐标适配器：显示 (col, row)，范围随伪无限模式动态变化
+    // 坐标适配器：边界跟随 Int32 菜单状态，显示 (col, row)
     private class Adapter extends LattView.Adapter {
 
         @Override
         public int getLeftBound() {
-            return maxMode ? MIN_INT : -RANGE;
+            return int32MenuItem.getLeftBound();
         }
 
         @Override
         public int getTopBound() {
-            return maxMode ? MIN_INT : -RANGE;
+            return int32MenuItem.getTopBound();
         }
 
         @Override
         public int getRightBound() {
-            return maxMode ? MAX_INT : RANGE;
+            return int32MenuItem.getRightBound();
         }
 
         @Override
         public int getBottomBound() {
-            return maxMode ? MAX_INT : RANGE;
+            return int32MenuItem.getBottomBound();
         }
 
         @Override

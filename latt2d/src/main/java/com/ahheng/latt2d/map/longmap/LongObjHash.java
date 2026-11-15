@@ -76,7 +76,8 @@ public class LongObjHash <T> implements LongObjectMap<T> {
         lastSlot = slot;
         lastValid = true;
         if (count + deadCount > threshold) {
-            resize(keys.length << 1);
+            // 存活元素不过半:原地重排清墓碑不扩容，避免删除后的下一次 put 翻倍到极低占用率
+            resize(count > (keys.length >> 1) ? keys.length << 1 : keys.length);
         }
     }
 

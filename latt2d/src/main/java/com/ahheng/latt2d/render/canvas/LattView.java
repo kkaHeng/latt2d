@@ -1,4 +1,4 @@
-package com.ahheng.latt2d.render.view;
+package com.ahheng.latt2d.render.canvas;
 
 import android.content.Context;
 import android.graphics.Canvas;
@@ -10,9 +10,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 
 import com.ahheng.latt2d.LayoutModel;
-import com.ahheng.latt2d.map.intmap.IntIntMap;
-import com.ahheng.latt2d.map.longmap.LongObjectMap;
-import com.ahheng.latt2d.map.longqueue.LongQueue;
+import com.ahheng.latt2d.render.AndroidViewRenderer;
 import com.ahheng.latt2d.service.DebugPanel;
 import com.ahheng.latt2d.service.EventListenerManager;
 import com.ahheng.latt2d.service.HolderManager;
@@ -26,34 +24,23 @@ import com.ahheng.latt2d.service.Viewport;
 import com.ahheng.latt2d.service.impl.LattDebugPanel;
 import com.ahheng.latt2d.service.impl.LattScheduler;
 import com.ahheng.latt2d.service.impl.LattUserInputHandler;
-import com.ahheng.latt2d.service.impl.event.LattHolderEventListener;
 import com.ahheng.latt2d.service.impl.holder.BaseLattAdapter;
 import com.ahheng.latt2d.service.impl.holder.BaseLattHolder;
 
-import java.util.ArrayDeque;
 
 // 单元格画布
-// 非线程安全:所有公开方法必须在主线程调用(同步串行是 UI 系统的通用常识，不提供任何同步保障)
-// 与 LattLayout 的区别:单元格不挂载为子视图，排版后由 onDraw 遍历布局模型调度绘制，
-// float 坐标直传画布不做取整，单元格默认拒绝测量(直接使用提供的尺寸参数)
-public class LattView extends View {
-
-    public static final int DIMEN_GRAVITY_CENTER = LayoutEngine.DIMEN_GRAVITY_CENTER; // 居中对齐
-    public static final int DIMEN_GRAVITY_START = LayoutEngine.DIMEN_GRAVITY_START; // 左/上对齐
-    public static final int DIMEN_GRAVITY_END = LayoutEngine.DIMEN_GRAVITY_END; // 右/下对齐
-
-    public static final int MEASURE_MODE_NONE = LayoutEngine.MEASURE_MODE_NONE; // 不测量
-    public static final int MEASURE_MODE_WIDTH = LayoutEngine.MEASURE_MODE_WIDTH; // 测量宽度，高度走默认值
-    public static final int MEASURE_MODE_HEIGHT = LayoutEngine.MEASURE_MODE_HEIGHT; // 测量高度，宽度走默认值
+// 不需要线程安全
+public class LattView extends View implements AndroidViewRenderer {
 
     private Scheduler scheduler; // 核心调度器
     private UserInputHandler userInputHandler; // 用户输入处理器
     private Recorder recorder; // 布局事务记录器
-    private LattDebugPanel debugPanel; // 调试面板
+    private LattDebugPanel debugPanel; // 调试面板(仅调试期间存在实例)
     private boolean debugEnabled; // 调试面板开关
     private long prepStart; // 事务计时起点
     private boolean frameScheduled; // 帧回调是否已挂载
     private final Choreographer choreographer = Choreographer.getInstance(); // 帧回调驱动器
+    private boolean requestLayout; // 在事务期间请求布局
 
     private boolean firstStart = true; // 是否首次启动
     private boolean seekEnabled; // 距离无关跳转
@@ -63,8 +50,6 @@ public class LattView extends View {
     private float seekDy; // 冷启动垂直像素偏移
 
     private LattHolder touchTarget; // 触摸命中的单元格
-    private final int[] touchTargetPos = new int[2]; // 命中单元格的锚点
-    private final float[] touchTargetLoc = new float[2]; // 命中单元格的内容坐标
     private float touchDownX; // 按下横坐标
     private float touchDownY; // 按下纵坐标
     private boolean isClickCandidate; // 是否为点击候选
@@ -115,7 +100,7 @@ public class LattView extends View {
         @Override
         public void onStartLayout(Recorder recorder) {
             // 最外层事务开始，记录准备耗时起点
-            if (recorder.getCurrentDepth() == 1) {
+            if (debugPanel != null && recorder.getCurrentDepth() == 1) {
                 prepStart = System.nanoTime();
             }
         }
@@ -127,16 +112,21 @@ public class LattView extends View {
             }
             LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
             if (le != null) layout(le.getLayoutModel());
-            // 准备耗时结算(含画布排版与失效调度)
-            if (prepStart != 0) {
-                debugPanel.notePrepTime(System.nanoTime() - prepStart);
-                prepStart = 0;
+            if (requestLayout) {
+                requestLayout = false;
+                requestLayout();
+            } else {
+                invalidate(); // 数据与位置已就绪，重绘
             }
-            invalidate(); // 数据与位置已就绪，重绘
             HolderManager hm = getServiceManager().get(HolderManager.KEY);
             if (hm != null && hm.hasPrefetchPending()) {
                 // 预取区在运行
                 postFrame();
+            }
+            // 准备耗时结算(含画布排版与失效调度)
+            if (debugPanel != null && prepStart != 0) {
+                debugPanel.notePrepTime(System.nanoTime() - prepStart);
+                prepStart = 0;
             }
         }
     };
@@ -171,8 +161,6 @@ public class LattView extends View {
         getServiceManager().register(Viewport.KEY, viewport);
         userInputHandler = new LattUserInputHandler(context);
         getServiceManager().register(UserInputHandler.KEY, userInputHandler);
-        debugPanel = new LattDebugPanel(context);
-        getServiceManager().register(DebugPanel.KEY, debugPanel);
         getServiceManager().get(EventListenerManager.KEY).subscribe(Recorder.LayoutEventListener.KEY, layoutEventListener);
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         setClickable(true); // 画布端自行消费触摸
@@ -199,7 +187,7 @@ public class LattView extends View {
         }
     }
 
-    // 视窗排版(float 坐标直传，不做取整)
+    // 视窗排版
     private void layout(LayoutModel model) {
         SizeManager sm = getServiceManager().get(SizeManager.KEY);
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
@@ -228,16 +216,17 @@ public class LattView extends View {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        // 遍历布局模型调度绘制(不遍历活跃区本身)
+        // 遍历布局模型调度绘制
         SizeManager sm = getServiceManager().get(SizeManager.KEY);
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
         if (sm == null || hm == null) return;
         LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
         LayoutModel model = le != null ? le.getLayoutModel() : null;
         if (model == null) return;
-        debugPanel.onPreDraw();
-        // 视窗级裁剪:非调试模式裁剪到视窗范围，避免画进内边距区域(调试模式放开，便于观察越界)
-        if (!debugEnabled) {
+        if (debugPanel != null) {
+            debugPanel.onPreDraw();
+        } else {
+            // 非调试期间裁剪视窗，避免画进内边距区域
             canvas.clipRect(scheduler.getWindowLeft(), scheduler.getWindowTop(),
                     scheduler.getWindowLeft() + scheduler.getWindowWidth(),
                     scheduler.getWindowTop() + scheduler.getWindowHeight());
@@ -254,12 +243,11 @@ public class LattView extends View {
                 if (holder != null) {
                     LattHolder lattHolder = (LattHolder) holder;
                     if (lattHolder.unboundedDrawing) {
-                        // 申请了不限制绘制范围:平移直绘，无局部裁剪
+                        // 申请了不限制绘制范围
                         canvas.translate(x, y);
                         lattHolder.draw(canvas, width, height);
                         canvas.translate(-x, -y);
                     } else {
-                        // 默认:局部裁剪到单元格自身范围(裁剪无逆向，经画板保存与恢复撤销；偏移仍走逆向)
                         int saveCount = canvas.save();
                         canvas.clipRect(x, y, x + width, y + height);
                         canvas.translate(x, y);
@@ -276,10 +264,9 @@ public class LattView extends View {
             if (col == model.colEnd) break;
             col++;
         }
-        debugPanel.onPostDraw(canvas);
+        if (debugPanel != null) debugPanel.onPostDraw(canvas);
     }
 
-    // 触摸事件:命中单元格则转发给单元格，同时处理点击/长按/滚动判定
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (scheduler.isEmpty()) {
@@ -293,7 +280,7 @@ public class LattView extends View {
             disallowIntercept = false;
             userInputHandler.requestDisallowInterceptTouchEvent(false);
 
-            touchTarget = findHolderAt(event.getX(), event.getY(), touchTargetPos, touchTargetLoc);
+            touchTarget = findHolderAt(event.getX(), event.getY());
 
             if (touchTarget != null) {
                 MotionEvent holderEvent = toHolderEvent(event);
@@ -353,8 +340,8 @@ public class LattView extends View {
         return true;
     }
 
-    // 查找视图坐标命中的单元格，同时输出锚点与内容坐标
-    private LattHolder findHolderAt(float viewX, float viewY, int[] outPos, float[] outLoc) {
+    // 查找视图坐标命中的单元格
+    private LattHolder findHolderAt(float viewX, float viewY) {
         SizeManager sm = getServiceManager().get(SizeManager.KEY);
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
         LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
@@ -370,15 +357,6 @@ public class LattView extends View {
             while (row <= model.rowEnd) {
                 int height = sm.getRowHeight(row);
                 if (viewX >= x && viewX < x + width && viewY >= y && viewY < y + height) {
-                    if (outPos != null) {
-                        outPos[0] = col;
-                        outPos[1] = row;
-                    }
-                    if (outLoc != null) {
-                        // 转回内容坐标，兼容触摸事件转换
-                        outLoc[0] = x - getPaddingLeft();
-                        outLoc[1] = y - getPaddingTop();
-                    }
                     return (LattHolder) hm.getActiveHolder(col, row);
                 }
                 y += height;
@@ -392,22 +370,16 @@ public class LattView extends View {
         return null;
     }
 
-    // 视图事件坐标转换为单元格本地坐标
+    // 视图事件坐标转换为单元格本地坐标(直接使用布局结果，与绘制平移同源)
     private MotionEvent toHolderEvent(MotionEvent viewEvent) {
         MotionEvent holderEvent = MotionEvent.obtain(viewEvent);
-        float offsetX = getPaddingLeft() + touchTargetLoc[0];
-        float offsetY = getPaddingTop() + touchTargetLoc[1];
-        holderEvent.offsetLocation(-offsetX, -offsetY);
+        holderEvent.offsetLocation(-touchTarget.getLeft(), -touchTarget.getTop());
         return holderEvent;
     }
 
     // 重置触摸目标与坐标缓存
     private void resetTouchTarget() {
         touchTarget = null;
-        touchTargetPos[0] = 0;
-        touchTargetPos[1] = 0;
-        touchTargetLoc[0] = 0;
-        touchTargetLoc[1] = 0;
     }
 
     // 移除待触发的长按回调
@@ -431,14 +403,31 @@ public class LattView extends View {
         updateBounds();
     }
 
+    // 事务期间挂起布局请求，闭合后统一执行
+    @Override
+    public void requestLayout() {
+        if (recorder != null && recorder.getCurrentDepth() != 0) {
+            requestLayout = true;
+            return;
+        }
+        super.requestLayout();
+    }
+
     // 更新视窗范围
     private void updateBounds() {
         scheduler.setWindowRect(getPaddingLeft(), getPaddingTop(), getWidth() - getPaddingRight(), getHeight() - getPaddingBottom());
     }
 
     // 获取服务管理器
+    @Override
     public ServiceManager getServiceManager() {
     	return scheduler.getServiceManager();
+    }
+
+    // 获取核心调度器
+    @Override
+    public Scheduler getScheduler() {
+        return scheduler;
     }
 
     // 获取适配器
@@ -448,12 +437,15 @@ public class LattView extends View {
 
     // 设置适配器
     public void setAdapter(Adapter adapter) {
+        if (recorder != null && !recorder.isFullyClosed()) {
+            throw new IllegalStateException("不能在布局过程中修改适配器");
+        }
         cancelUserInput();
         resetTouchTarget();
     	scheduler.setAdapter(adapter);
         firstStart = true;
         seekEnabled = false;
-        invalidate();
+        requestLayout();
     }
 
     // 父容器拦截开关(View 未声明此方法，仅供 Holder 与外部调用透传输入处理器)
@@ -462,359 +454,29 @@ public class LattView extends View {
         userInputHandler.requestDisallowInterceptTouchEvent(disallowIntercept);
     }
 
-    // 设置用户列宽(最高权威，立即生效)
-    public void setUserWidth(int col, int width, int gravity) {
-        scheduler.setUserWidth(col, width, gravity);
-    }
-
-    // 设置用户行高(最高权威，立即生效)
-    public void setUserHeight(int row, int height, int gravity) {
-        scheduler.setUserHeight(row, height, gravity);
-    }
-
-    // 删除用户列宽记录(回退测量/默认值)
-    public void deleteUserWidth(int col, int gravity) {
-        getServiceManager().withService(SizeManager.KEY, sm -> sm.deleteUserWidth(col, gravity));
-    }
-
-    // 删除用户行高记录(回退测量/默认值)
-    public void deleteUserHeight(int row, int gravity) {
-        getServiceManager().withService(SizeManager.KEY, sm -> sm.deleteUserHeight(row, gravity));
-    }
-
-    // 设置默认列宽
-    public void setDefaultWidth(int width) {
-        scheduler.setDefaultWidth(width);
-    }
-
-    // 设置默认行高
-    public void setDefaultHeight(int height) {
-        scheduler.setDefaultHeight(height);
-    }
-
-    // 更新单元格(数据变化)
-    public void update(int col, int row) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.update(col, row));
-    }
-
-    // 更新矩形范围(闭区间，数据变化)
-    public void updateRange(int colStart, int rowStart, int colEnd, int rowEnd) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.updateRange(colStart, rowStart, colEnd, rowEnd));
-    }
-
-    // 更新整列(数据变化)
-    public void updateColumn(int col) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.updateColumn(col));
-    }
-
-    // 更新整行(数据变化)
-    public void updateRow(int row) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.updateRow(row));
-    }
-
-    // 更新全部数据(所有缓存实例重绑，测量记录全部失效)
-    public void updateAll() {
-        getServiceManager().withService(SizeManager.KEY, SizeManager::clearMeasured);
-        getServiceManager().withService(HolderManager.KEY, HolderManager::recycleData);
-        LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-        if (le == null) return;
-        LayoutModel model = le.getLayoutModel();
-        scheduler.seek(model.colStart, model.rowStart, model.offsetX, model.offsetY);
-    }
-
-    // 濒死区开关
-    public void setDyingEnabled(boolean enabled) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.setDyingEnabled(enabled));
-    }
-
-    // 预取区开关
-    public void setPrefetchEnabled(boolean enabled) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.setPrefetchEnabled(enabled));
-    }
-
-    // 设置濒死区扩展范围
-    public void setDyingExpand(int expand) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.setDyingExpand(expand));
-    }
-
-    // 设置预取区扩展范围
-    public void setPrefetchExpand(int expand) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.setPrefetchExpand(expand));
-    }
-
-    // 设置每帧预取数量上限
-    public void setPrefetchPerFrame(int count) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.setPrefetchPerFrame(count));
-    }
-
-    // 调试面板开关
+    // 调试面板开关(面板仅调试期间存在实例)
     public void setDebugPanelEnabled(boolean enabled) {
-        debugEnabled = enabled;
         if (enabled) {
+            if (debugPanel == null) {
+                debugPanel = new LattDebugPanel(getContext());
+                debugPanel.setRedrawAction(this::invalidate);
+                getServiceManager().register(DebugPanel.KEY, debugPanel);
+            }
             debugPanel.start();
         } else {
-            debugPanel.end();
+            if (debugPanel != null) {
+                debugPanel.end();
+                getServiceManager().unregister(DebugPanel.KEY);
+                debugPanel = null;
+            }
         }
+        debugEnabled = enabled;
         invalidate(); // 主动重绘一次，开关立即生效
     }
 
     // 是否启用调试面板
     public boolean isDebugPanelEnabled() {
         return debugEnabled;
-    }
-
-    // 获取事件管理器
-    public EventListenerManager getEventListenerManager() {
-        return getServiceManager().get(EventListenerManager.KEY);
-    }
-
-    // 添加单元格事件监听器
-    public void addLattHolderEventListener(LattHolderEventListener listener) {
-        getServiceManager().withService(EventListenerManager.KEY, em -> em.subscribe(LattHolderEventListener.KEY, listener));
-    }
-
-    // 移除单元格事件监听器
-    public void removeLattHolderEventListener(LattHolderEventListener listener) {
-        getServiceManager().withService(EventListenerManager.KEY, em -> em.unsubscribe(LattHolderEventListener.KEY, listener));
-    }
-
-    // 获取指定坐标的活跃单元格
-    public BaseLattHolder getActiveHolder(int col, int row) {
-        return getHolderManager().getActiveHolder(col, row);
-    }
-
-    // 获取活跃单元格数量
-    public int getActiveCount() {
-        return getHolderManager().getActiveCount();
-    }
-
-    // 获取濒死单元格数量
-    public int getDyingCount() {
-        return getHolderManager().getDyingCount();
-    }
-
-    // 获取预取单元格数量
-    public int getPrefetchCount() {
-        return getHolderManager().getPrefetchCount();
-    }
-
-    // 获取回收池单元格数量
-    public int getRecycledCount() {
-        return getHolderManager().getRecycledCount();
-    }
-
-    // 获取预取队列历史峰值
-    public int getPrefetchQueuePeak() {
-        return getHolderManager().getPrefetchQueuePeak();
-    }
-
-    // 获取濒死区保留范围
-    public int getDyingLeft() {
-        return getHolderManager().getDyingLeft();
-    }
-
-    public int getDyingTop() {
-        return getHolderManager().getDyingTop();
-    }
-
-    public int getDyingRight() {
-        return getHolderManager().getDyingRight();
-    }
-
-    public int getDyingBottom() {
-        return getHolderManager().getDyingBottom();
-    }
-
-    // 获取预取区范围
-    public int getPrefetchLeft() {
-        return getHolderManager().getPrefetchLeft();
-    }
-
-    public int getPrefetchTop() {
-        return getHolderManager().getPrefetchTop();
-    }
-
-    public int getPrefetchRight() {
-        return getHolderManager().getPrefetchRight();
-    }
-
-    public int getPrefetchBottom() {
-        return getHolderManager().getPrefetchBottom();
-    }
-
-    // 获取刷新范围(视窗/濒死/预取的最大包围盒)
-    public int getRefreshLeft() {
-        return getHolderManager().getRefreshLeft();
-    }
-
-    public int getRefreshTop() {
-        return getHolderManager().getRefreshTop();
-    }
-
-    public int getRefreshRight() {
-        return getHolderManager().getRefreshRight();
-    }
-
-    public int getRefreshBottom() {
-        return getHolderManager().getRefreshBottom();
-    }
-
-    // 获取生效列宽
-    public int getColWidth(int col) {
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        return sm != null ? sm.getColWidth(col) : 0;
-    }
-
-    // 获取生效行高
-    public int getRowHeight(int row) {
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        return sm != null ? sm.getRowHeight(row) : 0;
-    }
-
-    // 获取默认列宽
-    public int getDefaultWidth() {
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        return sm != null ? sm.getDefaultWidth() : 0;
-    }
-
-    // 获取默认行高
-    public int getDefaultHeight() {
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        return sm != null ? sm.getDefaultHeight() : 0;
-    }
-
-    // 获取指定列的测量模式
-    public int getColMeasureMode(int col) {
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        return sm != null ? sm.getColMeasureMode(col) : MEASURE_MODE_NONE;
-    }
-
-    // 获取指定行的测量模式
-    public int getRowMeasureMode(int row) {
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        return sm != null ? sm.getRowMeasureMode(row) : MEASURE_MODE_NONE;
-    }
-
-    // 获取原始输出模型(引擎内部引用，外部修改会直接污染引擎状态，谨慎使用)
-    public LayoutModel getOriginalLayoutModel() {
-        LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-        return le != null ? le.getLayoutModel() : null;
-    }
-
-    // 获取输出模型的副本(推荐读取方式)
-    public LayoutModel getLayoutModel() {
-        return getOriginalLayoutModel().newInstance();
-    }
-
-    // 是否触及数据左边界(像素级)
-    public boolean isAtLeftBound() {
-        LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-        return le != null && le.isAtLeftBound();
-    }
-
-    // 是否触及数据上边界(像素级)
-    public boolean isAtTopBound() {
-        LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-        return le != null && le.isAtTopBound();
-    }
-
-    // 是否触及数据右边界(像素级)
-    public boolean isAtRightBound() {
-        LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-        return le != null && le.isAtRightBound();
-    }
-
-    // 是否触及数据下边界(像素级)
-    public boolean isAtBottomBound() {
-        LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-        return le != null && le.isAtBottomBound();
-    }
-
-    // 替换活跃单元格容器(数据迁移到新容器)
-    public void setActiveHolders(LongObjectMap<BaseLattHolder> map) {
-        getHolderManager().setActiveHolders(map);
-    }
-
-    // 替换濒死单元格容器(数据迁移到新容器)
-    public void setDyingHolders(LongObjectMap<BaseLattHolder> map) {
-        getHolderManager().setDyingHolders(map);
-    }
-
-    // 替换预取单元格容器(数据迁移到新容器)
-    public void setPrefetchHolders(LongObjectMap<BaseLattHolder> map) {
-        getHolderManager().setPrefetchHolders(map);
-    }
-
-    // 替换预取队列(迁移未消费坐标)
-    public void setPrefetchQueue(LongQueue queue) {
-        getHolderManager().setPrefetchQueue(queue);
-    }
-
-    // 替换单元格回收池(迁移已回收实例)
-    public void setRecycledHolders(LongObjectMap<ArrayDeque<BaseLattHolder>> map) {
-        getHolderManager().setRecycledHolders(map);
-    }
-
-    // 替换用户列宽表(数据迁移到新容器)
-    public void setUserWidths(IntIntMap map) {
-        getServiceManager().withService(SizeManager.KEY, sm -> sm.setUserWidths(map));
-    }
-
-    // 替换用户行高表(数据迁移到新容器)
-    public void setUserHeights(IntIntMap map) {
-        getServiceManager().withService(SizeManager.KEY, sm -> sm.setUserHeights(map));
-    }
-
-    // 替换测量列宽表(数据迁移到新容器)
-    public void setMeasuredWidths(IntIntMap map) {
-        getServiceManager().withService(SizeManager.KEY, sm -> sm.setMeasuredWidths(map));
-    }
-
-    // 替换测量行高表(数据迁移到新容器)
-    public void setMeasuredHeights(IntIntMap map) {
-        getServiceManager().withService(SizeManager.KEY, sm -> sm.setMeasuredHeights(map));
-    }
-
-    // 获取单元格管理器
-    private HolderManager getHolderManager() {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        if (hm == null) {
-            throw new IllegalStateException("单元格管理器未就绪");
-        }
-        return hm;
-    }
-
-    // 设置水平滚动开关
-    public void setHorizontalScrollEnabled(boolean enabled) {
-        getServiceManager().withService(LayoutEngine.KEY, le -> le.setHorizontalScrollEnabled(enabled));
-    }
-
-    // 设置垂直滚动开关
-    public void setVerticalScrollEnabled(boolean enabled) {
-        getServiceManager().withService(LayoutEngine.KEY, le -> le.setVerticalScrollEnabled(enabled));
-    }
-
-    // 是否允许水平滚动
-    public boolean isHorizontalScrollEnabled() {
-        LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-        return le == null || le.isHorizontalScrollEnabled();
-    }
-
-    // 是否允许垂直滚动
-    public boolean isVerticalScrollEnabled() {
-        LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-        return le == null || le.isVerticalScrollEnabled();
-    }
-
-    // 获取测量模式
-    public int getMeasureMode() {
-    	LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-        return le != null ? le.getMeasureMode() : MEASURE_MODE_NONE;
-    }
-
-    // 设置测量模式
-    public void setMeasureMode(int mode) {
-    	scheduler.setMeasureMode(mode);
     }
 
     // 距离无关跳转(冷启动)
@@ -824,6 +486,7 @@ public class LattView extends View {
 
     // 距离无关跳转(冷启动，可携带初始像素偏移)
     public void seek(int col, int row, float dx, float dy) {
+        firstStart = false;
     	seekEnabled = true;
         seekCol = col;
         seekRow = row;
@@ -834,8 +497,10 @@ public class LattView extends View {
 
     // 将视窗吸附回数据边界内
     public void snap() {
+        firstStart = false;
         cancelAnimator();
         scheduler.snap();
+        requestLayout();
     }
 
     @Override
@@ -845,28 +510,9 @@ public class LattView extends View {
         }
     }
 
-    // 检查数据边界是否为空
-    public boolean isEmpty() {
-    	return scheduler.isEmpty();
-    }
-
-    // 停止动画(如惯性滚动动画)
-    public void cancelAnimator() {
-        userInputHandler.cancelAnimator();
-    }
-
-    // 取消一切正在进行的输入操作(包括惯性滚动与交互状态)
-    public void cancelUserInput() {
-        userInputHandler.cancel();
-    }
-
-    // 是否正在与视图交互(触摸中)
-    public boolean isInteracting() {
-        return userInputHandler.isInteracting();
-    }
-
-    // 挂载帧回调(已在帧队列中则跳过)
+    // 挂载帧回调(未附加窗口或已在帧队列中则跳过)
     private void postFrame() {
+        if (!isAttachedToWindow()) return;
         if (!frameScheduled) {
             frameScheduled = true;
             choreographer.postFrameCallback(frameCallback);
@@ -889,7 +535,7 @@ public class LattView extends View {
             // 预取区在运行
             postFrame();
         }
-        if (debugEnabled) {
+        if (debugPanel != null) {
             debugPanel.start();
         }
     }
@@ -900,7 +546,7 @@ public class LattView extends View {
         cancelFrame();
         removeLongPress();
         resetTouchTarget();
-        debugPanel.end();
+        if (debugPanel != null) debugPanel.end();
         cancelUserInput();
     }
 
@@ -911,11 +557,11 @@ public class LattView extends View {
         public boolean unboundedDrawing; // 请求不限制自己的绘制范围(true 时 LattView 不裁剪该单元格)
 
         // 绑定宿主视图
-        void bind(LattView view) {
+        private void bind(LattView view) {
             this.view = view;
         }
 
-        // 拒绝测量，直接使用提供的尺寸参数
+        // 默认拒绝测量，直接使用提供的尺寸参数
         @Override
         public void onMeasure(boolean hasFixedWidth, boolean hasFixedHeight, int width, int height) {
             setMeasuredDimension(width, height);
@@ -941,7 +587,7 @@ public class LattView extends View {
         }
 
         // 请求重绘
-        public void postInvalidate() {
+        public void invalidate() {
             if (view == null) {
                 throw new IllegalStateException("单元格不在宿主视图内，无法请求重绘");
             }

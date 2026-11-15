@@ -5,7 +5,6 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Menu;
-import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
@@ -16,17 +15,24 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 
 import com.ahheng.hdsl.HDSL;
+import com.ahheng.latt2d.demo.menu.MenuItem;
+import com.ahheng.latt2d.map.intmap.IntObjHash;
+import com.ahheng.latt2d.map.intmap.IntObjectMap;
 
-// Demo 代理宿主：清单唯一注册的 Activity，反射创建 Demo 页并转发生命周期
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+
+// UI 页面代理宿主
 public class ProxyActivity extends AppCompatActivity implements HDSL {
 
     public static final String EXTRA_PAGE = "demo_page_class";
-// Demo 代理宿主：清单唯一注册的 Demo Activity，反射创建 Demo 页并转发生命周期
-    private DemoPage page; // 当前 Demo 页
-    private LinearLayout contentLayout;
 
-    // 构建 Demo 页启动 Intent（外部导航统一入口）
-    public static Intent createIntent(Context context, Class<? extends DemoPage> pageClass) {
+    private UiPage page;
+    private LinearLayout contentLayout;
+    private IntObjectMap<MenuItem> menus = new IntObjHash<>();
+
+    // 构建 UI 页启动 Intent
+    public static Intent createIntent(Context context, Class<? extends UiPage> pageClass) {
         return new Intent(context, ProxyActivity.class)
                 .putExtra(EXTRA_PAGE, pageClass.getName());
     }
@@ -41,14 +47,11 @@ public class ProxyActivity extends AppCompatActivity implements HDSL {
         page.onCreate(savedInstanceState);
     }
 
-    // 工具栏布局：Toolbar + 内容容器
+    // 页面布局
     private LinearLayout buildToolbarLayout() {
         Toolbar toolbar = new Toolbar(this);
         setSupportActionBar(toolbar);
-        // 非根页面显示左上角关闭按钮
-        if (getIntent().hasExtra(EXTRA_PAGE)) {
-            getSupportActionBar().setDisplayHomeAsUpEnabled(true);
-        }
+        getSupportActionBar().setDisplayHomeAsUpEnabled(true);
         return build(linear((contentLayout = new LinearLayout(this)),l -> l
                 .vertical()
                 .view(toolbar, -1, new LinearLayout.LayoutParams(-1, -2))));
@@ -64,24 +67,24 @@ public class ProxyActivity extends AppCompatActivity implements HDSL {
         contentLayout.addView(view);
     }
 
-    // 反射创建 Demo 页（默认构造器）
-    private DemoPage createPage() {
+    // 反射创建 UI 页
+    private UiPage createPage() {
         String pageClass = getIntent().getStringExtra(EXTRA_PAGE);
         if (TextUtils.isEmpty(pageClass)) {
             throw new IllegalArgumentException("页面类名不能是空的");
         }
         try {
             Class<?> clazz = Class.forName(pageClass);
-            if (!DemoPage.class.isAssignableFrom(clazz)) {
-                throw new IllegalArgumentException("页面类必须继承自 DemoPage: " + clazz);
+            if (!UiPage.class.isAssignableFrom(clazz)) {
+                throw new IllegalArgumentException("页面类必须继承自 UiPage: " + clazz);
             }
-            return (DemoPage) clazz.getDeclaredConstructor().newInstance();
+            return (UiPage) clazz.getDeclaredConstructor().newInstance();
         } catch (Exception e) {
             throw new IllegalArgumentException("页面加载失败: " + pageClass, e);
         }
     }
 
-    // ========== 生命周期转发 ==========
+    // 生命周期
 
     @Override
     protected void onStart() {
@@ -126,17 +129,37 @@ public class ProxyActivity extends AppCompatActivity implements HDSL {
 
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
-        return page != null && page.onCreateOptionsMenu(menu) || super.onCreateOptionsMenu(menu);
+        List<MenuItem> items = page != null ? page.getMenuItems() : null;
+        if (items != null) {
+            menus.clear(); // 重建时清空旧注册
+            AtomicInteger ids = new AtomicInteger(1); // 单 Activity 内不重复
+            for (MenuItem item : items) {
+                android.view.MenuItem view = menu.add(0, ids.getAndIncrement(), 0, item.getName());
+                if (item.isCheckMode()) {
+                    view.setCheckable(true);
+                    view.setChecked(item.isChecked()); // 同步菜单项的既有状态
+                }
+                menus.put(view.getItemId(), item);
+            }
+            return true;
+        }
+        return page != null || super.onCreateOptionsMenu(menu);
     }
 
     @Override
-    public boolean onOptionsItemSelected(@NonNull MenuItem item) {
+    public boolean onOptionsItemSelected(@NonNull android.view.MenuItem item) {
         // 左上角关闭按钮
         if (item.getItemId() == android.R.id.home) {
             onBackPressed();
             return true;
         }
-        return page != null && page.onOptionsItemSelected(item) || super.onOptionsItemSelected(item);
+        MenuItem menuItem = menus.get(item.getItemId());
+        if (menuItem != null) {
+            menuItem.run();                            // 菜单内部翻转自身状态并执行动作
+            item.setChecked(menuItem.isChecked());     // 同步 Android 勾选显示
+            return true;
+        }
+        return super.onOptionsItemSelected(item);
     }
 
 }

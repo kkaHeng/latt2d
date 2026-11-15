@@ -5,9 +5,9 @@ public class DemoInfo {
 
     private final String title; // 标题
     private final String description; // 描述
-    private final Class<? extends DemoPage> pageClass; // 目标页
+    private final Class<? extends UiPage> pageClass; // 目标页
 
-    public DemoInfo(String title, String description, Class<? extends DemoPage> pageClass) {
+    public DemoInfo(String title, String description, Class<? extends UiPage> pageClass) {
         this.title = title;
         this.description = description;
         this.pageClass = pageClass;
@@ -21,7 +21,7 @@ public class DemoInfo {
         return description;
     }
 
-    public Class<? extends DemoPage> getPageClass() {
+    public Class<? extends UiPage> getPageClass() {
         return pageClass;
     }
 
