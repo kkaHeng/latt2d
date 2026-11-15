@@ -18,7 +18,9 @@ public class FakeTextView {
     private final float[] measured = new float[1]; // breakText 测量输出(复用)
     private int[] segmentStart = new int[16]; // 换行段起点(容量翻倍复用)
     private int[] segmentLen = new int[16]; // 换行段长度
+    private float[] segmentWidth = new float[16]; // 换行段像素宽(居中换算用)
     private int segmentCount; // 换行段数
+    private boolean centered; // 是否水平居中
     private int paddingH; // 水平内边距
     private int paddingV; // 垂直内边距
     private int measuredWidth; // 测量宽
@@ -69,6 +71,16 @@ public class FakeTextView {
         showBorder = show;
     }
 
+    // 设置文本水平居中
+    public void setCentered(boolean centered) {
+        this.centered = centered;
+    }
+
+    // 设置边框颜色
+    public void setBorderColor(int color) {
+        borderPaint.setColor(color);
+    }
+
     // 模拟 TextView 的测量行为:确定性采用给定值，探测性测量文本内容；全程零分配(段数组容量翻倍除外)
     public void measure(boolean hasFixedWidth, boolean hasFixedHeight, int width, int height) {
         int w = hasFixedWidth ? width : measureNaturalWidth();
@@ -103,12 +115,14 @@ public class FakeTextView {
                     if (segmentCount == segmentStart.length) {
                         segmentStart = Arrays.copyOf(segmentStart, segmentCount * 2);
                         segmentLen = Arrays.copyOf(segmentLen, segmentCount * 2);
+                        segmentWidth = Arrays.copyOf(segmentWidth, segmentCount * 2);
                     }
                     int avail = textPaint.breakText(chars, segStart, i - segStart, contentWidth, measured);
                     int end = segStart + avail;
                     if (end == segStart) end = i; // 至少推进一个字符(防死循环)
                     segmentStart[segmentCount] = segStart;
                     segmentLen[segmentCount] = end - segStart;
+                    segmentWidth[segmentCount] = textPaint.measureText(chars, segStart, end - segStart);
                     segmentCount++;
                     segStart = end;
                     if (segStart >= i) break;
@@ -127,7 +141,8 @@ public class FakeTextView {
         float lineHeight = textPaint.getFontSpacing();
         float base = paddingV + (height - paddingV * 2 - segmentCount * lineHeight) / 2f - textPaint.ascent();
         for (int i = 0; i < segmentCount; i++) {
-            canvas.drawText(chars, segmentStart[i], segmentLen[i], paddingH, base, textPaint);
+            float tx = centered ? (width - segmentWidth[i]) / 2f : paddingH;
+            canvas.drawText(chars, segmentStart[i], segmentLen[i], tx, base, textPaint);
             base += lineHeight;
         }
     }
