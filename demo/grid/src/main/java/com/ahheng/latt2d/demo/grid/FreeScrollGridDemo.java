@@ -19,9 +19,11 @@ import com.google.android.material.bottomnavigation.BottomNavigationView;
 
 import com.ahheng.hdsl.HDSL;
 import com.ahheng.latt2d.demo.UiPage;
+import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.Int32MenuItem;
 import com.ahheng.latt2d.demo.menu.impl.RandomSizeMenu;
+import com.ahheng.latt2d.demo.menu.impl.TravellerMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.ahheng.latt2d.demo.text.FakeTextView;
@@ -42,12 +44,44 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private final Int32MenuItem int32MenuItem = new Int32MenuItem(-30, -50, 30, 50);
     private final RandomSizeMenu widthMenu = new RandomSizeMenu(true); // 随机宽度菜单
     private final RandomSizeMenu heightMenu = new RandomSizeMenu(false); // 随机高度菜单
+    private final BaseMenuItem sizeMenuItem = new BaseMenuItem("随机调整尺寸", false, null); // 尺寸菜单(宽度/高度子项)
+
+    // 快速旅行(只驱动当前显示的渲染端)
+    private final TravellerMenuItem travellerMenuItem = new TravellerMenuItem(new TravellerMenuItem.Target() {
+        @Override
+        public int getLeftBound() {
+            return int32MenuItem.getLeftBound();
+        }
+        @Override
+        public int getTopBound() {
+            return int32MenuItem.getTopBound();
+        }
+        @Override
+        public int getRightBound() {
+            return int32MenuItem.getRightBound();
+        }
+        @Override
+        public int getBottomBound() {
+            return int32MenuItem.getBottomBound();
+        }
+        @Override
+        public AndroidViewRenderer getRenderer() {
+            if (viewPager == null) {
+                return null;
+            }
+            return viewPager.getCurrentItem() == 0 ? lattView : lattLayout;
+        }
+    });
 
     // 画布端尺寸目标
     private final RandomSizeMenu.Target canvasSizeTarget = new RandomSizeMenu.Target() {
         @Override
         public AndroidViewRenderer getRenderer() {
             return lattView;
+        }
+        @Override
+        public boolean isVisible() {
+            return viewPager != null && viewPager.getCurrentItem() == 0;
         }
         @Override
         public int getViewWidth() {
@@ -82,6 +116,10 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             return lattLayout;
         }
         @Override
+        public boolean isVisible() {
+            return viewPager != null && viewPager.getCurrentItem() == 1;
+        }
+        @Override
         public int getViewWidth() {
             return lattLayout != null ? lattLayout.getWidth() : 0;
         }
@@ -114,8 +152,10 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         // 页面开头注册菜单(缓存于 UiPage)
         addMenuItem(debugMenuItem);
         addMenuItem(int32MenuItem);
-        addMenuItem(widthMenu);
-        addMenuItem(heightMenu);
+        sizeMenuItem.addItem(widthMenu);
+        sizeMenuItem.addItem(heightMenu);
+        addMenuItem(sizeMenuItem);
+        addMenuItem(travellerMenuItem);
         widthMenu.addTarget(canvasSizeTarget);
         widthMenu.addTarget(layoutSizeTarget);
         heightMenu.addTarget(canvasSizeTarget);

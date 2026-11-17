@@ -27,7 +27,7 @@ public class RandomSizeMenu extends BaseMenuItem {
     }
 
     public RandomSizeMenu(int[] sizes, boolean isWidth) {
-        super(isWidth ? "随机修改宽度" : "随机修改高度", false, null);
+        super(isWidth ? "随机调整宽度" : "随机调整高度", false, null);
         this.sizes = sizes;
         this.width = isWidth;
         setAction(this::animate);
@@ -55,14 +55,24 @@ public class RandomSizeMenu extends BaseMenuItem {
 
     // 执行尺寸动画
     public void animate() {
-        // 选中一个有效目标作为锚点(优先在显示中的渲染端)
+        // 选中一个有效目标作为锚点:优先当前显示中的渲染端，否则取第一个有效目标
         Target anchor = null;
+        Target fallback = null;
         for (Target t : targets) {
             LayoutModel m = model(t);
-            if (m != null && (width ? m.colStart <= m.colEnd : m.rowStart <= m.rowEnd)) {
+            if (m == null || (width ? m.colStart > m.colEnd : m.rowStart > m.rowEnd)) {
+                continue;
+            }
+            if (fallback == null) {
+                fallback = t;
+            }
+            if (t.isVisible()) {
                 anchor = t;
                 break;
             }
+        }
+        if (anchor == null) {
+            anchor = fallback;
         }
         if (anchor == null) {
             return;
@@ -188,18 +198,12 @@ public class RandomSizeMenu extends BaseMenuItem {
         return 2 * (ThreadLocalRandom.current().nextInt((int) (max / 2)) + 1);
     }
 
-    // 以 0 为分界点取随机索引(避免边界相减溢出，覆盖完整适配器范围)
+    // 闭区间随机索引(long 承载范围，避免相减溢出)
     private int randomIndex(int lo, int hi) {
-        if (lo >= 0) {
-            return (int) (ThreadLocalRandom.current().nextLong((long) hi - lo + 1) + lo);
+        if (lo >= hi) {
+            return lo;
         }
-        if (hi <= 0) {
-            return (int) (ThreadLocalRandom.current().nextLong((long) hi - lo + 1) + lo);
-        }
-        if (ThreadLocalRandom.current().nextBoolean()) {
-            return (int) (ThreadLocalRandom.current().nextLong(1L - lo) + lo); // [lo, 0]
-        }
-        return (int) ThreadLocalRandom.current().nextLong((long) hi + 1); // [0, hi]
+        return (int) (lo + ThreadLocalRandom.current().nextLong((long) hi - lo + 1));
     }
 
     // 尺寸动画目标:只提供渲染端、视窗尺寸、边界与消息，具体操作走渲染接口默认方法
@@ -207,6 +211,9 @@ public class RandomSizeMenu extends BaseMenuItem {
 
         // 渲染端(通过接口默认方法与服务操作)
         AndroidViewRenderer getRenderer();
+
+        // 渲染端是否正在显示(决定锚点)
+        boolean isVisible();
 
         // 视窗宽(View 独有)
         int getViewWidth();

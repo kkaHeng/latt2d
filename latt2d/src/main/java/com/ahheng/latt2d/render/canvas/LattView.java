@@ -488,11 +488,13 @@ public class LattView extends View implements AndroidViewRenderer {
     }
 
     // 距离无关跳转(冷启动)
+    @Override
     public void seek(int col, int row) {
         seek(col, row, 0, 0);
     }
 
     // 距离无关跳转(冷启动，可携带初始像素偏移)
+    @Override
     public void seek(int col, int row, float dx, float dy) {
         firstStart = false;
     	seekEnabled = true;
@@ -504,6 +506,7 @@ public class LattView extends View implements AndroidViewRenderer {
     }
 
     // 将视窗吸附回数据边界内
+    @Override
     public void snap() {
         firstStart = false;
         cancelAnimator();

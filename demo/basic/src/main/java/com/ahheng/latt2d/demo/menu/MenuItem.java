@@ -15,6 +15,12 @@ public interface MenuItem {
     // 已被选中
     boolean isChecked();
 
+    // 是否有子项
+    boolean hasItems();
+
+    // 获取子项
+    MenuItem[] getItems();
+
     // 设置选中
     void setChecked(boolean checked);
 

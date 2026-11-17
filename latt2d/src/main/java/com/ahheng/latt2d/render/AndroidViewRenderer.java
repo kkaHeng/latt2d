@@ -31,6 +31,29 @@ public interface AndroidViewRenderer {
     // 请求布局(View 公共方法)
     void requestLayout();
 
+    // 同步布局(转发调度器)
+    default void sync(float dx, float dy) {
+        Scheduler s = getScheduler();
+        if (s != null) s.sync(dx, dy);
+    }
+
+    // 距离无关跳转(转发调度器)
+    default void seek(int col, int row, float dx, float dy) {
+        Scheduler s = getScheduler();
+        if (s != null) s.seek(col, row, dx, dy);
+    }
+
+    // 距离无关跳转(转发调度器)
+    default void seek(int col, int row) {
+        seek(col, row, 0, 0);
+    }
+
+    // 吸附回有效范围(转发调度器)
+    default void snap() {
+        Scheduler s = getScheduler();
+        if (s != null) s.snap();
+    }
+
     // 内边距读取(View 公共方法)
     int getPaddingLeft();
 

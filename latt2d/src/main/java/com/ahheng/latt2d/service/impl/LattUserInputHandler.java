@@ -35,6 +35,7 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
         maxVelocity = (int) (vc.getScaledMaximumFlingVelocity() * 0.8f); // 取系统建议上限的 80%
         gestureDetector = new GestureDetector(context, new GestureListener());
         gestureDetector.setIsLongpressEnabled(false); // 不支持长按监听
+        gestureDetector.setOnDoubleTapListener(null); // 关闭双击检测
     }
 
     // 分发触摸事件

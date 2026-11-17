@@ -319,11 +319,13 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
     }
 
     // 获取服务管理器
+    @Override
     public ServiceManager getServiceManager() {
     	return scheduler.getServiceManager();
     }
 
     // 获取核心调度器
+    @Override
     public Scheduler getScheduler() {
         return scheduler;
     }
@@ -379,11 +381,13 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
     }
 
     // 距离无关跳转(冷启动)
+    @Override
     public void seek(int col, int row) {
         seek(col, row, 0, 0);
     }
 
     // 距离无关跳转(冷启动，可携带初始像素偏移)
+    @Override
     public void seek(int col, int row, float dx, float dy) {
         firstStart = false;
     	seekEnabled = true;
@@ -395,6 +399,7 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
     }
 
     // 将视窗吸附回数据边界内
+    @Override
     public void snap() {
         firstStart = false;
         cancelAnimator();

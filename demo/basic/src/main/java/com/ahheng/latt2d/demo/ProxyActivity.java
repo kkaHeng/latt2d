@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Menu;
+import android.view.SubMenu;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
@@ -19,6 +20,7 @@ import com.ahheng.latt2d.demo.menu.MenuItem;
 import com.ahheng.latt2d.map.intmap.IntObjHash;
 import com.ahheng.latt2d.map.intmap.IntObjectMap;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -132,18 +134,29 @@ public class ProxyActivity extends AppCompatActivity implements HDSL {
         List<MenuItem> items = page != null ? page.getMenuItems() : null;
         if (items != null) {
             menus.clear(); // 重建时清空旧注册
-            AtomicInteger ids = new AtomicInteger(1); // 单 Activity 内不重复
-            for (MenuItem item : items) {
-                android.view.MenuItem view = menu.add(0, ids.getAndIncrement(), 0, item.getName());
+            addMenuItems(menu, items, new AtomicInteger(1)); // 单 Activity 内不重复
+            return true;
+        }
+        return page != null || super.onCreateOptionsMenu(menu);
+    }
+
+    // 递归转换菜单树(层级不预设，叶子项注册 id 映射)
+    private void addMenuItems(Menu menu, List<MenuItem> items, AtomicInteger ids) {
+        for (MenuItem item : items) {
+            int id = ids.getAndIncrement();
+            if (item.hasItems()) {
+                // 子项菜单:父项只作为入口
+                SubMenu sub = menu.addSubMenu(0, id, 0, item.getName());
+                addMenuItems(sub, Arrays.asList(item.getItems()), ids);
+            } else {
+                android.view.MenuItem view = menu.add(0, id, 0, item.getName());
                 if (item.isCheckMode()) {
                     view.setCheckable(true);
                     view.setChecked(item.isChecked()); // 同步菜单项的既有状态
                 }
                 menus.put(view.getItemId(), item);
             }
-            return true;
         }
-        return page != null || super.onCreateOptionsMenu(menu);
     }
 
     @Override
