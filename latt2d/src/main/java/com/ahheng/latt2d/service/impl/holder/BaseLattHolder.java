@@ -20,6 +20,9 @@ public abstract class BaseLattHolder {
     // 探测性 测量时单元格可按需自行测量，也可以直接复用给定的尺寸参数
     public void onMeasure(boolean hasFixedWidth, boolean hasFixedHeight, int width, int height) {}
 
+    // 请求重绘(各子类按自己的承载方式实现)
+    public abstract void invalidate();
+
     // 请求测量
     public void measure(boolean hasFixedWidth, boolean hasFixedHeight, int width, int height) {
     	if (hasFixedWidth) {

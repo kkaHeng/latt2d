@@ -491,6 +491,11 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         }
 
         @Override
+        public void invalidate() {
+            contentView.invalidate();
+        }
+
+        @Override
         public void onMeasure(boolean hasFixedWidth, boolean hasFixedHeight, int width, int height) {
             contentView.measure(
                 MeasureSpec.makeMeasureSpec(width, hasFixedWidth ? MeasureSpec.EXACTLY : MeasureSpec.UNSPECIFIED),

@@ -596,6 +596,7 @@ public class LattView extends View implements AndroidViewRenderer {
         }
 
         // 请求重绘
+        @Override
         public void invalidate() {
             if (view != null) {
                 view.invalidate();

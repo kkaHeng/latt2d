@@ -25,6 +25,7 @@ import com.ahheng.latt2d.demo.ProxyActivity;
 import com.ahheng.latt2d.demo.grid.BaseGridDemo;
 import com.ahheng.latt2d.demo.grid.FreeScrollGridDemo;
 import com.ahheng.latt2d.demo.grid.MultiTypeGridDemo;
+import com.ahheng.latt2d.demo.grid.PaintGridDemo;
 import com.ahheng.latt2d.demo.grid.SizeGridDemo;
 import com.ahheng.latt2d.demo.grid.TouchGridDemo;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
@@ -45,7 +46,8 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         new DemoInfo("自由滚动", "验证自由滚动与越界效果：拖动、甩动惯性与边缘回弹", "广度", FreeScrollGridDemo.class),
         new DemoInfo("尺寸变化", "验证单元格宽高的动态调整与居中扩展动画", "广度", SizeGridDemo.class),
         new DemoInfo("触摸事件", "验证单元格的触摸反馈：水波纹、单击与长按", "广度", TouchGridDemo.class),
-        new DemoInfo("多类型单元格", "同一网格混合表头、文本、色块、按钮与空单元格", "广度", MultiTypeGridDemo.class)
+        new DemoInfo("多类型单元格", "同一网格混合表头、文本、色块、按钮与空单元格", "广度", MultiTypeGridDemo.class),
+        new DemoInfo("绘画白板", "原点白板按下即请求不拦截事件并绘图，旧笔迹逐次淡出", "广度", PaintGridDemo.class)
     );
 
     @Override
