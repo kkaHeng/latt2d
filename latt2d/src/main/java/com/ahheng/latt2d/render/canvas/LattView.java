@@ -23,6 +23,7 @@ import com.ahheng.latt2d.service.UserInputHandler;
 import com.ahheng.latt2d.service.Viewport;
 import com.ahheng.latt2d.service.impl.LattDebugPanel;
 import com.ahheng.latt2d.service.impl.LattScheduler;
+import com.ahheng.latt2d.service.impl.LattUserInputEdgeEffect;
 import com.ahheng.latt2d.service.impl.LattUserInputHandler;
 import com.ahheng.latt2d.service.impl.holder.BaseLattAdapter;
 import com.ahheng.latt2d.service.impl.holder.BaseLattHolder;
@@ -34,6 +35,7 @@ public class LattView extends View implements AndroidViewRenderer {
 
     private Scheduler scheduler; // 核心调度器
     private UserInputHandler userInputHandler; // 用户输入处理器
+    private LattUserInputEdgeEffect edgeEffect; // 边缘触摸效果
     private Recorder recorder; // 布局事务记录器
     private LattDebugPanel debugPanel; // 调试面板(仅调试期间存在实例)
     private boolean debugEnabled; // 调试面板开关
@@ -159,8 +161,12 @@ public class LattView extends View implements AndroidViewRenderer {
         scheduler.init(new ServiceManager());
         recorder = getServiceManager().get(Recorder.KEY);
         getServiceManager().register(Viewport.KEY, viewport);
-        userInputHandler = new LattUserInputHandler(context);
-        getServiceManager().register(UserInputHandler.KEY, userInputHandler);
+        getServiceManager().register(UserInputHandler.KEY, (
+            userInputHandler = new LattUserInputHandler(context))
+        );
+        getServiceManager().register(LattUserInputEdgeEffect.KEY, (
+            edgeEffect = new LattUserInputEdgeEffect(context))
+        );
         getServiceManager().get(EventListenerManager.KEY).subscribe(Recorder.LayoutEventListener.KEY, layoutEventListener);
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         setClickable(true); // 画布端自行消费触摸
@@ -169,6 +175,19 @@ public class LattView extends View implements AndroidViewRenderer {
             sm.setDefaultWidth((int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 80, getResources().getDisplayMetrics()));
             sm.setDefaultHeight((int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 45, getResources().getDisplayMetrics()));
         });
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        // 默认复用父布局给出的尺寸作为理想尺寸(EXACTLY/AT_MOST 直接填满,UNSPECIFIED 沿用当前尺寸)
+        setMeasuredDimension(
+                resolveSize(measureIdeal(widthMeasureSpec, getWidth()), widthMeasureSpec),
+                resolveSize(measureIdeal(heightMeasureSpec, getHeight()), heightMeasureSpec));
+    }
+
+    // 取父布局给出的尺寸(UNSPECIFIED 时退回当前尺寸)
+    private int measureIdeal(int spec, int current) {
+        return MeasureSpec.getMode(spec) == MeasureSpec.UNSPECIFIED ? current : MeasureSpec.getSize(spec);
     }
 
     @Override
@@ -264,6 +283,9 @@ public class LattView extends View implements AndroidViewRenderer {
             if (col == model.colEnd) break;
             col++;
         }
+        if (edgeEffect.draw(canvas)) {
+            postInvalidateOnAnimation();
+        }
         if (debugPanel != null) debugPanel.onPostDraw(canvas);
     }
 
@@ -279,6 +301,7 @@ public class LattView extends View implements AndroidViewRenderer {
         if (action == MotionEvent.ACTION_DOWN) {
             disallowIntercept = false;
             userInputHandler.requestDisallowInterceptTouchEvent(false);
+            edgeEffect.finish();
 
             touchTarget = findHolderAt(event.getX(), event.getY());
 
@@ -335,6 +358,11 @@ public class LattView extends View implements AndroidViewRenderer {
                 touchTarget.onClick();
             }
             resetTouchTarget();
+        }
+
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            edgeEffect.release();
+            postInvalidateOnAnimation();
         }
 
         return true;

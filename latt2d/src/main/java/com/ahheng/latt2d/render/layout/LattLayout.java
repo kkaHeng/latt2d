@@ -22,6 +22,7 @@ import com.ahheng.latt2d.service.UserInputHandler;
 import com.ahheng.latt2d.service.Viewport;
 import com.ahheng.latt2d.service.impl.LattDebugPanel;
 import com.ahheng.latt2d.service.impl.LattScheduler;
+import com.ahheng.latt2d.service.impl.LattUserInputEdgeEffect;
 import com.ahheng.latt2d.service.impl.LattUserInputHandler;
 import com.ahheng.latt2d.service.Recorder;
 import com.ahheng.latt2d.service.impl.holder.BaseLattAdapter;
@@ -43,6 +44,8 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
     private Choreographer choreographer; // 帧回调驱动器
     private boolean frameScheduled; // 帧回调是否已挂载
     private boolean requestLayout; // 请求布局
+
+    private LattUserInputEdgeEffect edgeEffect; // 边缘触摸效果
 
     private boolean firstStart = true; // 是否首次启动
     private boolean seekEnabled; // 距离无关跳转
@@ -164,6 +167,9 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         getServiceManager().register(Viewport.KEY, viewport);
         userInputHandler = new LattUserInputHandler(context);
         getServiceManager().register(UserInputHandler.KEY, userInputHandler);
+        getServiceManager().register(LattUserInputEdgeEffect.KEY, (
+            edgeEffect = new LattUserInputEdgeEffect(context))
+        );
         getServiceManager().get(EventListenerManager.KEY).subscribe(Recorder.LayoutEventListener.KEY, layoutEventListener);
         getServiceManager().withService(SizeManager.KEY, sm -> {
             // 默认 80dp * 45dp
@@ -197,7 +203,10 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        // 默认复用父布局给出的尺寸作为理想尺寸(EXACTLY/AT_MOST 直接填满,UNSPECIFIED 沿用当前尺寸)
+        setMeasuredDimension(
+                resolveSize(measureIdeal(widthMeasureSpec, getWidth()), widthMeasureSpec),
+                resolveSize(measureIdeal(heightMeasureSpec, getHeight()), heightMeasureSpec));
         if (requestLayout) {
             // 单元格可能会被 addView，不知道是哪个单元格，这里补一下测量
             // 否则被添加的 View 不会被布局、显示
@@ -205,6 +214,11 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
             LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
             if (le != null) measure(le.getLayoutModel());
         }
+    }
+
+    // 取父布局给出的尺寸(UNSPECIFIED 时退回当前尺寸)
+    private int measureIdeal(int spec, int current) {
+        return MeasureSpec.getMode(spec) == MeasureSpec.UNSPECIFIED ? current : MeasureSpec.getSize(spec);
     }
 
     // 内边距变化时同步刷新视窗边界
@@ -406,6 +420,13 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         if (!scheduler.isEmpty()) {
             userInputHandler.onTouchEvent(event);
         }
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            edgeEffect.finish();
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            edgeEffect.release();
+            postInvalidateOnAnimation();
+        }
         return super.dispatchTouchEvent(event);
     }
 
@@ -422,6 +443,9 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
     protected void dispatchDraw(Canvas canvas) {
         if (debugPanel != null) debugPanel.onPreDraw();
         super.dispatchDraw(canvas);
+        if (edgeEffect.draw(canvas)) {
+            postInvalidateOnAnimation();
+        }
         if (debugPanel != null) debugPanel.onPostDraw(canvas);
     }
 

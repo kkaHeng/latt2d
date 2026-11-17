@@ -56,6 +56,12 @@ public interface Scheduler extends Service {
     // 获取视窗高度
     int getWindowHeight();
 
+    // 获取视窗右缘(视图宽度 - 右内边距)
+    int getWindowRight();
+
+    // 获取视窗下缘(视图高度 - 下内边距)
+    int getWindowBottom();
+
     // 设置视窗范围
     void setWindowRect(int left, int top, int right, int bottom);
 

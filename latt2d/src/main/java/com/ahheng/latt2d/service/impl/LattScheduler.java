@@ -203,6 +203,16 @@ public class LattScheduler extends BaseService implements Scheduler {
     }
 
     @Override
+    public int getWindowRight() {
+        return windowRect.right;
+    }
+
+    @Override
+    public int getWindowBottom() {
+        return windowRect.bottom;
+    }
+
+    @Override
     public void setWindowRect(int left, int top, int right, int bottom) {
         windowRect.set(left, top, right, bottom);
         layoutEngine.setWindowWidth(windowRect.width());

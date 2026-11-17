@@ -1,8 +1,6 @@
 package com.ahheng.latt2d.service.impl;
 
 import android.content.Context;
-import android.os.Handler;
-import android.os.Looper;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
@@ -10,6 +8,7 @@ import android.widget.Scroller;
 
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.Scheduler;
+import com.ahheng.latt2d.service.UserInputEdgeEffect;
 import com.ahheng.latt2d.service.UserInputHandler;
 
 // 用户输入处理器
@@ -24,6 +23,10 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
     private boolean interacting; // 是否正在与视图交互
     private int lastScrollerX; // 上次滚动位置(用于计算增量)
     private int lastScrollerY;
+    private boolean absorbX; // 本次甩动水平轴是否已吸收速度
+    private boolean absorbY; // 本次甩动垂直轴是否已吸收速度
+
+    private UserInputEdgeEffect edgeEffect; // 触摸边缘效果(缓存)
 
     public LattUserInputHandler(Context context) {
         scroller = new Scroller(context);
@@ -43,6 +46,7 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
             disallowIntercept = false;
             interacting = false;
             if (!scroller.isFinished()) scroller.abortAnimation();
+            edgeEffect = getService(UserInputEdgeEffect.KEY);
         }
 
         if (!disallowIntercept) {
@@ -79,9 +83,40 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
         lastScrollerY = currY;
 
         LayoutEngine le = getService(LayoutEngine.KEY);
+        UserInputEdgeEffect edge = edgeEffect();
         boolean scrolled = false; // 算出本帧是否有滚动增量
-        if (dx != 0 && le != null && le.isHorizontalScrollEnabled()) scrolled = true;
-        if (dy != 0 && le != null && le.isVerticalScrollEnabled()) scrolled = true;
+        boolean blockedX = false; // 水平轴是否被边界挡住
+        boolean blockedY = false; // 垂直轴是否被边界挡住
+        // 撞边的轴丢弃增量并只吸收一次速度，另一轴继续惯性
+        if (dx != 0 && le != null && le.isHorizontalScrollEnabled()) {
+            if ((dx > 0 && le.isAtLeftBound()) || (dx < 0 && le.isAtRightBound())) {
+                blockedX = true;
+                if (!absorbX && edge != null) {
+                    absorbX = true;
+                    float v = scroller.getCurrVelocity();
+                    edge.absorb(dx > 0 ? v : -v, 0);
+                }
+                dx = 0;
+            } else {
+                scrolled = true;
+            }
+        }
+        if (dy != 0 && le != null && le.isVerticalScrollEnabled()) {
+            if ((dy > 0 && le.isAtTopBound()) || (dy < 0 && le.isAtBottomBound())) {
+                blockedY = true;
+                if (!absorbY && edge != null) {
+                    absorbY = true;
+                    float v = scroller.getCurrVelocity();
+                    edge.absorb(0, dy > 0 ? v : -v);
+                }
+                dy = 0;
+            } else {
+                scrolled = true;
+            }
+        }
+        if (blockedX && blockedY) {
+            scroller.abortAnimation(); // 两轴都被挡住，惯性无处可去
+        }
 
         if (scrolled) {
             sync(dx, dy);
@@ -90,8 +125,27 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
         return true;
     }
 
+    // 同步布局,撞到边界时把未消费的增量交给边缘反馈
     private void sync(float dx, float dy) {
+        float ox = 0, oy = 0;
+        LayoutEngine le = getService(LayoutEngine.KEY);
+        if (le != null) {
+            if (dx > 0 && le.isAtLeftBound()) ox = dx;
+            else if (dx < 0 && le.isAtRightBound()) ox = dx;
+            if (dy > 0 && le.isAtTopBound()) oy = dy;
+            else if (dy < 0 && le.isAtBottomBound()) oy = dy;
+        }
     	withService(Scheduler.KEY, s -> s.sync(dx, dy));
+        if (ox != 0 || oy != 0) {
+            UserInputEdgeEffect edge = edgeEffect();
+            if (edge != null) edge.pull(ox, oy);
+        }
+    }
+
+    // 获取边缘效果服务(触摸按下时已缓存,兜底再取一次)
+    private UserInputEdgeEffect edgeEffect() {
+        if (edgeEffect == null) edgeEffect = getService(UserInputEdgeEffect.KEY);
+        return edgeEffect;
     }
 
     @Override
@@ -99,6 +153,8 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
         disallowIntercept = false;
         interacting = false;
         lastScrollerX = lastScrollerY = 0;
+        absorbX = false;
+        absorbY = false;
         cancelAnimator();
     }
 
@@ -156,6 +212,8 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
 
             lastScrollerX = 0;
             lastScrollerY = 0;
+            absorbX = false;
+            absorbY = false;
             scroller.fling(0, 0, (int) velocityX, (int) velocityY,
                     Integer.MIN_VALUE, Integer.MAX_VALUE,
                     Integer.MIN_VALUE, Integer.MAX_VALUE);
