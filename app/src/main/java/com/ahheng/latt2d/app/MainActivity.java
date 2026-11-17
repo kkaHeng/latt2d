@@ -25,6 +25,7 @@ import com.ahheng.latt2d.demo.ProxyActivity;
 import com.ahheng.latt2d.demo.grid.BaseGridDemo;
 import com.ahheng.latt2d.demo.grid.FreeScrollGridDemo;
 import com.ahheng.latt2d.demo.grid.SizeGridDemo;
+import com.ahheng.latt2d.demo.grid.TouchGridDemo;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
@@ -39,9 +40,10 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
     private BottomNavigationView navigation; // 底部导航
 
     private final List<DemoInfo> breadthDemos = List.of(
-        new DemoInfo("基础渲染", "同一份数据在画布端与布局端的并排渲染对比", "广度", BaseGridDemo.class),
-        new DemoInfo("自由滚动", "Int32 伪无限滚动，双端分页与统一坐标内容", "广度", FreeScrollGridDemo.class),
-        new DemoInfo("尺寸测试", "随机列/行尺寸动画，双端分页对比", "广度", SizeGridDemo.class)
+        new DemoInfo("基础渲染", "验证单元格的基础绘制：文本测量换行、表头底色与描边", "广度", BaseGridDemo.class),
+        new DemoInfo("自由滚动", "验证自由滚动与越界效果：拖动、甩动惯性与边缘回弹", "广度", FreeScrollGridDemo.class),
+        new DemoInfo("尺寸变化", "验证单元格宽高的动态调整与居中扩展动画", "广度", SizeGridDemo.class),
+        new DemoInfo("触摸事件", "验证单元格的触摸反馈：水波纹、单击与长按", "广度", TouchGridDemo.class)
     );
 
     @Override

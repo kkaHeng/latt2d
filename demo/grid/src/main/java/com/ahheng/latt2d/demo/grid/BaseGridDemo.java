@@ -19,6 +19,7 @@ import com.ahheng.latt2d.demo.text.FakeTextView;
 import com.ahheng.latt2d.render.canvas.LattView;
 import com.ahheng.latt2d.render.layout.LattLayout;
 
+// 基础渲染
 public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     private final String[][] contents = {
@@ -162,19 +163,23 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
         private final FakeTextView tv = new FakeTextView(); // 模拟文本单元
 
+        private final GradientDrawable headerBg = new GradientDrawable(); // 表头背景
+        private final GradientDrawable bodyBg = new GradientDrawable(); // 正文背景
+
         CanvasHolder() {
-            tv.setBgColor(Color.TRANSPARENT);
-            tv.setBorderColor(color(M_COLOR_OUTLINE_VARIANT));
-            tv.setBorderWidth(dp2px(0.5f));
+            // 背景与布局端同款:通过 Drawable 代理绘制
+            headerBg.setColor(color(M_COLOR_TERTIARY_CONTAINER));
+            headerBg.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
+            bodyBg.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
             tv.setTextSize(dp2px(18));
             tv.setPadding(dp2px(16), dp2px(12));
             tv.setCentered(true);
         }
 
-        // 绑定文本与配色(表头强调色，正文前景色)
+        // 绑定文本与配色(表头容器底色，正文前景色)
         void bind(String text, boolean header) {
             tv.setText(text);
-            tv.setBgColor(header ? color(M_COLOR_TERTIARY_CONTAINER) : Color.TRANSPARENT);
+            tv.setBackground(header ? headerBg : bodyBg);
             tv.setTextColor(header ? color(M_COLOR_ON_TERTIARY_CONTAINER) : color(M_COLOR_ON_SURFACE));
         }
 

@@ -2,17 +2,16 @@ package com.ahheng.latt2d.demo.text;
 
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.drawable.Drawable;
 import android.text.TextPaint;
 
 import java.util.Arrays;
 
 // 模拟 TextView 的绘制单元(不继承 View，供 LattView 测试用)
 // 测量语义对齐 TextView:固定维度采用给定值，探测维度测量文本内容；px 为绝对像素(无密度换算)
-public class FakeTextView {
+public class FakeTextView implements Drawable.Callback {
 
     private final TextPaint textPaint; // 文本画笔
-    private final Paint bgPaint; // 背景画笔
-    private final Paint borderPaint; // 边框画笔
     private CharSequence text = ""; // 原始文本
     private char[] chars = new char[0]; // 源文本字符数组(breakText 用)
     private final float[] measured = new float[1]; // breakText 测量输出(复用)
@@ -25,18 +24,15 @@ public class FakeTextView {
     private int paddingV; // 垂直内边距
     private int measuredWidth; // 测量宽
     private int measuredHeight; // 测量高
-    private boolean showBorder = true; // 是否绘制边框
+    private Drawable background; // 背景 Drawable(与 View 一致由自身代理)
+    private Runnable invalidator; // 重绘请求(宿主提供)
+    private boolean pressed; // 是否处于按下状态
+    private int[] drawableState = {android.R.attr.state_enabled}; // 当前 Drawable 状态集
 
     public FakeTextView() {
         textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         textPaint.setColor(0xff0084ff);
         textPaint.setTextSize(45);
-        bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        bgPaint.setColor(0xff101010);
-        borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        borderPaint.setStyle(Paint.Style.STROKE);
-        borderPaint.setStrokeWidth(1);
-        borderPaint.setColor(0xff808080);
     }
 
     // 设置文本(下次测量重新换行)
@@ -61,29 +57,79 @@ public class FakeTextView {
         textPaint.setTextSize(px);
     }
 
-    // 设置背景色
-    public void setBgColor(int color) {
-        bgPaint.setColor(color);
-    }
-
-    // 设置边框可见性
-    public void setShowBorder(boolean show) {
-        showBorder = show;
-    }
-
     // 设置文本水平居中
     public void setCentered(boolean centered) {
         this.centered = centered;
     }
 
-    // 设置边框颜色
-    public void setBorderColor(int color) {
-        borderPaint.setColor(color);
+    // 设置背景(模仿 View.setBackground:状态、回调、边界一并接管，尺寸变化后由测量刷新)
+    public void setBackground(Drawable drawable) {
+        if (background == drawable) return;
+        if (background != null) background.setCallback(null);
+        background = drawable;
+        if (drawable != null) {
+            if (drawable.isStateful()) drawable.setState(drawableState);
+            drawable.setCallback(this);
+            drawable.setBounds(0, 0, measuredWidth, measuredHeight);
+        }
     }
 
-    // 设置边框宽度(px)
-    public void setBorderWidth(float px) {
-        borderPaint.setStrokeWidth(px);
+    // 按下/抬起(模仿 View.setPressed(pressed, x, y):先设热点再改状态，状态含 enabled)
+    public void setPressed(boolean pressed, float x, float y) {
+        if (this.pressed == pressed) return;
+        this.pressed = pressed;
+        if (pressed) {
+            drawableState = new int[]{android.R.attr.state_enabled, android.R.attr.state_pressed};
+            if (background != null) {
+                background.setHotspot(x, y);
+                if (background.isStateful()) background.setState(drawableState);
+            }
+        } else {
+            drawableState = new int[]{android.R.attr.state_enabled};
+            if (background != null && background.isStateful()) background.setState(drawableState);
+        }
+        if (invalidator != null) invalidator.run();
+    }
+
+    // 当前是否按下
+    public boolean isPressed() {
+        return pressed;
+    }
+
+    // 脱离宿主(模仿 View 分离窗口:复位按下态并让背景立即停止动画)
+    public void setDetached() {
+        if (pressed) {
+            pressed = false;
+            drawableState = new int[]{android.R.attr.state_enabled};
+        }
+        if (background != null) {
+            if (background.isStateful()) background.setState(drawableState);
+            background.setVisible(false, false); // 结束涟漪等动画
+        }
+    }
+
+    // 重新挂载(复用单元格时恢复背景可见性)
+    public void setAttached() {
+        if (background != null) background.setVisible(true, false);
+    }
+
+    // 设置重绘回调(宿主视图的 invalidate)
+    public void setInvalidator(Runnable invalidator) {
+        this.invalidator = invalidator;
+    }
+
+    // 背景请求重绘
+    @Override
+    public void invalidateDrawable(Drawable who) {
+        if (invalidator != null) invalidator.run();
+    }
+
+    @Override
+    public void scheduleDrawable(Drawable who, Runnable what, long when) {
+    }
+
+    @Override
+    public void unscheduleDrawable(Drawable who, Runnable what) {
     }
 
     // 模拟 TextView 的测量行为:确定性采用给定值，探测性测量文本内容；全程零分配(段数组容量翻倍除外)
@@ -93,6 +139,7 @@ public class FakeTextView {
         int h = hasFixedHeight ? height : (int) (segmentCount * textPaint.getFontSpacing() + paddingV * 2);
         measuredWidth = w;
         measuredHeight = h;
+        if (background != null) background.setBounds(0, 0, w, h);
     }
 
     // 自然宽度:按 \n 分行取最大行宽，含内边距
@@ -140,8 +187,7 @@ public class FakeTextView {
     // 绘制(画布原点为单元格左上角):背景 + 边框 + 垂直居中的换行文本
     public void draw(Canvas canvas, int width, int height) {
         if (width <= 0 || height <= 0) return;
-        canvas.drawRect(0, 0, width, height, bgPaint);
-        if (showBorder) canvas.drawRect(0, 0, width, height, borderPaint);
+        if (background != null) background.draw(canvas);
         canvas.clipRect(0, 0, width, height);
         float lineHeight = textPaint.getFontSpacing();
         float base = paddingV + (height - paddingV * 2 - segmentCount * lineHeight) / 2f - textPaint.ascent();

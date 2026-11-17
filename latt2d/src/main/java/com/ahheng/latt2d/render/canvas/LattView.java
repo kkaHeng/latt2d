@@ -55,7 +55,12 @@ public class LattView extends View implements AndroidViewRenderer {
     private float touchDownX; // 按下横坐标
     private float touchDownY; // 按下纵坐标
     private boolean isClickCandidate; // 是否为点击候选
-    private Runnable longPressRunnable; // 待触发的长按回调
+    private Runnable longPressRunnable = () -> {
+        if (touchTarget != null && !userInputHandler.isInteracting()) {
+            touchTarget.onLongClick();
+            isClickCandidate = false;
+        }
+    }; // 待触发的长按回调
     private int touchSlop; // 触发滑动的最小位移
     private long longPressTimeout = 400L; // 长按判定时长
     private boolean disallowIntercept; // 是否禁止拦截事件(不处理输入，让单元格接管事件)
@@ -315,12 +320,6 @@ public class LattView extends View implements AndroidViewRenderer {
             isClickCandidate = true;
 
             removeLongPress();
-            longPressRunnable = () -> {
-                if (touchTarget != null && !userInputHandler.isInteracting()) {
-                    touchTarget.onLongClick();
-                    isClickCandidate = false;
-                }
-            };
             postDelayed(longPressRunnable, longPressTimeout);
 
             return true;
@@ -396,10 +395,7 @@ public class LattView extends View implements AndroidViewRenderer {
 
     // 移除待触发的长按回调
     private void removeLongPress() {
-        if (longPressRunnable != null) {
-            removeCallbacks(longPressRunnable);
-            longPressRunnable = null;
-        }
+        removeCallbacks(longPressRunnable);
     }
 
     // 内边距变化时同步刷新视窗边界
@@ -589,21 +585,18 @@ public class LattView extends View implements AndroidViewRenderer {
         }
 
         // 单元格被点击
-        public boolean onClick() {
-            return false;
+        public void onClick() {
         }
 
         // 单元格被长按
-        public boolean onLongClick() {
-            return false;
+        public void onLongClick() {
         }
 
         // 请求重绘
         public void invalidate() {
-            if (view == null) {
-                throw new IllegalStateException("单元格不在宿主视图内，无法请求重绘");
+            if (view != null) {
+                view.invalidate();
             }
-            view.invalidate();
         }
 
         // 请求宿主不要拦截事件
