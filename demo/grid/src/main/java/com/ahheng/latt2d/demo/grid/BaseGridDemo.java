@@ -14,34 +14,32 @@ import com.ahheng.hdsl.md.Element;
 import com.ahheng.latt2d.demo.UiPage;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
+import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.text.FakeTextView;
 import com.ahheng.latt2d.render.canvas.LattView;
 import com.ahheng.latt2d.render.layout.LattLayout;
 
 public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
-    private final String[][] contents = buildContents();
+    private final String[][] contents = {
+        { "#", "标题一", "标题二" },
+        { "条目", "值一", "值二" }
+    };
+    private LattView lattView; // 画布端引用
+    private LattLayout lattLayout; // 布局端引用
+    private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
 
     // 表头标题(独立方法，子类可覆写)
     protected String[] headerTitles() {
         return new String[]{ "标题一", "标题二" };
     }
 
-    // 构建单元格内容(首行表头，次行条目)
-    private String[][] buildContents() {
-        String[] titles = headerTitles();
-        return new String[][]{
-            { "#", titles[0], titles[1] },
-            { "条目", "值一", "值二" }
-        };
-    }
-
-    // 区块标题(两个半区共用样式，文字颜色与单元格一致)
+    // 区块标题(两个半区共用样式，文字颜色与单元格一致，带定位前缀)
     private Element<TextView> sectionTitle(String text) {
         return text(tv -> {
-            tv.text(text)
+            tv.text("# " + text)
             .textSizeDp(22)
-            .textColor(color(X_COLOR_ACCENT))
+            .textColor(color(M_COLOR_ON_SURFACE))
             .marginBottomDp(4);
         });
     }
@@ -50,6 +48,15 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("基础渲染");
+        // 页面开头注册菜单(缓存于 UiPage)
+        addMenuItem(debugMenuItem);
+        // 调试面板动作注入(菜单状态翻转时应用到双端)
+        debugMenuItem.setAction(() -> {
+            LattView canvas = lattView;
+            if (canvas != null) canvas.setDebugPanelEnabled(debugMenuItem.isChecked());
+            LattLayout layout = lattLayout;
+            if (layout != null) layout.setDebugPanelEnabled(debugMenuItem.isChecked());
+        });
         setContentView(build(linear(pageLayout -> {
             pageLayout.size(-1, -1)
             .vertical();
@@ -58,7 +65,8 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 .vertical();
                 canvas.view(sectionTitle("LattView"));
                 canvas.view(LattView.class, latt -> {
-                    LattView view = latt.ref();
+                    lattView = latt.ref();
+                    LattView view = lattView;
                     view.setMeasureMode(LattView.MEASURE_MODE_WIDTH);
                     view.setAdapter(new LattView.Adapter() {
                         @Override
@@ -93,14 +101,15 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 .vertical();
                 layout.view(sectionTitle("LattLayout"));
                 layout.view(LattLayout.class, latt -> {
-                    LattLayout view = latt.ref();
+                    lattLayout = latt.ref();
+                    LattLayout view = lattLayout;
                     view.setMeasureMode(LattView.MEASURE_MODE_WIDTH);
                     view.setAdapter(new LattLayout.Adapter() {
                         @Override
                         public LattLayout.LattHolder onCreateLattHolder(int type) {
                         	return new LattLayout.LattHolder(build(text(tv -> {
                                 GradientDrawable gd = new GradientDrawable();
-                                gd.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE));
+                                gd.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
                                 tv.textSizeDp(18)
                                 .paddingHorizontalDp(16)
                                 .paddingVerticalDp(12)
@@ -113,8 +122,8 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                             TextView tv = (TextView) holder.contentView;
                         	tv.setText(contents[row][col]);
                             GradientDrawable gd = (GradientDrawable) tv.getBackground();
-                            gd.setColor(row == 0 ? color(M_COLOR_SURFACE_CONTAINER_HIGH) : Color.TRANSPARENT);
-                        	tv.setTextColor(row == 0 ? color(X_COLOR_ACCENT) : color(M_COLOR_ON_SURFACE));
+                            gd.setColor(row == 0 ? color(M_COLOR_TERTIARY_CONTAINER) : Color.TRANSPARENT);
+                        	tv.setTextColor(row == 0 ? color(M_COLOR_ON_TERTIARY_CONTAINER) : color(M_COLOR_ON_SURFACE));
                         }
                         @Override
                         public int getLeftBound() {
@@ -138,6 +147,16 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         })));
     }
 
+    // 关闭时置 null 适配器清理资源
+    @Override
+    protected void onDestroy() {
+        lattView.setAdapter(null);
+        lattLayout.setAdapter(null);
+        lattView = null;
+        lattLayout = null;
+        super.onDestroy();
+    }
+
     // 画布单元格(模拟文本单元驱动:表头容器底色，正文透明)
     private class CanvasHolder extends LattView.LattHolder {
 
@@ -145,7 +164,8 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
         CanvasHolder() {
             tv.setBgColor(Color.TRANSPARENT);
-            tv.setBorderColor(color(M_COLOR_OUTLINE));
+            tv.setBorderColor(color(M_COLOR_OUTLINE_VARIANT));
+            tv.setBorderWidth(dp2px(0.5f));
             tv.setTextSize(dp2px(18));
             tv.setPadding(dp2px(16), dp2px(12));
             tv.setCentered(true);
@@ -154,8 +174,8 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         // 绑定文本与配色(表头强调色，正文前景色)
         void bind(String text, boolean header) {
             tv.setText(text);
-            tv.setBgColor(header ? color(M_COLOR_SURFACE_CONTAINER_HIGH) : Color.TRANSPARENT);
-            tv.setTextColor(header ? color(X_COLOR_ACCENT) : color(M_COLOR_ON_SURFACE));
+            tv.setBgColor(header ? color(M_COLOR_TERTIARY_CONTAINER) : Color.TRANSPARENT);
+            tv.setTextColor(header ? color(M_COLOR_ON_TERTIARY_CONTAINER) : color(M_COLOR_ON_SURFACE));
         }
 
         @Override

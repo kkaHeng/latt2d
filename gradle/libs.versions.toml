@@ -11,4 +11,5 @@ android-library = { id = "com.android.library", version.ref = "agp"}
 [libraries]
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
 material = { group = "com.google.android.material", name = "material", version.ref = "material" }
+viewpager = { group = "androidx.viewpager", name = "viewpager", version = "1.0.0" }
 hdsl = { group = "com.github.kkaHeng", name = "hdsl", version.ref = "hdsl" }

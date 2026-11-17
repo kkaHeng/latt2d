@@ -5,11 +5,13 @@ public class DemoInfo {
 
     private final String title; // 标题
     private final String description; // 描述
+    private final String category; // 分类
     private final Class<? extends UiPage> pageClass; // 目标页
 
-    public DemoInfo(String title, String description, Class<? extends UiPage> pageClass) {
+    public DemoInfo(String title, String description, String category, Class<? extends UiPage> pageClass) {
         this.title = title;
         this.description = description;
+        this.category = category;
         this.pageClass = pageClass;
     }
 
@@ -19,6 +21,11 @@ public class DemoInfo {
 
     public String getDescription() {
         return description;
+    }
+
+    // 获取分类
+    public String getCategory() {
+        return category;
     }
 
     public Class<? extends UiPage> getPageClass() {

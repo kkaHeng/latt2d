@@ -81,6 +81,11 @@ public class FakeTextView {
         borderPaint.setColor(color);
     }
 
+    // 设置边框宽度(px)
+    public void setBorderWidth(float px) {
+        borderPaint.setStrokeWidth(px);
+    }
+
     // 模拟 TextView 的测量行为:确定性采用给定值，探测性测量文本内容；全程零分配(段数组容量翻倍除外)
     public void measure(boolean hasFixedWidth, boolean hasFixedHeight, int width, int height) {
         int w = hasFixedWidth ? width : measureNaturalWidth();

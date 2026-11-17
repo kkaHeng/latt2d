@@ -24,6 +24,7 @@ dependencies {
     implementation libs.androidx.appcompat
     implementation libs.material
     implementation libs.hdsl
+    implementation libs.viewpager
     implementation project(":latt2d")
     implementation project(":demo:basic")
     implementation project(":demo:grid")

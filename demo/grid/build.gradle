@@ -19,4 +19,6 @@ dependencies {
     implementation project(":demo:basic")
     implementation project(":latt2d")
     implementation libs.hdsl
+    implementation libs.material
+    implementation libs.viewpager
 }

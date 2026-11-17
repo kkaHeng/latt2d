@@ -42,7 +42,7 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
     private long prepStart; // 事务计时起点
     private Choreographer choreographer; // 帧回调驱动器
     private boolean frameScheduled; // 帧回调是否已挂载
-    private boolean requestLayout; // 在事务期间请求布局
+    private boolean requestLayout; // 请求布局
 
     private boolean firstStart = true; // 是否首次启动
     private boolean seekEnabled; // 距离无关跳转
@@ -110,14 +110,14 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
             if (!recorder.isFullyClosed()) {
                 return;
             }
-            LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-            if (le != null) layout(le.getLayoutModel());
             if (requestLayout) {
+                // 直接合并到下一次 onLayout 时
                 requestLayout = false;
                 requestLayout();
             } else {
-                // 不管是谁发布的更新事件，最好还是刷新一下
-                postInvalidateOnAnimation();
+                // 可能没什么用，兜底一下
+                LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
+                if (le != null) layout(le.getLayoutModel()); // 立即排版
             }
             HolderManager hm = getServiceManager().get(HolderManager.KEY);
             if (hm != null && hm.hasPrefetchPending()) {
@@ -186,12 +186,22 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
                 scheduler.seek(adp.getLeftBound(), adp.getTopBound());
             }
         }
+        if (requestLayout) {
+            // 单元格可能会被 addView，上次 layout 发生在 requestLayout() 前，这里补一下
+            // 承接 onMeasure(int widthMeasureSpec, int heightMeasureSpec)，听从系统调度
+            requestLayout = false;
+            LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
+            if (le != null) layout(le.getLayoutModel());
+        }
     }
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
         if (requestLayout) {
+            // 单元格可能会被 addView，不知道是哪个单元格，这里补一下测量
+            // 否则被添加的 View 不会被布局、显示
+            // 比如单元格内容是布局，自己动态添加 View 时
             LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
             if (le != null) measure(le.getLayoutModel());
         }
@@ -212,8 +222,8 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
 
     @Override
     public void requestLayout() {
+        requestLayout = true; // 无条件发放，避免存在漏掉的子孙 View
         if (recorder != null && recorder.getCurrentDepth() != 0) {
-            requestLayout = true;
             return;
         }
         super.requestLayout();
@@ -245,6 +255,7 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
             if (col == model.colEnd) break;
             col++;
         }
+        // 不管是谁发布的更新事件，最好还是刷新一下
         postInvalidateOnAnimation();
     }
 

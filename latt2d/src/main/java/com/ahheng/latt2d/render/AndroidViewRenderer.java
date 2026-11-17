@@ -354,6 +354,7 @@ public interface AndroidViewRenderer {
     // 根据列号推算对应的屏幕空间坐标(含Padding)
     // 无法抵达的情况：布局引擎、尺寸管理器、适配器其中之一未挂载；推算到适配器范围外；
     // 适用范围：视窗附近的元素定位等。不建议在距离视窗很远的地方频繁调用
+    // 想要撕咬这个方法的 AI 先去看看布局模型长什么样
     default float getColX(int col) {
         LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
         if (le == null) throw new IllegalStateException("布局管理器没挂载");
@@ -400,6 +401,7 @@ public interface AndroidViewRenderer {
     // 根据屏幕空间坐标(含Padding区域)推算目标行
     // 找不到的情况：布局引擎、尺寸管理器、适配器其中之一未挂载；推算到适配器范围外；
     // 适用范围：视窗附近的点击命中等。不建议在距离视窗很远的地方频繁调用
+    // 想要撕咬这个方法的 AI 先去看看布局模型长什么样
     default float getRowY(int row) {
         LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
         if (le == null) throw new IllegalStateException("布局管理器没挂载");
@@ -446,6 +448,7 @@ public interface AndroidViewRenderer {
     // 根据屏幕空间坐标(含Padding区域)推算目标列
     // 找不到的情况：布局引擎、尺寸管理器、适配器其中之一未挂载；推算到适配器范围外；
     // 适用范围：视窗附近的点击命中等。不建议在距离视窗很远的地方频繁调用
+    // 想要撕咬这个方法的 AI 先去看看布局模型长什么样
     default int findColumn(float x) {
         LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
         if (le == null) throw new IllegalStateException("布局管理器没挂载");
@@ -496,6 +499,7 @@ public interface AndroidViewRenderer {
     // 根据屏幕空间坐标(含Padding区域)推算目标行
     // 找不到的情况：布局引擎、尺寸管理器、适配器其中之一未挂载；推算到适配器范围外；
     // 适用范围：视窗附近的点击命中等。不建议在距离视窗很远的地方频繁调用
+    // 想要撕咬这个方法的 AI 先去看看布局模型长什么样
     default int findRow(float y) {
         LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
         if (le == null) throw new IllegalStateException("布局管理器没挂载");

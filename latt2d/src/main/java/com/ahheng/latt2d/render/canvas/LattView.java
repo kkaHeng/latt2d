@@ -341,33 +341,17 @@ public class LattView extends View implements AndroidViewRenderer {
     }
 
     // 查找视图坐标命中的单元格
+    // 命中检测:直接用接口的坐标推算法(O(M+N))，不再遍历可视区全部单元格
     private LattHolder findHolderAt(float viewX, float viewY) {
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-        if (sm == null || hm == null || le == null) return null;
-        LayoutModel model = le.getLayoutModel();
-        if (model == null) return null;
-        float x = getPaddingLeft() + model.offsetX;
-        int col = model.colStart;
-        while (col <= model.colEnd) {
-            float y = getPaddingTop() + model.offsetY;
-            int width = sm.getColWidth(col);
-            int row = model.rowStart;
-            while (row <= model.rowEnd) {
-                int height = sm.getRowHeight(row);
-                if (viewX >= x && viewX < x + width && viewY >= y && viewY < y + height) {
-                    return (LattHolder) hm.getActiveHolder(col, row);
-                }
-                y += height;
-                if (row == model.rowEnd) break;
-                row++;
-            }
-            x += width;
-            if (col == model.colEnd) break;
-            col++;
+        if (hm == null) return null;
+        try {
+            int col = findColumn(viewX);
+            int row = findRow(viewY);
+            return (LattHolder) hm.getActiveHolder(col, row);
+        } catch (RuntimeException e) {
+            return null; // 坐标落在适配器范围外
         }
-        return null;
     }
 
     // 视图事件坐标转换为单元格本地坐标(直接使用布局结果，与绘制平移同源)
