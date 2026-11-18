@@ -2,6 +2,7 @@ package com.ahheng.latt2d.render.canvas;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.Choreographer;
@@ -51,19 +52,15 @@ public class LattView extends View implements AndroidViewRenderer {
     private float seekDx; // 冷启动水平像素偏移
     private float seekDy; // 冷启动垂直像素偏移
 
-    private LattHolder touchTarget; // 触摸命中的单元格
-    private float touchDownX; // 按下横坐标
-    private float touchDownY; // 按下纵坐标
-    private boolean isClickCandidate; // 是否为点击候选
-    private Runnable longPressRunnable = () -> {
-        if (touchTarget != null && !userInputHandler.isInteracting()) {
-            touchTarget.onLongClick();
-            isClickCandidate = false;
-        }
-    }; // 待触发的长按回调
-    private int touchSlop; // 触发滑动的最小位移
-    private long longPressTimeout = 400L; // 长按判定时长
+    private TouchTarget touchTargets; // 触摸目标链表(每个目标绑定一组指针)
     private boolean disallowIntercept; // 是否禁止拦截事件(不处理输入，让单元格接管事件)
+
+    // 触摸目标(持有者 + 指针位集合)
+    private static class TouchTarget {
+        LattHolder holder; // 命中的单元格
+        int pointerIdBits; // 绑定的指针位集合
+        TouchTarget next; // 下一个目标
+    }
 
     // 视窗(画布端:单元格不挂载为子视图，进出场无事可做)
     private Viewport viewport = new Viewport() {
@@ -173,7 +170,6 @@ public class LattView extends View implements AndroidViewRenderer {
             edgeEffect = new LattUserInputEdgeEffect(context))
         );
         getServiceManager().get(EventListenerManager.KEY).subscribe(Recorder.LayoutEventListener.KEY, layoutEventListener);
-        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         setClickable(true); // 画布端自行消费触摸
         getServiceManager().withService(SizeManager.KEY, sm -> {
             // 默认 80dp * 45dp
@@ -307,68 +303,203 @@ public class LattView extends View implements AndroidViewRenderer {
             disallowIntercept = false;
             userInputHandler.requestDisallowInterceptTouchEvent(false);
             edgeEffect.finish();
-
-            touchTarget = findHolderAt(event.getX(), event.getY());
-
-            if (touchTarget != null) {
-                MotionEvent holderEvent = toHolderEvent(event);
-                touchTarget.onTouchEvent(holderEvent);
-                holderEvent.recycle();
-            }
-            touchDownX = event.getX();
-            touchDownY = event.getY();
-            isClickCandidate = true;
-
-            removeLongPress();
-            postDelayed(longPressRunnable, longPressTimeout);
-
+            clearTouchTargets();
+            addTouchTarget(findHolderAt(event.getX(), event.getY()),
+                    1 << event.getPointerId(0), event, 0);
             return true;
         }
 
-        if (touchTarget != null) {
-            boolean isScrolling = userInputHandler.isInteracting();
-            boolean intercepted = !disallowIntercept && isScrolling;
+        if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            int index = event.getActionIndex();
+            addTouchTarget(findHolderAt(event.getX(index), event.getY(index)),
+                    1 << event.getPointerId(index), event, index);
+            return true;
+        }
 
-            MotionEvent holderEvent = toHolderEvent(event);
-            if (intercepted || action == MotionEvent.ACTION_CANCEL) {
-                holderEvent.setAction(MotionEvent.ACTION_CANCEL);
-                touchTarget.onTouchEvent(holderEvent);
-                holderEvent.recycle();
-                resetTouchTarget();
-                removeLongPress();
-                isClickCandidate = false;
+        if (action == MotionEvent.ACTION_MOVE) {
+            if (!disallowIntercept && userInputHandler.isInteracting()) {
+                cancelTouchTargets();
             } else {
-                touchTarget.onTouchEvent(holderEvent);
-                holderEvent.recycle();
-
-                if (action == MotionEvent.ACTION_MOVE) {
-                    if (Math.abs(event.getX() - touchDownX) > touchSlop
-                            || Math.abs(event.getY() - touchDownY) > touchSlop) {
-                        isClickCandidate = false;
-                        removeLongPress();
-                    }
-                }
+                dispatchMoveToTargets(event);
             }
+            return true;
+        }
+
+        if (action == MotionEvent.ACTION_POINTER_UP) {
+            releasePointer(event);
+            return true;
         }
 
         if (action == MotionEvent.ACTION_UP) {
-            removeLongPress();
-            if (touchTarget != null && isClickCandidate && !userInputHandler.isInteracting()) {
-                touchTarget.onClick();
+            for (TouchTarget t = touchTargets; t != null; t = t.next) {
+                dispatchHolderEvent(t, MotionEvent.ACTION_UP);
             }
-            resetTouchTarget();
-        }
-
-        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            clearTouchTargets();
             edgeEffect.release();
             postInvalidateOnAnimation();
+            return true;
+        }
+
+        if (action == MotionEvent.ACTION_CANCEL) {
+            cancelTouchTargets();
+            edgeEffect.release();
+            postInvalidateOnAnimation();
+            return true;
         }
 
         return true;
     }
 
-    // 查找视图坐标命中的单元格
-    // 命中检测:直接用接口的坐标推算法(O(M+N))，不再遍历可视区全部单元格
+    // 取持有者已有的目标
+    private TouchTarget getTouchTarget(LattHolder holder) {
+        for (TouchTarget t = touchTargets; t != null; t = t.next) {
+            if (t.holder == holder) {
+                return t;
+            }
+        }
+        return null;
+    }
+
+    // 添加目标(已有目标则并入指针位)，并向持有者派发按下
+    private TouchTarget addTouchTarget(LattHolder holder, int pointerIdBits, MotionEvent event, int index) {
+        if (holder == null) {
+            return null;
+        }
+        TouchTarget target = getTouchTarget(holder);
+        if (target != null) {
+            target.pointerIdBits |= pointerIdBits;
+            return target;
+        }
+        target = new TouchTarget();
+        target.holder = holder;
+        target.pointerIdBits = pointerIdBits;
+        target.next = touchTargets;
+        touchTargets = target;
+        MotionEvent down = MotionEvent.obtain(event.getDownTime(), event.getEventTime(),
+                MotionEvent.ACTION_DOWN, event.getX(index) - holder.getLeft(),
+                event.getY(index) - holder.getTop(), 0);
+        holder.dispatchTouch(down);
+        down.recycle();
+        return target;
+    }
+
+    // 按目标首指针构造单元格事件并派发移动
+    private void dispatchMoveToTargets(MotionEvent event) {
+        for (TouchTarget t = touchTargets; t != null; t = t.next) {
+            int index = findTargetPointerIndex(event, t.pointerIdBits);
+            if (index < 0) {
+                continue;
+            }
+            MotionEvent move = MotionEvent.obtain(event.getDownTime(), event.getEventTime(),
+                    MotionEvent.ACTION_MOVE, event.getX(index) - t.holder.getLeft(),
+                    event.getY(index) - t.holder.getTop(), 0);
+            t.holder.dispatchTouch(move);
+            move.recycle();
+        }
+    }
+
+    // 取目标第一个指针在当前事件中的索引
+    private int findTargetPointerIndex(MotionEvent event, int pointerIdBits) {
+        for (int i = 0; i < event.getPointerCount(); i++) {
+            if ((pointerIdBits & (1 << event.getPointerId(i))) != 0) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    // 指针抬起:最后一指抬起时结束该目标
+    private void releasePointer(MotionEvent event) {
+        int index = event.getActionIndex();
+        int bit = 1 << event.getPointerId(index);
+        for (TouchTarget t = touchTargets; t != null; t = t.next) {
+            if ((t.pointerIdBits & bit) == 0) {
+                continue;
+            }
+            t.pointerIdBits &= ~bit;
+            if (t.pointerIdBits != 0) {
+                return;
+            }
+            dispatchHolderEvent(t, MotionEvent.ACTION_UP);
+            removeTouchTarget(t);
+            return;
+        }
+    }
+
+    // 向持有者派发结束事件
+    private void dispatchHolderEvent(TouchTarget target, int action) {
+        long now = SystemClock.uptimeMillis();
+        MotionEvent event = MotionEvent.obtain(now, now, action, 0, 0, 0);
+        target.holder.dispatchTouch(event);
+        event.recycle();
+    }
+
+    // 取消全部目标(派发取消事件)
+    private void cancelTouchTargets() {
+        long now = SystemClock.uptimeMillis();
+        MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0, 0, 0);
+        for (TouchTarget t = touchTargets; t != null; t = t.next) {
+            t.holder.dispatchTouch(cancel);
+        }
+        cancel.recycle();
+        touchTargets = null;
+    }
+
+    // 移除单个目标
+    private void removeTouchTarget(TouchTarget target) {
+        TouchTarget prev = null;
+        for (TouchTarget t = touchTargets; t != null; t = t.next) {
+            if (t == target) {
+                if (prev == null) {
+                    touchTargets = t.next;
+                } else {
+                    prev.next = t.next;
+                }
+                return;
+            }
+            prev = t;
+        }
+    }
+
+    // 清空目标(取消待触发的长按)
+    private void clearTouchTargets() {
+        for (TouchTarget t = touchTargets; t != null; t = t.next) {
+            t.holder.cancelTouch();
+        }
+        touchTargets = null;
+    }
+
+    // 获取服务管理器
+    @Override
+    public ServiceManager getServiceManager() {
+        return scheduler.getServiceManager();
+    }
+
+    // 获取核心调度器
+    @Override
+    public Scheduler getScheduler() {
+        return scheduler;
+    }
+
+    // 获取适配器
+    public Adapter getAdapter() {
+        return (Adapter) getServiceManager().get(Adapter.KEY);
+    }
+
+    // 设置适配器
+    public void setAdapter(Adapter adapter) {
+        if (recorder != null && !recorder.isFullyClosed()) {
+            throw new IllegalStateException("不能在布局过程中修改适配器");
+        }
+        cancelUserInput();
+        clearTouchTargets();
+        scheduler.setAdapter(adapter);
+        firstStart = true;
+        seekEnabled = false;
+        requestLayout();
+    }
+
+    // 命中单元格
     private LattHolder findHolderAt(float viewX, float viewY) {
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
         if (hm == null) return null;
@@ -381,24 +512,6 @@ public class LattView extends View implements AndroidViewRenderer {
         }
     }
 
-    // 视图事件坐标转换为单元格本地坐标(直接使用布局结果，与绘制平移同源)
-    private MotionEvent toHolderEvent(MotionEvent viewEvent) {
-        MotionEvent holderEvent = MotionEvent.obtain(viewEvent);
-        holderEvent.offsetLocation(-touchTarget.getLeft(), -touchTarget.getTop());
-        return holderEvent;
-    }
-
-    // 重置触摸目标与坐标缓存
-    private void resetTouchTarget() {
-        touchTarget = null;
-    }
-
-    // 移除待触发的长按回调
-    private void removeLongPress() {
-        removeCallbacks(longPressRunnable);
-    }
-
-    // 内边距变化时同步刷新视窗边界
     @Override
     public void setPadding(int left, int top, int right, int bottom) {
         super.setPadding(left, top, right, bottom);
@@ -426,37 +539,6 @@ public class LattView extends View implements AndroidViewRenderer {
         scheduler.setWindowRect(getPaddingLeft(), getPaddingTop(), getWidth() - getPaddingRight(), getHeight() - getPaddingBottom());
     }
 
-    // 获取服务管理器
-    @Override
-    public ServiceManager getServiceManager() {
-    	return scheduler.getServiceManager();
-    }
-
-    // 获取核心调度器
-    @Override
-    public Scheduler getScheduler() {
-        return scheduler;
-    }
-
-    // 获取适配器
-    public Adapter getAdapter() {
-    	return (Adapter) getServiceManager().get(Adapter.KEY);
-    }
-
-    // 设置适配器
-    public void setAdapter(Adapter adapter) {
-        if (recorder != null && !recorder.isFullyClosed()) {
-            throw new IllegalStateException("不能在布局过程中修改适配器");
-        }
-        cancelUserInput();
-        resetTouchTarget();
-    	scheduler.setAdapter(adapter);
-        firstStart = true;
-        seekEnabled = false;
-        requestLayout();
-    }
-
-    // 父容器拦截开关(View 未声明此方法，仅供 Holder 与外部调用透传输入处理器)
     public void requestDisallowInterceptTouchEvent(boolean disallowIntercept) {
         this.disallowIntercept = disallowIntercept;
         userInputHandler.requestDisallowInterceptTouchEvent(disallowIntercept);
@@ -555,8 +637,7 @@ public class LattView extends View implements AndroidViewRenderer {
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         cancelFrame();
-        removeLongPress();
-        resetTouchTarget();
+        clearTouchTargets();
         if (debugPanel != null) debugPanel.end();
         cancelUserInput();
     }
@@ -567,9 +648,67 @@ public class LattView extends View implements AndroidViewRenderer {
         private LattView view; // 宿主视图
         public boolean unboundedDrawing; // 请求不限制自己的绘制范围(true 时 LattView 不裁剪该单元格)
 
+        private static final long LONG_PRESS_TIMEOUT = 400L; // 长按判定时长
+
+        private float downX; // 按下横坐标(单元格坐标)
+        private float downY; // 按下纵坐标(单元格坐标)
+        private boolean clickCandidate; // 是否为点击候选
+        private float touchSlop; // 触发滑动的最小位移
+        private final Runnable longPressRunnable = () -> {
+            if (clickCandidate) {
+                clickCandidate = false;
+                onLongClick();
+            }
+        }; // 待触发的长按回调
+
         // 绑定宿主视图
         private void bind(LattView view) {
             this.view = view;
+        }
+
+        // 处理触摸(单击与长按由单元格自身判定)
+        public void dispatchTouch(MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                downX = event.getX();
+                downY = event.getY();
+                clickCandidate = true;
+                if (touchSlop == 0 && view != null) {
+                    touchSlop = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
+                }
+                if (view != null) {
+                    view.postDelayed(longPressRunnable, LONG_PRESS_TIMEOUT);
+                }
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                if (Math.abs(event.getX() - downX) > touchSlop
+                        || Math.abs(event.getY() - downY) > touchSlop) {
+                    clickCandidate = false;
+                    cancelLongPress();
+                }
+            } else if (action == MotionEvent.ACTION_UP) {
+                cancelLongPress();
+                if (clickCandidate) {
+                    clickCandidate = false;
+                    onClick();
+                }
+            } else if (action == MotionEvent.ACTION_CANCEL) {
+                cancelLongPress();
+                clickCandidate = false;
+            }
+            onTouchEvent(event);
+        }
+
+        // 取消待触发的长按
+        public void cancelTouch() {
+            cancelLongPress();
+            clickCandidate = false;
+        }
+
+        // 摘除长按回调
+        private void cancelLongPress() {
+            if (view != null) {
+                view.removeCallbacks(longPressRunnable);
+            }
         }
 
         // 默认拒绝测量，直接使用提供的尺寸参数
@@ -583,8 +722,7 @@ public class LattView extends View implements AndroidViewRenderer {
         }
 
         // 触摸事件(坐标已平移到单元格本地)
-        public boolean onTouchEvent(MotionEvent event) {
-            return false;
+        public void onTouchEvent(MotionEvent event) {
         }
 
         // 单元格被点击
@@ -605,15 +743,15 @@ public class LattView extends View implements AndroidViewRenderer {
 
         // 请求宿主不要拦截事件
         public void requestDisallowInterceptTouchEvent(boolean disallowIntercept) {
-            if (view == null) {
-                throw new IllegalStateException("单元格不在宿主视图内，无法调整事件拦截");
+            if (view != null) {
+                view.requestDisallowInterceptTouchEvent(disallowIntercept);
             }
-            view.requestDisallowInterceptTouchEvent(disallowIntercept);
         }
 
         // 回收时解绑宿主视图
         @Override
         public void onRecycled() {
+            cancelLongPress();
             view = null;
         }
 

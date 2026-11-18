@@ -6,6 +6,8 @@ import com.ahheng.latt2d.service.LayoutEngine;
 // 《天方》布局引擎
 // 远眺万里，天地无垠。屹立如山，移步轻盈。
 // offset 的取值范围：[-起始锚点尺寸, 0]
+// 不需要单元测试，我故意的，就是不写~
+// horizontal&vertical 展示逻辑思维，diff 展示想象力
 public class LattLayoutEngine implements LayoutEngine {
 
     // 原始布局模型，不准在外部修改哈！
@@ -75,21 +77,25 @@ public class LattLayoutEngine implements LayoutEngine {
         if (measureMode == MEASURE_MODE_WIDTH) {
             // 先确定垂直范围(基于默认值)
             vertical(dy);
+            if (original.contentHeight + original.offsetY < windowHeight && original.rowEnd == bottomBound) {
+                // 前面一路撞墙，再跑一次，触发开头的补偿分支
+                vertical(0);
+            }
             horizontal(dx);
+            if (original.contentWidth + original.offsetX < windowWidth && original.colEnd == rightBound) {
+                // 前面一路撞墙，再跑一次，触发开头的补偿分支
+                horizontal(0);
+            }
         } else {
             // 先确定水平范围(基于默认值)
             horizontal(dx);
+            if (original.contentWidth + original.offsetX < windowWidth && original.colEnd == rightBound) {
+                // 前面一路撞墙，再跑一次，触发开头的补偿分支
+                horizontal(0);
+            }
             vertical(dy);
-        }
-        if ((original.contentWidth + original.offsetX < windowWidth && original.colEnd == rightBound)
-            || (original.contentHeight + original.offsetY < windowHeight && original.rowEnd == bottomBound)) {
-            // 拿到异常大的负数 dx/dy，导致本次同步直接撞墙，出现窗口异常
-            // 重新跑，触发分支开头的对齐补偿机制
-            if (measureMode == MEASURE_MODE_WIDTH) {
-                vertical(0);
-                horizontal(0);
-            } else {
-                horizontal(0);
+            if (original.contentHeight + original.offsetY < windowHeight && original.rowEnd == bottomBound) {
+                // 前面一路撞墙，再跑一次，触发开头的补偿分支
                 vertical(0);
             }
         }
@@ -331,8 +337,8 @@ public class LattLayoutEngine implements LayoutEngine {
             original.contentHeight = platformInterface.getRowHeight(row);
             horizontal(0);
             horizontal(dx); // 补刀，避免起始锚点位于数据边界右边界附近时产生不完整的窗口
-            vertical(0); // 补刀
-            vertical(dy);
+            vertical(0);
+            vertical(dy); // 补刀
         }
         // 预处理新视窗
         platformInterface.onPreDiff(original.colStart, original.rowStart, original.colEnd, original.rowEnd);

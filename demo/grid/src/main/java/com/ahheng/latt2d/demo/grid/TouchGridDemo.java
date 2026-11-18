@@ -264,14 +264,13 @@ public class TouchGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
         // 触目时以按下点为热点展开水波纹，抬起释放
         @Override
-        public boolean onTouchEvent(MotionEvent event) {
+        public void onTouchEvent(MotionEvent event) {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
                 tv.setPressed(true, event.getX(), event.getY());
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 tv.setPressed(false, 0, 0);
             }
-            return true;
         }
 
         @Override

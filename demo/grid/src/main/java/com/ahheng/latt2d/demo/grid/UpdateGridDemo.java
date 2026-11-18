@@ -349,14 +349,13 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
 
         @Override
-        public boolean onTouchEvent(MotionEvent event) {
+        public void onTouchEvent(MotionEvent event) {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
                 tv.setPressed(true, event.getX(), event.getY());
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 tv.setPressed(false, 0, 0);
             }
-            return true;
         }
 
     }
