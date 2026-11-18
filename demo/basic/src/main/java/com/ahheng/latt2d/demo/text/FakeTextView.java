@@ -188,7 +188,6 @@ public class FakeTextView implements Drawable.Callback {
     public void draw(Canvas canvas, int width, int height) {
         if (width <= 0 || height <= 0) return;
         if (background != null) background.draw(canvas);
-        canvas.clipRect(0, 0, width, height);
         float lineHeight = textPaint.getFontSpacing();
         float base = paddingV + (height - paddingV * 2 - segmentCount * lineHeight) / 2f - textPaint.ascent();
         for (int i = 0; i < segmentCount; i++) {

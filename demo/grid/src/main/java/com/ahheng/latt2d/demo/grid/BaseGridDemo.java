@@ -2,6 +2,7 @@ package com.ahheng.latt2d.demo.grid;
 
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.util.TypedValue;
@@ -12,9 +13,9 @@ import android.widget.TextView;
 import com.ahheng.hdsl.HDSL;
 import com.ahheng.hdsl.md.Element;
 import com.ahheng.latt2d.demo.UiPage;
+import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
-import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.text.FakeTextView;
 import com.ahheng.latt2d.render.canvas.LattView;
 import com.ahheng.latt2d.render.layout.LattLayout;
@@ -26,22 +27,24 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         { "#", "标题一", "标题二" },
         { "条目", "值一", "值二" }
     };
-    private LattView lattView; // 画布端引用
-    private LattLayout lattLayout; // 布局端引用
+    private LattView lattView; // 单元格画布
+    private LattLayout lattLayout; // 单元格布局
+
     private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
 
-    // 表头标题(独立方法，子类可覆写)
-    protected String[] headerTitles() {
+    // 表头标题
+    private String[] headerTitles() {
         return new String[]{ "标题一", "标题二" };
     }
 
-    // 区块标题(两个半区共用样式，文字颜色与单元格一致，带定位前缀)
+    // 区块标题
     private Element<TextView> sectionTitle(String text) {
         return text(tv -> {
             tv.text("# " + text)
             .textSizeDp(22)
             .textColor(color(M_COLOR_ON_SURFACE))
-            .marginBottomDp(4);
+            .marginBottomDp(4)
+            .typeface(Typeface.BOLD);
         });
     }
 
@@ -49,19 +52,14 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("基础渲染");
-        // 页面开头注册菜单(缓存于 UiPage)
+        // 注册菜单
         addMenuItem(debugMenuItem);
-        // 调试面板动作注入(菜单状态翻转时应用到双端)
-        debugMenuItem.setAction(() -> {
-            LattView canvas = lattView;
-            if (canvas != null) canvas.setDebugPanelEnabled(debugMenuItem.isChecked());
-            LattLayout layout = lattLayout;
-            if (layout != null) layout.setDebugPanelEnabled(debugMenuItem.isChecked());
-        });
+
         setContentView(build(linear(pageLayout -> {
             pageLayout.size(-1, -1)
             .vertical();
             pageLayout.layout(linear(canvas -> {
+                // 上半单元格画布
                 canvas.paddingDp(8)
                 .vertical();
                 canvas.view(sectionTitle("LattView"));
@@ -98,6 +96,7 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 });
             }), new LinearLayout.LayoutParams(-1, 0, 1));
             pageLayout.layout(linear(layout -> {
+                // 下班单元格布局
                 layout.paddingDp(8)
                 .vertical();
                 layout.view(sectionTitle("LattLayout"));
@@ -146,9 +145,12 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 });
             }), new LinearLayout.LayoutParams(-1, 0, 1));
         })));
+        debugMenuItem.setAction(() -> {
+            lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
+            lattLayout.setDebugPanelEnabled(debugMenuItem.isChecked());
+        });
     }
 
-    // 关闭时置 null 适配器清理资源
     @Override
     protected void onDestroy() {
         lattView.setAdapter(null);
@@ -158,7 +160,7 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         super.onDestroy();
     }
 
-    // 画布单元格(模拟文本单元驱动:表头容器底色，正文透明)
+    // 画布单元格
     private class CanvasHolder extends LattView.LattHolder {
 
         private final FakeTextView tv = new FakeTextView(); // 模拟文本单元
@@ -167,7 +169,6 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         private final GradientDrawable bodyBg = new GradientDrawable(); // 正文背景
 
         CanvasHolder() {
-            // 背景与布局端同款:通过 Drawable 代理绘制
             headerBg.setColor(color(M_COLOR_TERTIARY_CONTAINER));
             headerBg.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
             bodyBg.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
@@ -176,7 +177,6 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             tv.setCentered(true);
         }
 
-        // 绑定文本与配色(表头容器底色，正文前景色)
         void bind(String text, boolean header) {
             tv.setText(text);
             tv.setBackground(header ? headerBg : bodyBg);
@@ -190,8 +190,8 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
 
         @Override
-        public void draw(Canvas canvas, int width, int height) {
-            tv.draw(canvas, width, height);
+        public void draw(Canvas canvas) {
+            tv.draw(canvas, getWidth(), getHeight());
         }
 
     }

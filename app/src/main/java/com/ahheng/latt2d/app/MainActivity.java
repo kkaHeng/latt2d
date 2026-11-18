@@ -47,7 +47,7 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         new DemoInfo("自由滚动", "验证自由滚动与越界效果：拖动、甩动惯性与边缘回弹", "广度", FreeScrollGridDemo.class),
         new DemoInfo("尺寸变化", "验证单元格宽高的动态调整与居中扩展动画", "广度", SizeGridDemo.class),
         new DemoInfo("触摸事件", "验证单元格的触摸反馈：水波纹、单击与长按", "广度", TouchGridDemo.class),
-        new DemoInfo("多类型单元格", "同一网格混合表头、文本、色块、按钮与空单元格", "广度", MultiTypeGridDemo.class),
+        new DemoInfo("多类型单元格", "柏林噪声分布：空单元格与 N 种不同背景色的单元格", "广度", MultiTypeGridDemo.class),
         new DemoInfo("绘画白板", "原点白板按下即请求不拦截事件并绘图，旧笔迹逐次淡出", "广度", PaintGridDemo.class),
         new DemoInfo("数据更新", "定时器每秒换色，仅更新目标单元格/列/行/范围可见，其余为 null", "广度", UpdateGridDemo.class)
     );

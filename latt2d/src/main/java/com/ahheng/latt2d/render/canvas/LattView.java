@@ -265,13 +265,13 @@ public class LattView extends View implements AndroidViewRenderer {
                     if (lattHolder.unboundedDrawing) {
                         // 申请了不限制绘制范围
                         canvas.translate(x, y);
-                        lattHolder.draw(canvas, width, height);
+                        lattHolder.draw(canvas);
                         canvas.translate(-x, -y);
                     } else {
                         int saveCount = canvas.save();
                         canvas.clipRect(x, y, x + width, y + height);
                         canvas.translate(x, y);
-                        lattHolder.draw(canvas, width, height);
+                        lattHolder.draw(canvas);
                         canvas.translate(-x, -y);
                         canvas.restoreToCount(saveCount);
                     }
@@ -718,7 +718,7 @@ public class LattView extends View implements AndroidViewRenderer {
         }
 
         // 绘制内容(画布已平移到单元格左上角)
-        public void draw(Canvas canvas, int width, int height) {
+        public void draw(Canvas canvas) {
         }
 
         // 触摸事件(坐标已平移到单元格本地)

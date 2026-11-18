@@ -59,6 +59,8 @@ public class BaseMenuItem implements MenuItem {
     @Override
     public void setChecked(boolean checked) {
     	this.checked = checked;
+        onRun();
+        if (action != null) action.run();
     }
 
     @Override

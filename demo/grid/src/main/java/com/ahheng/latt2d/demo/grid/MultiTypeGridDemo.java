@@ -1,25 +1,23 @@
 package com.ahheng.latt2d.demo.grid;
 
 import android.content.Context;
-import android.graphics.Canvas;
-import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
 import android.os.Bundle;
-import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import androidx.viewpager.widget.PagerAdapter;
 import androidx.viewpager.widget.ViewPager;
-
-import com.google.android.material.bottomnavigation.BottomNavigationView;
 
 import com.ahheng.hdsl.HDSL;
 import com.ahheng.latt2d.demo.UiPage;
+import com.ahheng.latt2d.demo.grid.adp.LattLayoutAdapter;
+import com.ahheng.latt2d.demo.grid.adp.LattViewAdapter;
+import com.ahheng.latt2d.demo.grid.adp.UiPageAdapter;
+import com.ahheng.latt2d.demo.grid.drawable.CellBackground;
+import com.ahheng.latt2d.demo.grid.holder.CanvasTextHolder;
+import com.ahheng.latt2d.demo.grid.holder.LayoutTextHolder;
+import com.ahheng.latt2d.demo.grid.widget.NoSwipeViewPager;
 import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.Int32MenuItem;
@@ -27,32 +25,50 @@ import com.ahheng.latt2d.demo.menu.impl.RandomSizeMenu;
 import com.ahheng.latt2d.demo.menu.impl.TravellerMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
-import com.ahheng.latt2d.demo.text.FakeTextView;
 import com.ahheng.latt2d.demo.util.math.PerlinNoise2D;
 import com.ahheng.latt2d.render.AndroidViewRenderer;
 import com.ahheng.latt2d.render.canvas.LattView;
 import com.ahheng.latt2d.render.layout.LattLayout;
+import com.google.android.material.bottomnavigation.BottomNavigationView;
 
-// 多类型演示 Demo
+// 多类型单元格 Demo
 public class MultiTypeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
-    private static final int TYPE_TEXT = 0; // 普通文本
-    private static final int TYPE_HEADER = 1; // 表头
-    private static final int TYPE_COLOR = 2; // 色块
-    private static final int TYPE_BUTTON = 3; // 按钮
-    private static final int TYPE_NULL = 4; // 空单元格(框架跳过绑定与绘制)
+    private static final int TYPE_NULL = 0; // 空单元格
 
-    private LattView lattView; // 画布端引用
-    private LattLayout lattLayout; // 布局端引用
-    private ViewPager viewPager; // 分页器
-    private BottomNavigationView navigation; // 底部导航
+    // 背景色档位(类型 1..N 各用一种背景色)
+    private static final int[] BACKGROUNDS = {
+            M_COLOR_PRIMARY_CONTAINER,
+            M_COLOR_SECONDARY_CONTAINER,
+            M_COLOR_TERTIARY_CONTAINER,
+            M_COLOR_SURFACE_CONTAINER_HIGH,
+            M_COLOR_SURFACE_CONTAINER_HIGHEST
+    };
+
+    // 对应前景色
+    private static final int[] FOREGROUNDS = {
+            M_COLOR_ON_PRIMARY_CONTAINER,
+            M_COLOR_ON_SECONDARY_CONTAINER,
+            M_COLOR_ON_TERTIARY_CONTAINER,
+            M_COLOR_ON_SURFACE,
+            M_COLOR_ON_SURFACE
+    };
+
+    private static final PerlinNoise2D NOISE = new PerlinNoise2D(20261117); // 固定种子的柏林噪声(确定性)
+    private static final double NOISE_FREQ = 0.11; // 噪声采样频率
+
+    private LattView lattView; // 单元格画布
+    private LattLayout lattLayout; // 单元格布局
+    private ViewPager viewPager; // 分页布局
+    private BottomNavigationView navigation; // 导航栏
+
     private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
-    private final Int32MenuItem int32MenuItem = new Int32MenuItem(-30, -50, 30, 50);
+    private final Int32MenuItem int32MenuItem = new Int32MenuItem(-30, -50, 30, 50); // int32 扩展菜单
     private final RandomSizeMenu widthMenu = new RandomSizeMenu(true); // 随机宽度菜单
     private final RandomSizeMenu heightMenu = new RandomSizeMenu(false); // 随机高度菜单
-    private final BaseMenuItem sizeMenuItem = new BaseMenuItem("随机调整尺寸", false, null); // 尺寸菜单(宽度/高度子项)
+    private final BaseMenuItem sizeMenuItem = new BaseMenuItem("随机调整尺寸", false, null); // 随机尺寸菜单
 
-    // 快速旅行(只驱动当前显示的渲染端)
+    // 快速旅行
     private final TravellerMenuItem travellerMenuItem = new TravellerMenuItem(new TravellerMenuItem.Target() {
         @Override
         public int getLeftBound() {
@@ -155,6 +171,8 @@ public class MultiTypeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("多类型单元格");
+
+        // 注册菜单
         addMenuItem(debugMenuItem);
         addMenuItem(int32MenuItem);
         sizeMenuItem.addItem(widthMenu);
@@ -165,24 +183,15 @@ public class MultiTypeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         widthMenu.addTarget(layoutSizeTarget);
         heightMenu.addTarget(canvasSizeTarget);
         heightMenu.addTarget(layoutSizeTarget);
-        debugMenuItem.setAction(() -> {
-            LattView canvas = lattView;
-            if (canvas != null) canvas.setDebugPanelEnabled(debugMenuItem.isChecked());
-            LattLayout layout = lattLayout;
-            if (layout != null) layout.setDebugPanelEnabled(debugMenuItem.isChecked());
-        });
-        int32MenuItem.setAction(() -> {
-            LattView canvas = lattView;
-            if (canvas != null) canvas.snap();
-            LattLayout layout = lattLayout;
-            if (layout != null) layout.snap();
-        });
+
         setContentView(build(linear(pageLayout -> {
             pageLayout.size(-1, -1)
             .vertical();
             pageLayout.layout(NoSwipeViewPager.class, new LinearLayout.LayoutParams(-1, 0, 1), vp -> {
                 viewPager = vp.ref();
-                viewPager.setAdapter(new PageAdapter());
+                viewPager.setAdapter(new UiPageAdapter(
+                    canvasPage(), layoutPage()
+                ));
                 viewPager.addOnPageChangeListener(new ViewPager.SimpleOnPageChangeListener() {
                     @Override
                     public void onPageSelected(int position) {
@@ -200,9 +209,18 @@ public class MultiTypeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 });
             });
         })));
+        // 绑定调试面板菜单
+        debugMenuItem.setAction(() -> {
+            lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
+            lattLayout.setDebugPanelEnabled(debugMenuItem.isChecked());
+        });
+        // 绑定 int32 扩展菜单
+        int32MenuItem.setAction(() -> {
+            lattView.snap();
+            lattLayout.snap();
+        });
     }
 
-    // 关闭时置 null 适配器清理资源
     @Override
     protected void onDestroy() {
         widthMenu.cancelAnimator();
@@ -214,97 +232,114 @@ public class MultiTypeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         super.onDestroy();
     }
 
-    private static final PerlinNoise2D NOISE = new PerlinNoise2D(20261117); // 固定种子的柏林噪声(确定性)
-    private static final double NOISE_FREQ = 0.11; // 噪声采样频率
-
-    // 单元格类型(柏林噪声分布:低谷空洞、峰顶色块、坡地按钮、其余文本)
+    // 单元格类型(柏林噪声分布:低谷空单元格，其余按噪声分层落到不同背景色)
     private static int typeOf(int col, int row) {
-        if (row == 0) {
-            return TYPE_HEADER;
-        }
         double n = NOISE.fbm(col * NOISE_FREQ, row * NOISE_FREQ, 3, 0.5, 2.0);
         if (n < -0.2) {
             return TYPE_NULL;
         }
-        if (n >= 0.22) {
-            return TYPE_COLOR;
+        int index = (int) ((n + 0.2) / 0.8 * BACKGROUNDS.length);
+        if (index < 0) {
+            index = 0;
+        } else if (index >= BACKGROUNDS.length) {
+            index = BACKGROUNDS.length - 1;
         }
-        if (n >= 0.02) {
-            return TYPE_BUTTON;
-        }
-        return TYPE_TEXT;
+        return index + 1;
     }
 
-    // 取系统提供的点击水波纹(主题决定风格，M3 主题下即 M3 水波纹)
-    private Drawable selectableBackground() {
-        return drawable(android.R.attr.selectableItemBackground);
+    // 画布端页面
+    private View canvasPage() {
+        return build(linear(page -> {
+            page.size(-1, -1)
+            .vertical();
+            page.view(LattView.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
+                lattView = latt.ref();
+                lattView.setMeasureMode(LattView.MEASURE_MODE_WIDTH);
+                lattView.setAdapter(new LattViewAdapter(myContext(),
+                    () -> int32MenuItem.getLeftBound(),
+                    () -> int32MenuItem.getTopBound(),
+                    () -> int32MenuItem.getRightBound(),
+                    () -> int32MenuItem.getBottomBound()
+                ) {
+                    @Override
+                    public int getHolderType(int col, int row) {
+                        return typeOf(col, row);
+                    }
+                    @Override
+                    public LattView.LattHolder onCreateLattHolder(int type) {
+                        return type == TYPE_NULL ? null : new CanvasColorHolder(myContext(), type);
+                    }
+                    @Override
+                    public void onBindLattHolder(LattView.LattHolder holder, int col, int row) {
+                        ((CanvasColorHolder) holder).bind(col, row);
+                    }
+                });
+                lattView.seek(0, 0);
+            });
+        }));
     }
 
-    // 组合背景:底色 + 边框 + 系统水波纹
-    private Drawable cellBackground(int fillColor) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(fillColor);
-        bg.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
-        Drawable ripple = selectableBackground();
-        return ripple != null ? new LayerDrawable(new Drawable[]{bg, ripple}) : bg;
+    // 布局端页面
+    private View layoutPage() {
+        return build(linear(page -> {
+            page.size(-1, -1)
+            .vertical();
+            page.layout(LattLayout.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
+                lattLayout = latt.ref();
+                lattLayout.setMeasureMode(LattLayout.MEASURE_MODE_WIDTH);
+                lattLayout.setAdapter(new LattLayoutAdapter(myContext(),
+                    () -> int32MenuItem.getLeftBound(),
+                    () -> int32MenuItem.getTopBound(),
+                    () -> int32MenuItem.getRightBound(),
+                    () -> int32MenuItem.getBottomBound()
+                ) {
+                    @Override
+                    public int getHolderType(int col, int row) {
+                        return typeOf(col, row);
+                    }
+                    @Override
+                    public LattLayout.LattHolder onCreateLattHolder(int type) {
+                        return type == TYPE_NULL ? null : new LayoutColorHolder(myContext(), type);
+                    }
+                    @Override
+                    public void onBindLattHolder(LattLayout.LattHolder holder, int col, int row) {
+                        ((LayoutColorHolder) holder).bind(col, row);
+                    }
+                });
+                lattLayout.seek(0, 0);
+            });
+        }));
     }
 
-    // 圆角组合背景(按钮类型)
-    private Drawable buttonBackground(int fillColor) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp2px(14));
-        bg.setColor(fillColor);
-        bg.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
-        Drawable ripple = selectableBackground();
-        return ripple != null ? new LayerDrawable(new Drawable[]{bg, ripple}) : bg;
-    }
+    // 画布端彩色单元格(继承文本单元格，重写背景、前景与交互)
+    private class CanvasColorHolder extends CanvasTextHolder {
 
-    // 画布端单元格基类(文本 + Drawable 背景 + 水波纹)
-    private abstract class CanvasHolder extends LattView.LattHolder {
+        private final int type; // 单元格类型
 
-        protected final FakeTextView tv = new FakeTextView(); // 模拟文本单元
-        protected int col; // 当前列
-        protected int row; // 当前行
-
-        CanvasHolder() {
-            tv.setTextSize(dp2px(18));
-            tv.setPadding(dp2px(16), dp2px(12));
-            tv.setCentered(true);
-            tv.setInvalidator(() -> CanvasHolder.this.invalidate()); // 背景重绘请求接到宿主
+        CanvasColorHolder(Context context, int type) {
+            super(context);
+            this.type = type;
+            tv.setTextColor(color(FOREGROUNDS[type - 1]));
+            tv.setBackground(new CellBackground(myContext(), color(BACKGROUNDS[type - 1]),
+                    dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT)));
+            tv.setInvalidator(() -> CanvasColorHolder.this.invalidate());
         }
 
-        // 类型名(用于点击消息)
-        protected abstract String typeLabel();
-
-        // 按类型配置文本与背景
-        protected abstract void configure();
-
-        // 绑定逻辑坐标
-        void bind(int col, int row) {
-            this.col = col;
-            this.row = row;
-            tv.setAttached();
-            configure();
+        // 绑定后按类型修正前景色
+        @Override
+        public void bind(int col, int row) {
+            super.bind(col, row);
+            tv.setTextColor(color(FOREGROUNDS[type - 1]));
         }
 
-        // 回收时解绑:复位按下态并立即停止水波纹动画
+        // 回收时复位按下态
         @Override
         public void onRecycled() {
             tv.setDetached();
             super.onRecycled();
         }
 
-        @Override
-        public void onMeasure(boolean hasFixedWidth, boolean hasFixedHeight, int width, int height) {
-            tv.measure(hasFixedWidth, hasFixedHeight, width, height);
-            setMeasuredDimension(tv.getMeasuredWidth(), tv.getMeasuredHeight());
-        }
-
-        @Override
-        public void draw(Canvas canvas, int width, int height) {
-            tv.draw(canvas, width, height);
-        }
-
+        // 按下/抬起时驱动水波纹
         @Override
         public void onTouchEvent(MotionEvent event) {
             int action = event.getActionMasked();
@@ -317,327 +352,42 @@ public class MultiTypeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
         @Override
         public void onClick() {
-            postText("单击 " + typeLabel() + " (" + col + ", " + row + ")");
+            postText("单击 (" + col + ", " + row + ")");
         }
 
         @Override
         public void onLongClick() {
-            postText("长按 " + typeLabel() + " (" + col + ", " + row + ")");
+            postText("长按 (" + col + ", " + row + ")");
         }
 
     }
 
-    // 画布端:普通文本
-    private class TextCanvasHolder extends CanvasHolder {
-        @Override
-        protected String typeLabel() {
-            return "文本";
-        }
-        @Override
-        protected void configure() {
-            tv.setText("文本 (" + col + ", " + row + ")");
-            tv.setTextColor(color(M_COLOR_ON_SURFACE));
-            tv.setBackground(cellBackground(0));
-        }
-    }
+    // 布局端彩色单元格(继承文本单元格，重写背景与前景)
+    private class LayoutColorHolder extends LayoutTextHolder {
 
-    // 画布端:表头
-    private class HeaderCanvasHolder extends CanvasHolder {
-        @Override
-        protected String typeLabel() {
-            return "表头";
-        }
-        @Override
-        protected void configure() {
-            tv.setText("表头 (" + col + ", " + row + ")");
-            tv.setTextColor(color(M_COLOR_ON_PRIMARY_CONTAINER));
-            tv.setBackground(cellBackground(color(M_COLOR_PRIMARY_CONTAINER)));
-        }
-    }
+        private final int type; // 单元格类型
 
-    // 画布端:色块
-    private class ColorCanvasHolder extends CanvasHolder {
-        @Override
-        protected String typeLabel() {
-            return "色块";
-        }
-        @Override
-        protected void configure() {
-            tv.setText("色块 (" + col + ", " + row + ")");
-            tv.setTextColor(color(M_COLOR_ON_TERTIARY_CONTAINER));
-            tv.setBackground(cellBackground(color(M_COLOR_TERTIARY_CONTAINER)));
-        }
-    }
-
-    // 画布端:按钮
-    private class ButtonCanvasHolder extends CanvasHolder {
-        @Override
-        protected String typeLabel() {
-            return "按钮";
-        }
-        @Override
-        protected void configure() {
-            tv.setText("按钮 (" + col + ", " + row + ")");
-            tv.setTextColor(color(M_COLOR_ON_SECONDARY_CONTAINER));
-            tv.setBackground(buttonBackground(color(M_COLOR_SECONDARY_CONTAINER)));
-        }
-    }
-
-    // 布局端单元格基类(TextView 直挂 + Drawable 背景)
-    private abstract class LayoutHolderBase extends LattLayout.LattHolder {
-
-        protected int col; // 当前列
-        protected int row; // 当前行
-
-        LayoutHolderBase() {
-            super(build(text(tv -> {
-                tv.textSizeDp(18)
-                .paddingHorizontalDp(16)
-                .paddingVerticalDp(12)
-                .gravity(Gravity.CENTER);
-            })));
-            TextView tv = (TextView) contentView;
-            tv.setOnClickListener(v -> postText("单击 " + typeLabel() + " (" + col + ", " + row + ")"));
+        LayoutColorHolder(Context context, int type) {
+            super(context);
+            this.type = type;
+            TextView tv = tv();
+            tv.setTextColor(color(FOREGROUNDS[type - 1]));
+            tv.setBackground(new CellBackground(myContext(), color(BACKGROUNDS[type - 1]),
+                    dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT)));
+            tv.setOnClickListener(v -> postText("单击 (" + col + ", " + row + ")"));
             tv.setOnLongClickListener(v -> {
-                postText("长按 " + typeLabel() + " (" + col + ", " + row + ")");
+                postText("长按 (" + col + ", " + row + ")");
                 return true;
             });
         }
 
-        // 类型名(用于点击消息)
-        protected abstract String typeLabel();
-
-        // 按类型配置文本与背景
-        protected abstract void configure();
-
-        // 绑定逻辑坐标
-        void bind(int col, int row) {
-            this.col = col;
-            this.row = row;
-            configure();
-        }
-
-    }
-
-    // 布局端:普通文本
-    private class TextLayoutHolder extends LayoutHolderBase {
+        // 绑定后按类型修正前景色
         @Override
-        protected String typeLabel() {
-            return "文本";
-        }
-        @Override
-        protected void configure() {
-            TextView tv = (TextView) contentView;
-            tv.setText("文本 (" + col + ", " + row + ")");
-            tv.setTextColor(color(M_COLOR_ON_SURFACE));
-            tv.setBackground(cellBackground(0));
-        }
-    }
-
-    // 布局端:表头
-    private class HeaderLayoutHolder extends LayoutHolderBase {
-        @Override
-        protected String typeLabel() {
-            return "表头";
-        }
-        @Override
-        protected void configure() {
-            TextView tv = (TextView) contentView;
-            tv.setText("表头 (" + col + ", " + row + ")");
-            tv.setTextColor(color(M_COLOR_ON_PRIMARY_CONTAINER));
-            tv.setBackground(cellBackground(color(M_COLOR_PRIMARY_CONTAINER)));
-        }
-    }
-
-    // 布局端:色块
-    private class ColorLayoutHolder extends LayoutHolderBase {
-        @Override
-        protected String typeLabel() {
-            return "色块";
-        }
-        @Override
-        protected void configure() {
-            TextView tv = (TextView) contentView;
-            tv.setText("色块 (" + col + ", " + row + ")");
-            tv.setTextColor(color(M_COLOR_ON_TERTIARY_CONTAINER));
-            tv.setBackground(cellBackground(color(M_COLOR_TERTIARY_CONTAINER)));
-        }
-    }
-
-    // 布局端:按钮
-    private class ButtonLayoutHolder extends LayoutHolderBase {
-        @Override
-        protected String typeLabel() {
-            return "按钮";
-        }
-        @Override
-        protected void configure() {
-            TextView tv = (TextView) contentView;
-            tv.setText("按钮 (" + col + ", " + row + ")");
-            tv.setTextColor(color(M_COLOR_ON_SECONDARY_CONTAINER));
-            tv.setBackground(buttonBackground(color(M_COLOR_SECONDARY_CONTAINER)));
-        }
-    }
-
-    // 分页适配器(页面构建一次复用)
-    private class PageAdapter extends PagerAdapter {
-
-        private final View[] pages = new View[2];
-
-        @Override
-        public int getCount() {
-            return pages.length;
+        public void bind(int col, int row) {
+            super.bind(col, row);
+            tv().setTextColor(color(FOREGROUNDS[type - 1]));
         }
 
-        @Override
-        public boolean isViewFromObject(View view, Object object) {
-            return view == object;
-        }
-
-        @Override
-        public Object instantiateItem(ViewGroup container, int position) {
-            if (pages[position] == null) {
-                pages[position] = position == 0 ? canvasPage() : layoutPage();
-            }
-            container.addView(pages[position]);
-            return pages[position];
-        }
-
-        @Override
-        public void destroyItem(ViewGroup container, int position, Object object) {
-            container.removeView((View) object); // 页面对象保留复用
-        }
-
-    }
-
-    // 禁止滑动换页的分页器(换页只走底部导航栏)
-    public static class NoSwipeViewPager extends ViewPager {
-
-        public NoSwipeViewPager(Context context) {
-            super(context);
-        }
-
-        // 触摸全部交给内容(网格自由滚动)
-        @Override
-        public boolean onInterceptTouchEvent(MotionEvent ev) {
-            return false;
-        }
-
-        @Override
-        public boolean onTouchEvent(MotionEvent ev) {
-            return false;
-        }
-
-    }
-
-    // 画布端页面
-    private View canvasPage() {
-        return build(linear(page -> {
-            page.size(-1, -1)
-            .vertical();
-            page.view(LattView.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
-                lattView = latt.ref();
-                LattView view = lattView;
-                view.setMeasureMode(LattView.MEASURE_MODE_WIDTH);
-                view.setAdapter(new LattView.Adapter() {
-                    @Override
-                    public LattView.LattHolder onCreateLattHolder(int type) {
-                        switch (type) {
-                            case TYPE_HEADER:
-                                return new HeaderCanvasHolder();
-                            case TYPE_COLOR:
-                                return new ColorCanvasHolder();
-                            case TYPE_BUTTON:
-                                return new ButtonCanvasHolder();
-                            case TYPE_NULL:
-                                return null; // 空单元格:框架跳过绑定与绘制
-                            default:
-                                return new TextCanvasHolder();
-                        }
-                    }
-                    @Override
-                    public int getHolderType(int col, int row) {
-                        return typeOf(col, row);
-                    }
-                    @Override
-                    public void onBindLattHolder(LattView.LattHolder holder, int col, int row) {
-                        ((CanvasHolder) holder).bind(col, row);
-                    }
-                    @Override
-                    public int getLeftBound() {
-                        return int32MenuItem.getLeftBound();
-                    }
-                    @Override
-                    public int getTopBound() {
-                        return int32MenuItem.getTopBound();
-                    }
-                    @Override
-                    public int getRightBound() {
-                        return int32MenuItem.getRightBound();
-                    }
-                    @Override
-                    public int getBottomBound() {
-                        return int32MenuItem.getBottomBound();
-                    }
-                });
-                view.seek(0, 0);
-            });
-        }));
-    }
-
-    // 布局端页面
-    private View layoutPage() {
-        return build(linear(page -> {
-            page.size(-1, -1)
-            .vertical();
-            page.layout(LattLayout.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
-                lattLayout = latt.ref();
-                LattLayout view = lattLayout;
-                view.setMeasureMode(LattView.MEASURE_MODE_WIDTH);
-                view.setAdapter(new LattLayout.Adapter() {
-                    @Override
-                    public LattLayout.LattHolder onCreateLattHolder(int type) {
-                        switch (type) {
-                            case TYPE_HEADER:
-                                return new HeaderLayoutHolder();
-                            case TYPE_COLOR:
-                                return new ColorLayoutHolder();
-                            case TYPE_BUTTON:
-                                return new ButtonLayoutHolder();
-                            case TYPE_NULL:
-                                return null; // 空单元格:框架跳过绑定与绘制
-                            default:
-                                return new TextLayoutHolder();
-                        }
-                    }
-                    @Override
-                    public int getHolderType(int col, int row) {
-                        return typeOf(col, row);
-                    }
-                    @Override
-                    public void onBindLattHolder(LattLayout.LattHolder holder, int col, int row) {
-                        ((LayoutHolderBase) holder).bind(col, row);
-                    }
-                    @Override
-                    public int getLeftBound() {
-                        return int32MenuItem.getLeftBound();
-                    }
-                    @Override
-                    public int getTopBound() {
-                        return int32MenuItem.getTopBound();
-                    }
-                    @Override
-                    public int getRightBound() {
-                        return int32MenuItem.getRightBound();
-                    }
-                    @Override
-                    public int getBottomBound() {
-                        return int32MenuItem.getBottomBound();
-                    }
-                });
-                view.seek(0, 0);
-            });
-        }));
     }
 
 }

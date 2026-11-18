@@ -2,30 +2,28 @@ package com.ahheng.latt2d.demo.grid;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorMatrixColorFilter;
+import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import androidx.viewpager.widget.PagerAdapter;
 import androidx.viewpager.widget.ViewPager;
-
-import com.google.android.material.bottomnavigation.BottomNavigationView;
 
 import com.ahheng.hdsl.HDSL;
 import com.ahheng.latt2d.demo.UiPage;
+import com.ahheng.latt2d.demo.grid.adp.LattLayoutAdapter;
+import com.ahheng.latt2d.demo.grid.adp.LattViewAdapter;
+import com.ahheng.latt2d.demo.grid.adp.UiPageAdapter;
+import com.ahheng.latt2d.demo.grid.drawable.CellBackground;
+import com.ahheng.latt2d.demo.grid.widget.NoSwipeViewPager;
 import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
@@ -34,20 +32,18 @@ import com.ahheng.latt2d.render.AndroidViewRenderer;
 import com.ahheng.latt2d.render.canvas.LattView;
 import com.ahheng.latt2d.render.layout.LattLayout;
 import com.ahheng.latt2d.service.impl.holder.BaseLattHolder;
+import com.google.android.material.bottomnavigation.BottomNavigationView;
 
-import java.util.ArrayList;
-import java.util.List;
-
-// 绘画白板 Demo(测试事件拦截:白板按下即请求不拦截)
+// 绘画白板 Demo
 public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     private static final int TYPE_CELL = 0; // 普通坐标单元格
     private static final int TYPE_PAINT = 1; // 透明白板(仅原点)
 
-    private LattView lattView; // 画布端引用
-    private LattLayout lattLayout; // 布局端引用
-    private ViewPager viewPager; // 分页器
-    private BottomNavigationView navigation; // 底部导航
+    private LattView lattView; // 单元格画布
+    private LattLayout lattLayout; // 单元格布局
+    private ViewPager viewPager; // 分页布局
+    private BottomNavigationView navigation; // 导航栏
     private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
     private final StrokeBoard whiteboard = new StrokeBoard(); // 唯一白板(两端共用数据，实例各自承载)
 
@@ -55,19 +51,17 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("绘画白板");
+        // 注册菜单
         addMenuItem(debugMenuItem);
-        debugMenuItem.setAction(() -> {
-            LattView canvas = lattView;
-            if (canvas != null) canvas.setDebugPanelEnabled(debugMenuItem.isChecked());
-            LattLayout layout = lattLayout;
-            if (layout != null) layout.setDebugPanelEnabled(debugMenuItem.isChecked());
-        });
+
         setContentView(build(linear(pageLayout -> {
             pageLayout.size(-1, -1)
             .vertical();
             pageLayout.layout(NoSwipeViewPager.class, new LinearLayout.LayoutParams(-1, 0, 1), vp -> {
                 viewPager = vp.ref();
-                viewPager.setAdapter(new PageAdapter());
+                viewPager.setAdapter(new UiPageAdapter(
+                    canvasPage(), layoutPage()
+                ));
                 viewPager.addOnPageChangeListener(new ViewPager.SimpleOnPageChangeListener() {
                     @Override
                     public void onPageSelected(int position) {
@@ -85,9 +79,13 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 });
             });
         })));
+        // 绑定调试面板菜单
+        debugMenuItem.setAction(() -> {
+            lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
+            lattLayout.setDebugPanelEnabled(debugMenuItem.isChecked());
+        });
     }
 
-    // 关闭时置 null 适配器清理资源
     @Override
     protected void onDestroy() {
         lattView.setAdapter(null);
@@ -95,11 +93,6 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         lattView = null;
         lattLayout = null;
         super.onDestroy();
-    }
-
-    // 单元格类型(仅原点为白板，其余普通单元格)
-    private static int typeOf(int col, int row) {
-        return col == 0 && row == 0 ? TYPE_PAINT : TYPE_CELL;
     }
 
     // 白板边长:屏幕最短边的 80%
@@ -135,9 +128,9 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 height / 2f - renderer.getRowHeight(0) / 2f);
     }
 
-    // 取系统提供的点击水波纹(主题决定风格，M3 主题下即 M3 水波纹)
-    private Drawable selectableBackground() {
-        return drawable(android.R.attr.selectableItemBackground);
+    // 单元格类型(仅原点为白板，其余普通单元格)
+    private static int typeOf(int col, int row) {
+        return col == 0 && row == 0 ? TYPE_PAINT : TYPE_CELL;
     }
 
     // 双位图笔迹板:history=历史(每次开笔整体减半)，current=当前笔
@@ -209,6 +202,80 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     }
 
+    // 画布端页面
+    private View canvasPage() {
+        return build(linear(page -> {
+            page.size(-1, -1)
+            .vertical();
+            page.view(LattView.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
+                lattView = latt.ref();
+                lattView.setMeasureMode(LattView.MEASURE_MODE_WIDTH);
+                lattView.setAdapter(new LattViewAdapter(myContext(),
+                    () -> -30,
+                    () -> -50,
+                    () -> 30,
+                    () -> 50
+                ) {
+                    @Override
+                    public int getHolderType(int col, int row) {
+                        return typeOf(col, row);
+                    }
+                    @Override
+                    public LattView.LattHolder onCreateLattHolder(int type) {
+                        return type == TYPE_PAINT ? new PaintCanvasHolder() : new CellCanvasHolder();
+                    }
+                    @Override
+                    public void onBindLattHolder(LattView.LattHolder holder, int col, int row) {
+                        if (holder instanceof CellCanvasHolder) {
+                            ((CellCanvasHolder) holder).bind(col, row); // 白板不需要绑定
+                        }
+                    }
+                });
+                lattView.setUserWidth(0, whiteboardSize(), LattView.DIMEN_GRAVITY_CENTER); // 白板:屏幕最短边 80%
+                lattView.setUserHeight(0, whiteboardSize(), LattView.DIMEN_GRAVITY_CENTER);
+                lattView.seek(0, 0);
+                lattView.post(() -> centerWhiteboard(lattView));
+            });
+        }));
+    }
+
+    // 布局端页面
+    private View layoutPage() {
+        return build(linear(page -> {
+            page.size(-1, -1)
+            .vertical();
+            page.layout(LattLayout.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
+                lattLayout = latt.ref();
+                lattLayout.setMeasureMode(LattLayout.MEASURE_MODE_WIDTH);
+                lattLayout.setAdapter(new LattLayoutAdapter(myContext(),
+                    () -> -30,
+                    () -> -50,
+                    () -> 30,
+                    () -> 50
+                ) {
+                    @Override
+                    public int getHolderType(int col, int row) {
+                        return typeOf(col, row);
+                    }
+                    @Override
+                    public LattLayout.LattHolder onCreateLattHolder(int type) {
+                        return type == TYPE_PAINT ? new PaintLayoutHolder() : new CellLayoutHolder();
+                    }
+                    @Override
+                    public void onBindLattHolder(LattLayout.LattHolder holder, int col, int row) {
+                        if (holder instanceof CellLayoutHolder) {
+                            ((CellLayoutHolder) holder).bind(col, row); // 白板不需要绑定
+                        }
+                    }
+                });
+                lattLayout.setUserWidth(0, whiteboardSize(), LattView.DIMEN_GRAVITY_CENTER); // 白板:屏幕最短边 80%
+                lattLayout.setUserHeight(0, whiteboardSize(), LattView.DIMEN_GRAVITY_CENTER);
+                lattLayout.seek(0, 0);
+                lattLayout.post(() -> centerWhiteboard(lattLayout));
+            });
+        }));
+    }
+
     // 画布端:普通坐标单元格(边框 + 水波纹)
     private class CellCanvasHolder extends LattView.LattHolder {
 
@@ -221,12 +288,7 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             tv.setPadding(dp2px(16), dp2px(12));
             tv.setCentered(true);
             tv.setInvalidator(() -> CellCanvasHolder.this.invalidate());
-            GradientDrawable border = new GradientDrawable();
-            border.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
-            Drawable ripple = selectableBackground();
-            tv.setBackground(ripple != null
-                    ? new LayerDrawable(new Drawable[]{border, ripple})
-                    : border);
+            tv.setBackground(new CellBackground(myContext(), 0, dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT)));
         }
 
         // 绑定逻辑坐标(内容即坐标本身)
@@ -251,8 +313,8 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
 
         @Override
-        public void draw(Canvas canvas, int width, int height) {
-            tv.draw(canvas, width, height);
+        public void draw(Canvas canvas) {
+            tv.draw(canvas, getWidth(), getHeight());
         }
 
         @Override
@@ -310,8 +372,8 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
 
         @Override
-        public void draw(Canvas canvas, int width, int height) {
-            whiteboard.ensureSize(width, height);
+        public void draw(Canvas canvas) {
+            whiteboard.ensureSize(getWidth(), getHeight());
             whiteboard.draw(canvas);
         }
 
@@ -325,14 +387,10 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
         CellLayoutHolder() {
             super(build(text(tv -> {
-                GradientDrawable gd = new GradientDrawable();
-                gd.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
-                Drawable ripple = selectableBackground();
                 tv.textSizeDp(18)
                 .paddingHorizontalDp(16)
                 .paddingVerticalDp(12)
-                .gravity(Gravity.CENTER)
-                .background(ripple != null ? new LayerDrawable(new Drawable[]{gd, ripple}) : gd);
+                .gravity(Gravity.CENTER);
             })));
             TextView tv = (TextView) contentView;
             tv.setOnClickListener(v -> postText("单击 (" + col + ", " + row + ")"));
@@ -349,6 +407,7 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             TextView tv = (TextView) contentView;
             tv.setText("(" + col + ", " + row + ")");
             tv.setTextColor(color(M_COLOR_ON_SURFACE));
+            tv.setBackground(new CellBackground(myContext(), 0, dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT)));
         }
 
     }
@@ -405,155 +464,6 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             super(new PaintView(myContext()));
         }
 
-    }
-
-    // 分页适配器(页面构建一次复用)
-    private class PageAdapter extends PagerAdapter {
-
-        private final View[] pages = new View[2];
-
-        @Override
-        public int getCount() {
-            return pages.length;
-        }
-
-        @Override
-        public boolean isViewFromObject(View view, Object object) {
-            return view == object;
-        }
-
-        @Override
-        public Object instantiateItem(ViewGroup container, int position) {
-            if (pages[position] == null) {
-                pages[position] = position == 0 ? canvasPage() : layoutPage();
-            }
-            container.addView(pages[position]);
-            return pages[position];
-        }
-
-        @Override
-        public void destroyItem(ViewGroup container, int position, Object object) {
-            container.removeView((View) object); // 页面对象保留复用
-        }
-
-    }
-
-    // 禁止滑动换页的分页器(换页只走底部导航栏)
-    public static class NoSwipeViewPager extends ViewPager {
-
-        public NoSwipeViewPager(Context context) {
-            super(context);
-        }
-
-        // 触摸全部交给内容(网格自由滚动)
-        @Override
-        public boolean onInterceptTouchEvent(MotionEvent ev) {
-            return false;
-        }
-
-        @Override
-        public boolean onTouchEvent(MotionEvent ev) {
-            return false;
-        }
-
-    }
-
-    // 画布端页面
-    private View canvasPage() {
-        return build(linear(page -> {
-            page.size(-1, -1)
-            .vertical();
-            page.view(LattView.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
-                lattView = latt.ref();
-                LattView view = lattView;
-                view.setMeasureMode(LattView.MEASURE_MODE_WIDTH);
-                view.setAdapter(new LattView.Adapter() {
-                    @Override
-                    public LattView.LattHolder onCreateLattHolder(int type) {
-                        return type == TYPE_PAINT ? new PaintCanvasHolder() : new CellCanvasHolder();
-                    }
-                    @Override
-                    public int getHolderType(int col, int row) {
-                        return typeOf(col, row);
-                    }
-                    @Override
-                    public int getLeftBound() {
-                        return -30;
-                    }
-                    @Override
-                    public int getTopBound() {
-                        return -50;
-                    }
-                    @Override
-                    public int getRightBound() {
-                        return 30;
-                    }
-                    @Override
-                    public int getBottomBound() {
-                        return 50;
-                    }
-                    @Override
-                    public void onBindLattHolder(LattView.LattHolder holder, int col, int row) {
-                        if (holder instanceof CellCanvasHolder) {
-                            ((CellCanvasHolder) holder).bind(col, row); // 白板不需要绑定
-                        }
-                    }
-                });
-                view.setUserWidth(0, whiteboardSize(), LattView.DIMEN_GRAVITY_CENTER); // 白板:屏幕最短边 80%
-                view.setUserHeight(0, whiteboardSize(), LattView.DIMEN_GRAVITY_CENTER);
-                view.seek(0, 0);
-                view.post(() -> centerWhiteboard(view));
-            });
-        }));
-    }
-
-    // 布局端页面
-    private View layoutPage() {
-        return build(linear(page -> {
-            page.size(-1, -1)
-            .vertical();
-            page.layout(LattLayout.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
-                lattLayout = latt.ref();
-                LattLayout view = lattLayout;
-                view.setMeasureMode(LattView.MEASURE_MODE_WIDTH);
-                view.setAdapter(new LattLayout.Adapter() {
-                    @Override
-                    public LattLayout.LattHolder onCreateLattHolder(int type) {
-                        return type == TYPE_PAINT ? new PaintLayoutHolder() : new CellLayoutHolder();
-                    }
-                    @Override
-                    public int getHolderType(int col, int row) {
-                        return typeOf(col, row);
-                    }
-                    @Override
-                    public int getLeftBound() {
-                        return -30;
-                    }
-                    @Override
-                    public int getTopBound() {
-                        return -50;
-                    }
-                    @Override
-                    public int getRightBound() {
-                        return 30;
-                    }
-                    @Override
-                    public int getBottomBound() {
-                        return 50;
-                    }
-                    @Override
-                    public void onBindLattHolder(LattLayout.LattHolder holder, int col, int row) {
-                        if (holder instanceof CellLayoutHolder) {
-                            ((CellLayoutHolder) holder).bind(col, row); // 白板不需要绑定
-                        }
-                    }
-                });
-                view.setUserWidth(0, whiteboardSize(), LattView.DIMEN_GRAVITY_CENTER); // 白板:屏幕最短边 80%
-                view.setUserHeight(0, whiteboardSize(), LattView.DIMEN_GRAVITY_CENTER);
-                view.seek(0, 0);
-                view.post(() -> centerWhiteboard(view));
-            });
-        }));
     }
 
 }

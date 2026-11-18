@@ -1,25 +1,22 @@
 package com.ahheng.latt2d.demo.grid;
 
-import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import androidx.viewpager.widget.PagerAdapter;
 import androidx.viewpager.widget.ViewPager;
-
-import com.google.android.material.bottomnavigation.BottomNavigationView;
 
 import com.ahheng.hdsl.HDSL;
 import com.ahheng.latt2d.demo.UiPage;
+import com.ahheng.latt2d.demo.grid.adp.LattLayoutAdapter;
+import com.ahheng.latt2d.demo.grid.adp.LattViewAdapter;
+import com.ahheng.latt2d.demo.grid.adp.UiPageAdapter;
+import com.ahheng.latt2d.demo.grid.drawable.CellBackground;
+import com.ahheng.latt2d.demo.grid.widget.NoSwipeViewPager;
 import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.Int32MenuItem;
@@ -31,23 +28,23 @@ import com.ahheng.latt2d.demo.text.FakeTextView;
 import com.ahheng.latt2d.render.AndroidViewRenderer;
 import com.ahheng.latt2d.render.canvas.LattView;
 import com.ahheng.latt2d.render.layout.LattLayout;
-
+import com.google.android.material.bottomnavigation.BottomNavigationView;
 
 // 触摸事件 Demo
 public class TouchGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
+    private LattView lattView; // 单元格画布
+    private LattLayout lattLayout; // 单元格布局
+    private ViewPager viewPager; // 分页布局
+    private BottomNavigationView navigation; // 导航栏
 
-    private LattView lattView; // 画布端引用
-    private LattLayout lattLayout; // 布局端引用
-    private ViewPager viewPager; // 分页器
-    private BottomNavigationView navigation; // 底部导航
     private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
-    private final Int32MenuItem int32MenuItem = new Int32MenuItem(-30, -50, 30, 50);
+    private final Int32MenuItem int32MenuItem = new Int32MenuItem(-30, -50, 30, 50); // int32 扩展菜单
     private final RandomSizeMenu widthMenu = new RandomSizeMenu(true); // 随机宽度菜单
     private final RandomSizeMenu heightMenu = new RandomSizeMenu(false); // 随机高度菜单
-    private final BaseMenuItem sizeMenuItem = new BaseMenuItem("随机调整尺寸", false, null); // 尺寸菜单(宽度/高度子项)
+    private final BaseMenuItem sizeMenuItem = new BaseMenuItem("随机调整尺寸", false, null); // 随机尺寸菜单
 
-    // 快速旅行(只驱动当前显示的渲染端)
+    // 快速旅行
     private final TravellerMenuItem travellerMenuItem = new TravellerMenuItem(new TravellerMenuItem.Target() {
         @Override
         public int getLeftBound() {
@@ -150,6 +147,8 @@ public class TouchGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("触摸事件");
+
+        // 注册菜单
         addMenuItem(debugMenuItem);
         addMenuItem(int32MenuItem);
         sizeMenuItem.addItem(widthMenu);
@@ -160,24 +159,15 @@ public class TouchGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         widthMenu.addTarget(layoutSizeTarget);
         heightMenu.addTarget(canvasSizeTarget);
         heightMenu.addTarget(layoutSizeTarget);
-        debugMenuItem.setAction(() -> {
-            LattView canvas = lattView;
-            if (canvas != null) canvas.setDebugPanelEnabled(debugMenuItem.isChecked());
-            LattLayout layout = lattLayout;
-            if (layout != null) layout.setDebugPanelEnabled(debugMenuItem.isChecked());
-        });
-        int32MenuItem.setAction(() -> {
-            LattView canvas = lattView;
-            if (canvas != null) canvas.snap();
-            LattLayout layout = lattLayout;
-            if (layout != null) layout.snap();
-        });
+
         setContentView(build(linear(pageLayout -> {
             pageLayout.size(-1, -1)
             .vertical();
             pageLayout.layout(NoSwipeViewPager.class, new LinearLayout.LayoutParams(-1, 0, 1), vp -> {
                 viewPager = vp.ref();
-                viewPager.setAdapter(new PageAdapter());
+                viewPager.setAdapter(new UiPageAdapter(
+                    canvasPage(), layoutPage()
+                ));
                 viewPager.addOnPageChangeListener(new ViewPager.SimpleOnPageChangeListener() {
                     @Override
                     public void onPageSelected(int position) {
@@ -195,9 +185,18 @@ public class TouchGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 });
             });
         })));
+        // 绑定调试面板菜单
+        debugMenuItem.setAction(() -> {
+            lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
+            lattLayout.setDebugPanelEnabled(debugMenuItem.isChecked());
+        });
+        // 绑定 int32 扩展菜单
+        int32MenuItem.setAction(() -> {
+            lattView.snap();
+            lattLayout.snap();
+        });
     }
 
-    // 关闭时置 null 适配器清理资源
     @Override
     protected void onDestroy() {
         widthMenu.cancelAnimator();
@@ -209,9 +208,60 @@ public class TouchGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         super.onDestroy();
     }
 
-    // 取系统提供的点击水波纹(主题决定风格，M3 主题下即 M3 水波纹)
-    private Drawable selectableBackground() {
-        return drawable(android.R.attr.selectableItemBackground);
+    // 画布端页面
+    private View canvasPage() {
+        return build(linear(page -> {
+            page.size(-1, -1)
+            .vertical();
+            page.view(LattView.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
+                lattView = latt.ref();
+                lattView.setMeasureMode(LattView.MEASURE_MODE_WIDTH);
+                lattView.setAdapter(new LattViewAdapter(myContext(),
+                    () -> int32MenuItem.getLeftBound(),
+                    () -> int32MenuItem.getTopBound(),
+                    () -> int32MenuItem.getRightBound(),
+                    () -> int32MenuItem.getBottomBound()
+                ) {
+                    @Override
+                    public LattView.LattHolder onCreateLattHolder(int type) {
+                        return new CanvasHolder();
+                    }
+                    @Override
+                    public void onBindLattHolder(LattView.LattHolder holder, int col, int row) {
+                        ((CanvasHolder) holder).bind(col, row);
+                    }
+                });
+                lattView.seek(0, 0);
+            });
+        }));
+    }
+
+    // 布局端页面
+    private View layoutPage() {
+        return build(linear(page -> {
+            page.size(-1, -1)
+            .vertical();
+            page.layout(LattLayout.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
+                lattLayout = latt.ref();
+                lattLayout.setMeasureMode(LattLayout.MEASURE_MODE_WIDTH);
+                lattLayout.setAdapter(new LattLayoutAdapter(myContext(),
+                    () -> int32MenuItem.getLeftBound(),
+                    () -> int32MenuItem.getTopBound(),
+                    () -> int32MenuItem.getRightBound(),
+                    () -> int32MenuItem.getBottomBound()
+                ) {
+                    @Override
+                    public LattLayout.LattHolder onCreateLattHolder(int type) {
+                        return new LayoutHolder();
+                    }
+                    @Override
+                    public void onBindLattHolder(LattLayout.LattHolder holder, int col, int row) {
+                        ((LayoutHolder) holder).bind(col, row);
+                    }
+                });
+                lattLayout.seek(0, 0);
+            });
+        }));
     }
 
     // 画布单元格(背景委托 Drawable:边框 + 水波纹，点击/长按由宿主分发)
@@ -226,13 +276,8 @@ public class TouchGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             tv.setPadding(dp2px(16), dp2px(12));
             tv.setCentered(true);
             tv.setInvalidator(() -> CanvasHolder.this.invalidate()); // 背景重绘请求接到宿主
-            // 边框 + 系统水波纹:背景一律通过 Drawable 组合实现
-            GradientDrawable border = new GradientDrawable();
-            border.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
-            Drawable ripple = selectableBackground();
-            tv.setBackground(ripple != null
-                    ? new LayerDrawable(new Drawable[]{border, ripple})
-                    : border);
+            // 组合背景:底色 + 边框 + 系统水波纹
+            tv.setBackground(new CellBackground(myContext(), 0, dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT)));
         }
 
         // 绑定逻辑坐标(内容即坐标本身，正常走测量)
@@ -258,8 +303,8 @@ public class TouchGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
 
         @Override
-        public void draw(Canvas canvas, int width, int height) {
-            tv.draw(canvas, width, height);
+        public void draw(Canvas canvas) {
+            tv.draw(canvas, getWidth(), getHeight());
         }
 
         // 触目时以按下点为热点展开水波纹，抬起释放
@@ -293,14 +338,11 @@ public class TouchGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
         LayoutHolder() {
             super(build(text(tv -> {
-                GradientDrawable gd = new GradientDrawable();
-                gd.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
-                Drawable ripple = selectableBackground();
                 tv.textSizeDp(18)
                 .paddingHorizontalDp(16)
                 .paddingVerticalDp(12)
                 .gravity(Gravity.CENTER)
-                .background(ripple != null ? new LayerDrawable(new Drawable[]{gd, ripple}) : gd);
+                .background(new CellBackground(myContext(), 0, dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT)));
             })));
             TextView tv = (TextView) contentView;
             tv.setOnClickListener(v -> postText("单击 (" + col + ", " + row + ")"));
@@ -319,137 +361,6 @@ public class TouchGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             tv.setTextColor(color(M_COLOR_ON_SURFACE));
         }
 
-    }
-
-    // 分页适配器(页面构建一次复用)
-    private class PageAdapter extends PagerAdapter {
-
-        private final View[] pages = new View[2];
-
-        @Override
-        public int getCount() {
-            return pages.length;
-        }
-
-        @Override
-        public boolean isViewFromObject(View view, Object object) {
-            return view == object;
-        }
-
-        @Override
-        public Object instantiateItem(ViewGroup container, int position) {
-            if (pages[position] == null) {
-                pages[position] = position == 0 ? canvasPage() : layoutPage();
-            }
-            container.addView(pages[position]);
-            return pages[position];
-        }
-
-        @Override
-        public void destroyItem(ViewGroup container, int position, Object object) {
-            container.removeView((View) object); // 页面对象保留复用
-        }
-
-    }
-
-    // 禁止滑动换页的分页器(换页只走底部导航栏)
-    public static class NoSwipeViewPager extends ViewPager {
-
-        public NoSwipeViewPager(Context context) {
-            super(context);
-        }
-
-        // 触摸全部交给内容(网格自由滚动)
-        @Override
-        public boolean onInterceptTouchEvent(MotionEvent ev) {
-            return false;
-        }
-
-        @Override
-        public boolean onTouchEvent(MotionEvent ev) {
-            return false;
-        }
-
-    }
-
-    // 画布端页面
-    private View canvasPage() {
-        return build(linear(page -> {
-            page.size(-1, -1)
-            .vertical();
-            page.view(LattView.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
-                lattView = latt.ref();
-                LattView view = lattView;
-                view.setMeasureMode(LattView.MEASURE_MODE_WIDTH);
-                view.setAdapter(new LattView.Adapter() {
-                    @Override
-                    public LattView.LattHolder onCreateLattHolder(int type) {
-                        return new CanvasHolder();
-                    }
-                    @Override
-                    public void onBindLattHolder(LattView.LattHolder holder, int col, int row) {
-                        ((CanvasHolder) holder).bind(col, row);
-                    }
-                    @Override
-                    public int getLeftBound() {
-                        return int32MenuItem.getLeftBound();
-                    }
-                    @Override
-                    public int getTopBound() {
-                        return int32MenuItem.getTopBound();
-                    }
-                    @Override
-                    public int getRightBound() {
-                        return int32MenuItem.getRightBound();
-                    }
-                    @Override
-                    public int getBottomBound() {
-                        return int32MenuItem.getBottomBound();
-                    }
-                });
-                view.seek(0, 0);
-            });
-        }));
-    }
-
-    // 布局端页面
-    private View layoutPage() {
-        return build(linear(page -> {
-            page.size(-1, -1)
-            .vertical();
-            page.layout(LattLayout.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
-                lattLayout = latt.ref();
-                LattLayout view = lattLayout;
-                view.setMeasureMode(LattView.MEASURE_MODE_WIDTH);
-                view.setAdapter(new LattLayout.Adapter() {
-                    @Override
-                    public LattLayout.LattHolder onCreateLattHolder(int type) {
-                        return new LayoutHolder();
-                    }
-                    @Override
-                    public void onBindLattHolder(LattLayout.LattHolder holder, int col, int row) {
-                        ((LayoutHolder) holder).bind(col, row);
-                    }
-                    @Override
-                    public int getLeftBound() {
-                        return int32MenuItem.getLeftBound();
-                    }
-                    @Override
-                    public int getTopBound() {
-                        return int32MenuItem.getTopBound();
-                    }
-                    @Override
-                    public int getRightBound() {
-                        return int32MenuItem.getRightBound();
-                    }
-                    @Override
-                    public int getBottomBound() {
-                        return int32MenuItem.getBottomBound();
-                    }
-                });
-                view.seek(0, 0);
-            });
-        }));
     }
 
 }

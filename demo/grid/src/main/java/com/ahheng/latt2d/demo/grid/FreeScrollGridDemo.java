@@ -1,24 +1,17 @@
 package com.ahheng.latt2d.demo.grid;
 
-import android.content.Context;
-import android.graphics.Canvas;
-import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
-import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.LinearLayout;
-import android.widget.TextView;
 
-import androidx.viewpager.widget.PagerAdapter;
 import androidx.viewpager.widget.ViewPager;
-
-import com.google.android.material.bottomnavigation.BottomNavigationView;
 
 import com.ahheng.hdsl.HDSL;
 import com.ahheng.latt2d.demo.UiPage;
+import com.ahheng.latt2d.demo.grid.adp.LattLayoutAdapter;
+import com.ahheng.latt2d.demo.grid.adp.LattViewAdapter;
+import com.ahheng.latt2d.demo.grid.adp.UiPageAdapter;
+import com.ahheng.latt2d.demo.grid.widget.NoSwipeViewPager;
 import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.Int32MenuItem;
@@ -26,27 +19,27 @@ import com.ahheng.latt2d.demo.menu.impl.RandomSizeMenu;
 import com.ahheng.latt2d.demo.menu.impl.TravellerMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
-import com.ahheng.latt2d.demo.text.FakeTextView;
 import com.ahheng.latt2d.render.AndroidViewRenderer;
 import com.ahheng.latt2d.render.canvas.LattView;
 import com.ahheng.latt2d.render.layout.LattLayout;
-
+import com.google.android.material.bottomnavigation.BottomNavigationView;
 
 // 自由滚动 Demo
 public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
 
-    private LattView lattView; // 画布端引用
-    private LattLayout lattLayout; // 布局端引用
-    private ViewPager viewPager; // 分页器
-    private BottomNavigationView navigation; // 底部导航
+    private LattView lattView; // 单元格画布
+    private LattLayout lattLayout; // 单元格布局
+    private ViewPager viewPager; // 分页布局
+    private BottomNavigationView navigation; // 导航栏
+
     private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
-    private final Int32MenuItem int32MenuItem = new Int32MenuItem(-30, -50, 30, 50);
+    private final Int32MenuItem int32MenuItem = new Int32MenuItem(-30, -50, 30, 50); // int32 扩展菜单
     private final RandomSizeMenu widthMenu = new RandomSizeMenu(true); // 随机宽度菜单
     private final RandomSizeMenu heightMenu = new RandomSizeMenu(false); // 随机高度菜单
-    private final BaseMenuItem sizeMenuItem = new BaseMenuItem("随机调整尺寸", false, null); // 尺寸菜单(宽度/高度子项)
+    private final BaseMenuItem sizeMenuItem = new BaseMenuItem("随机调整尺寸", false, null); // 随机尺寸菜单
 
-    // 快速旅行(只驱动当前显示的渲染端)
+    // 快速旅行
     private final TravellerMenuItem travellerMenuItem = new TravellerMenuItem(new TravellerMenuItem.Target() {
         @Override
         public int getLeftBound() {
@@ -149,7 +142,8 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("自由滚动");
-        // 页面开头注册菜单(缓存于 UiPage)
+
+        // 注册菜单
         addMenuItem(debugMenuItem);
         addMenuItem(int32MenuItem);
         sizeMenuItem.addItem(widthMenu);
@@ -160,26 +154,15 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         widthMenu.addTarget(layoutSizeTarget);
         heightMenu.addTarget(canvasSizeTarget);
         heightMenu.addTarget(layoutSizeTarget);
-        // 调试面板动作注入(菜单状态翻转时应用到双端)
-        debugMenuItem.setAction(() -> {
-            LattView canvas = lattView;
-            if (canvas != null) canvas.setDebugPanelEnabled(debugMenuItem.isChecked());
-            LattLayout layout = lattLayout;
-            if (layout != null) layout.setDebugPanelEnabled(debugMenuItem.isChecked());
-        });
-        // Int32 边界切换后吸附回有效范围
-        int32MenuItem.setAction(() -> {
-            LattView canvas = lattView;
-            if (canvas != null) canvas.snap();
-            LattLayout layout = lattLayout;
-            if (layout != null) layout.snap();
-        });
+
         setContentView(build(linear(pageLayout -> {
             pageLayout.size(-1, -1)
             .vertical();
             pageLayout.layout(NoSwipeViewPager.class, new LinearLayout.LayoutParams(-1, 0, 1), vp -> {
                 viewPager = vp.ref();
-                viewPager.setAdapter(new PageAdapter());
+                viewPager.setAdapter(new UiPageAdapter(
+                    canvasPage(), layoutPage()
+                ));
                 viewPager.addOnPageChangeListener(new ViewPager.SimpleOnPageChangeListener() {
                     @Override
                     public void onPageSelected(int position) {
@@ -197,9 +180,18 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 });
             });
         })));
+        // 绑定调试面板菜单
+        debugMenuItem.setAction(() -> {
+            lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
+            lattLayout.setDebugPanelEnabled(debugMenuItem.isChecked());
+        });
+        // 绑定 int32 扩展菜单
+        int32MenuItem.setAction(() -> {
+            lattView.snap();
+            lattLayout.snap();
+        });
     }
 
-    // 关闭时置 null 适配器清理资源
     @Override
     protected void onDestroy() {
         widthMenu.cancelAnimator();
@@ -211,115 +203,6 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         super.onDestroy();
     }
 
-    // 画布单元格(模拟文本单元驱动:表头容器底色，正文透明)
-    private class CanvasHolder extends LattView.LattHolder {
-
-        private final FakeTextView tv = new FakeTextView(); // 模拟文本单元
-
-        CanvasHolder() {
-            // 背景与布局端同款:通过 Drawable 代理绘制
-            GradientDrawable bg = new GradientDrawable();
-            bg.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
-            tv.setBackground(bg);
-            tv.setTextSize(dp2px(18));
-            tv.setPadding(dp2px(16), dp2px(12));
-            tv.setCentered(true);
-        }
-
-        // 绑定逻辑坐标(内容即坐标本身，正常走测量)
-        void bind(int col, int row) {
-            tv.setText("(" + col + ", " + row + ")");
-            tv.setTextColor(color(M_COLOR_ON_SURFACE));
-        }
-
-        @Override
-        public void onMeasure(boolean hasFixedWidth, boolean hasFixedHeight, int width, int height) {
-            tv.measure(hasFixedWidth, hasFixedHeight, width, height);
-            setMeasuredDimension(tv.getMeasuredWidth(), tv.getMeasuredHeight());
-        }
-
-        @Override
-        public void draw(Canvas canvas, int width, int height) {
-            tv.draw(canvas, width, height);
-        }
-
-    }
-
-    // 布局单元格(TextView 直挂，样式与画布端一致)
-    private class LayoutHolder extends LattLayout.LattHolder {
-
-        LayoutHolder() {
-            super(build(text(tv -> {
-                GradientDrawable gd = new GradientDrawable();
-                gd.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
-                tv.textSizeDp(18)
-                .paddingHorizontalDp(16)
-                .paddingVerticalDp(12)
-                .gravity(Gravity.CENTER)
-                .background(gd);
-            })));
-        }
-
-        // 绑定文本与配色(正文前景色)
-        void bind(int col, int row) {
-            TextView tv = (TextView) contentView;
-            tv.setText("(" + col + ", " + row + ")");
-            tv.setTextColor(color(M_COLOR_ON_SURFACE));
-        }
-
-    }
-
-    // 分页适配器(页面构建一次复用)
-    private class PageAdapter extends PagerAdapter {
-
-        private final View[] pages = new View[2];
-
-        @Override
-        public int getCount() {
-            return pages.length;
-        }
-
-        @Override
-        public boolean isViewFromObject(View view, Object object) {
-            return view == object;
-        }
-
-        @Override
-        public Object instantiateItem(ViewGroup container, int position) {
-            if (pages[position] == null) {
-                pages[position] = position == 0 ? canvasPage() : layoutPage();
-            }
-            container.addView(pages[position]);
-            return pages[position];
-        }
-
-        @Override
-        public void destroyItem(ViewGroup container, int position, Object object) {
-            container.removeView((View) object); // 页面对象保留复用
-        }
-
-    }
-
-    // 禁止滑动换页的分页器(换页只走底部导航栏)
-    public static class NoSwipeViewPager extends ViewPager {
-
-        public NoSwipeViewPager(Context context) {
-            super(context);
-        }
-
-        // 触摸全部交给内容(网格自由滚动)
-        @Override
-        public boolean onInterceptTouchEvent(MotionEvent ev) {
-            return false;
-        }
-
-        @Override
-        public boolean onTouchEvent(MotionEvent ev) {
-            return false;
-        }
-
-    }
-
     // 画布端页面
     private View canvasPage() {
         return build(linear(page -> {
@@ -327,35 +210,14 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             .vertical();
             page.view(LattView.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
                 lattView = latt.ref();
-                LattView view = lattView;
-                view.setMeasureMode(LattView.MEASURE_MODE_WIDTH);
-                view.setAdapter(new LattView.Adapter() {
-                    @Override
-                    public LattView.LattHolder onCreateLattHolder(int type) {
-                        return new CanvasHolder();
-                    }
-                    @Override
-                    public void onBindLattHolder(LattView.LattHolder holder, int col, int row) {
-                        ((CanvasHolder) holder).bind(col, row);
-                    }
-                    @Override
-                    public int getLeftBound() {
-                        return int32MenuItem.getLeftBound();
-                    }
-                    @Override
-                    public int getTopBound() {
-                        return int32MenuItem.getTopBound();
-                    }
-                    @Override
-                    public int getRightBound() {
-                        return int32MenuItem.getRightBound();
-                    }
-                    @Override
-                    public int getBottomBound() {
-                        return int32MenuItem.getBottomBound();
-                    }
-                });
-                view.seek(0, 0);
+                lattView.setMeasureMode(LattView.MEASURE_MODE_WIDTH);
+                lattView.setAdapter(new LattViewAdapter(myContext(),
+                    () -> int32MenuItem.getLeftBound(),
+                    () -> int32MenuItem.getTopBound(),
+                    () -> int32MenuItem.getRightBound(),
+                    () -> int32MenuItem.getBottomBound()
+                ));
+                lattView.seek(0, 0);
             });
         }));
     }
@@ -367,35 +229,14 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             .vertical();
             page.layout(LattLayout.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
                 lattLayout = latt.ref();
-                LattLayout view = lattLayout;
-                view.setMeasureMode(LattView.MEASURE_MODE_WIDTH);
-                view.setAdapter(new LattLayout.Adapter() {
-                    @Override
-                    public LattLayout.LattHolder onCreateLattHolder(int type) {
-                        return new LayoutHolder();
-                    }
-                    @Override
-                    public void onBindLattHolder(LattLayout.LattHolder holder, int col, int row) {
-                        ((LayoutHolder) holder).bind(col, row);
-                    }
-                    @Override
-                    public int getLeftBound() {
-                        return int32MenuItem.getLeftBound();
-                    }
-                    @Override
-                    public int getTopBound() {
-                        return int32MenuItem.getTopBound();
-                    }
-                    @Override
-                    public int getRightBound() {
-                        return int32MenuItem.getRightBound();
-                    }
-                    @Override
-                    public int getBottomBound() {
-                        return int32MenuItem.getBottomBound();
-                    }
-                });
-                view.seek(0, 0);
+                lattLayout.setMeasureMode(LattLayout.MEASURE_MODE_WIDTH);
+                lattLayout.setAdapter(new LattLayoutAdapter(myContext(),
+                    () -> int32MenuItem.getLeftBound(),
+                    () -> int32MenuItem.getTopBound(),
+                    () -> int32MenuItem.getRightBound(),
+                    () -> int32MenuItem.getBottomBound()
+                ));
+                lattLayout.seek(0, 0);
             });
         }));
     }
