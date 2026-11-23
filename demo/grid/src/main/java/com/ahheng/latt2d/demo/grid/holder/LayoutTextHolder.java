@@ -18,7 +18,7 @@ public class LayoutTextHolder extends LattLayout.LattHolder implements UiMod, MR
     public LayoutTextHolder(Context context) {
         super(new TextView(context));
         this.context = context;
-        build(text((TextView) contentView, tv -> {
+        Text((TextView) contentView, tv -> {
             GradientDrawable gd = new GradientDrawable();
             gd.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
             tv.textSizeDp(18)
@@ -27,7 +27,7 @@ public class LayoutTextHolder extends LattLayout.LattHolder implements UiMod, MR
             .gravity(Gravity.CENTER)
             .textColor(color(M_COLOR_ON_SURFACE))
             .background(gd);
-        }));
+        }).get();
     }
 
     public TextView tv() {

@@ -80,4 +80,10 @@ public interface SizeManager extends Service {
     // 清空一切
     void clear();
 
+    // 清除列宽测量结果(不立即重新测量)
+    void clearMeasuredWidth(int col);
+
+    // 清除行高测量结果(不立即重新测量)
+    void clearMeasuredHeight(int row);
+
 }

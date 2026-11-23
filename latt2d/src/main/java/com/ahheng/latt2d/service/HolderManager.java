@@ -98,10 +98,13 @@ public interface HolderManager extends Service {
     void updateRange(int colStart, int rowStart, int colEnd, int rowEnd);
 
     // 更新整列(数据变化)
-    void updateColumn(int col);
+    void updateCol(int col);
 
     // 更新整行(数据变化)
     void updateRow(int row);
+
+    // 一键重刷
+    void updateAll();
 
     // 回收全部数据池实例(活跃/濒死/预取/预载，回收池保留)
     void recycleData();

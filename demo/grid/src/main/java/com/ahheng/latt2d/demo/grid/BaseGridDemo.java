@@ -11,7 +11,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.ahheng.hdsl.HDSL;
-import com.ahheng.hdsl.md.Element;
+import com.ahheng.hdsl.component.Component;
+import com.ahheng.hdsl.component.text.RefText;
 import com.ahheng.latt2d.demo.UiPage;
 import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
@@ -38,8 +39,8 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     }
 
     // 区块标题
-    private Element<TextView> sectionTitle(String text) {
-        return text(tv -> {
+    private Component<TextView, RefText<TextView, ?>> sectionTitle(String text) {
+        return Text(tv -> {
             tv.text("# " + text)
             .textSizeDp(22)
             .textColor(color(M_COLOR_ON_SURFACE))
@@ -55,14 +56,14 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         // 注册菜单
         addMenuItem(debugMenuItem);
 
-        setContentView(build(linear(pageLayout -> {
+        setContentView(Linear(pageLayout -> {
             pageLayout.size(-1, -1)
             .vertical();
-            pageLayout.layout(linear(canvas -> {
+            pageLayout.add(Linear(canvas -> {
                 // 上半单元格画布
                 canvas.paddingDp(8)
                 .vertical();
-                canvas.view(sectionTitle("LattView"));
+                canvas.add(sectionTitle("LattView"));
                 canvas.view(LattView.class, latt -> {
                     lattView = latt.ref();
                     LattView view = lattView;
@@ -95,11 +96,11 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                     });
                 });
             }), new LinearLayout.LayoutParams(-1, 0, 1));
-            pageLayout.layout(linear(layout -> {
+            pageLayout.add(Linear(layout -> {
                 // 下班单元格布局
                 layout.paddingDp(8)
                 .vertical();
-                layout.view(sectionTitle("LattLayout"));
+                layout.add(sectionTitle("LattLayout"));
                 layout.view(LattLayout.class, latt -> {
                     lattLayout = latt.ref();
                     LattLayout view = lattLayout;
@@ -107,7 +108,7 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                     view.setAdapter(new LattLayout.Adapter() {
                         @Override
                         public LattLayout.LattHolder onCreateLattHolder(int type) {
-                        	return new LattLayout.LattHolder(build(text(tv -> {
+                        	return new LattLayout.LattHolder(Text(tv -> {
                                 GradientDrawable gd = new GradientDrawable();
                                 gd.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
                                 tv.textSizeDp(18)
@@ -115,7 +116,7 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                                 .paddingVerticalDp(12)
                                 .gravity(Gravity.CENTER)
                                 .background(gd);
-                            })));
+                            }).get());
                         }
                         @Override
                         public void onBindLattHolder(LattLayout.LattHolder holder, int col, int row) {
@@ -144,7 +145,7 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                     });
                 });
             }), new LinearLayout.LayoutParams(-1, 0, 1));
-        })));
+        }).get());
         debugMenuItem.setAction(() -> {
             lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
             lattLayout.setDebugPanelEnabled(debugMenuItem.isChecked());

@@ -24,11 +24,12 @@ import com.ahheng.latt2d.demo.DemoInfo;
 import com.ahheng.latt2d.demo.ProxyActivity;
 import com.ahheng.latt2d.demo.grid.BaseGridDemo;
 import com.ahheng.latt2d.demo.grid.FreeScrollGridDemo;
+import com.ahheng.latt2d.demo.grid.GridEditor;
 import com.ahheng.latt2d.demo.grid.MultiTypeGridDemo;
 import com.ahheng.latt2d.demo.grid.PaintGridDemo;
-import com.ahheng.latt2d.demo.grid.UpdateGridDemo;
 import com.ahheng.latt2d.demo.grid.SizeGridDemo;
 import com.ahheng.latt2d.demo.grid.TouchGridDemo;
+import com.ahheng.latt2d.demo.grid.UpdateGridDemo;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
@@ -49,7 +50,8 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         new DemoInfo("触摸事件", "验证单元格的触摸反馈：水波纹、单击与长按", "广度", TouchGridDemo.class),
         new DemoInfo("多类型单元格", "柏林噪声分布：空单元格与 N 种不同背景色的单元格", "广度", MultiTypeGridDemo.class),
         new DemoInfo("绘画白板", "原点白板按下即请求不拦截事件并绘图，旧笔迹逐次淡出", "广度", PaintGridDemo.class),
-        new DemoInfo("数据更新", "定时器每秒换色，仅更新目标单元格/列/行/范围可见，其余为 null", "广度", UpdateGridDemo.class)
+        new DemoInfo("数据更新", "定时器每秒换色，仅更新目标单元格/列/行/范围可见，其余为 null", "广度", UpdateGridDemo.class),
+        new DemoInfo("表格编辑", "CSV/TSV表格编辑", "广度", GridEditor.class)
     );
 
     @Override

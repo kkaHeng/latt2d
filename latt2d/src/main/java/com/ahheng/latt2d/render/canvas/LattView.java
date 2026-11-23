@@ -758,6 +758,14 @@ public class LattView extends View implements AndroidViewRenderer {
     }
 
     // 适配器
-    public static abstract class Adapter extends BaseLattAdapter<LattHolder> {}
+    public static abstract class Adapter extends BaseLattAdapter<LattHolder> {
+
+        @Override
+        public abstract LattView.LattHolder onCreateLattHolder(int type);
+
+        @Override
+        public abstract void onBindLattHolder(LattView.LattHolder holder, int col, int row);
+
+    }
 
 }

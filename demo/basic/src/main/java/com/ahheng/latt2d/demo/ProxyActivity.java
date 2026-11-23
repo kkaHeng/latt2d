@@ -54,9 +54,10 @@ public class ProxyActivity extends AppCompatActivity implements HDSL {
         Toolbar toolbar = new Toolbar(this);
         setSupportActionBar(toolbar);
         getSupportActionBar().setDisplayHomeAsUpEnabled(true);
-        return build(linear((contentLayout = new LinearLayout(this)),l -> l
+        contentLayout = new LinearLayout(this);
+        return Linear(contentLayout, l -> l
                 .vertical()
-                .view(toolbar, -1, new LinearLayout.LayoutParams(-1, -2))));
+                .view(toolbar, -1, -2)).get();
     }
 
     public void setContent(View view) {

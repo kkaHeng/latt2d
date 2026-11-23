@@ -54,7 +54,7 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         // 注册菜单
         addMenuItem(debugMenuItem);
 
-        setContentView(build(linear(pageLayout -> {
+        setContentView(Linear(pageLayout -> {
             pageLayout.size(-1, -1)
             .vertical();
             pageLayout.layout(NoSwipeViewPager.class, new LinearLayout.LayoutParams(-1, 0, 1), vp -> {
@@ -78,7 +78,7 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                     return true;
                 });
             });
-        })));
+        }).get());
         // 绑定调试面板菜单
         debugMenuItem.setAction(() -> {
             lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
@@ -204,7 +204,7 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 画布端页面
     private View canvasPage() {
-        return build(linear(page -> {
+        return Linear(page -> {
             page.size(-1, -1)
             .vertical();
             page.view(LattView.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
@@ -236,12 +236,12 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 lattView.seek(0, 0);
                 lattView.post(() -> centerWhiteboard(lattView));
             });
-        }));
+        }).get();
     }
 
     // 布局端页面
     private View layoutPage() {
-        return build(linear(page -> {
+        return Linear(page -> {
             page.size(-1, -1)
             .vertical();
             page.layout(LattLayout.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
@@ -273,7 +273,7 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 lattLayout.seek(0, 0);
                 lattLayout.post(() -> centerWhiteboard(lattLayout));
             });
-        }));
+        }).get();
     }
 
     // 画布端:普通坐标单元格(边框 + 水波纹)
@@ -386,12 +386,12 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         private int row; // 当前行
 
         CellLayoutHolder() {
-            super(build(text(tv -> {
+            super(Text(tv -> {
                 tv.textSizeDp(18)
                 .paddingHorizontalDp(16)
                 .paddingVerticalDp(12)
                 .gravity(Gravity.CENTER);
-            })));
+            }).get());
             TextView tv = (TextView) contentView;
             tv.setOnClickListener(v -> postText("单击 (" + col + ", " + row + ")"));
             tv.setOnLongClickListener(v -> {

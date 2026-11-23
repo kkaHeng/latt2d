@@ -37,12 +37,12 @@ public class LattScheduler extends BaseService implements Scheduler {
             @Override
             public int getRightBound() {
                 BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-                return adp != null ? adp.getRightBound() : -1; // 如果没有适配器，返回一个非法空间
+                return adp != null ? adp.getRightBound() : 0; // 如果没有适配器，返回一个非法空间
             }
             @Override
             public int getBottomBound() {
                 BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-                return adp != null ? adp.getBottomBound() : -1; // 如果没有适配器，返回一个非法空间
+                return adp != null ? adp.getBottomBound() : 0; // 如果没有适配器，返回一个非法空间
             }
         }, new LayoutEngine.PlatformInterface() {
             @Override
@@ -123,8 +123,23 @@ public class LattScheduler extends BaseService implements Scheduler {
         boolean inRange = model.colStart >= left && model.colEnd <= right
                 && model.rowStart >= top && model.rowEnd <= bottom;
         if (inRange) return;
-        int col = Math.max(left, Math.min(model.colStart, right));
-        int row = Math.max(top, Math.min(model.rowStart, bottom));
+        // 越界的一侧作为新锚点
+        int col;
+        if (model.colEnd > right) {
+            col = right;
+        } else if (model.colStart < left) {
+            col = left;
+        } else {
+            col = model.colStart;
+        }
+        int row;
+        if (model.rowEnd > bottom) {
+            row = bottom;
+        } else if (model.rowStart < top) {
+            row = top;
+        } else {
+            row = model.rowStart;
+        }
         seek(col, row);
     }
 

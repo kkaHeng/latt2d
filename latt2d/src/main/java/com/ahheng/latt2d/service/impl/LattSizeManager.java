@@ -32,15 +32,15 @@ public class LattSizeManager extends BaseService implements SizeManager {
 
     @Override
     public int getColWidth(int col) {
-        if (userWidths.has(col)) return userWidths.get(col);
-        if (measuredWidths.has(col)) return measuredWidths.get(col);
+        if (userWidths.size() > 0 && userWidths.has(col)) return userWidths.get(col);
+        if (measuredWidths.size() > 0 && measuredWidths.has(col)) return measuredWidths.get(col);
         return defaultWidth;
     }
 
     @Override
     public int getRowHeight(int row) {
-        if (userHeights.has(row)) return userHeights.get(row);
-        if (measuredHeights.has(row)) return measuredHeights.get(row);
+        if (userHeights.size() > 0 && userHeights.has(row)) return userHeights.get(row);
+        if (measuredHeights.size() > 0 && measuredHeights.has(row)) return measuredHeights.get(row);
         return defaultHeight;
     }
 
@@ -220,12 +220,14 @@ public class LattSizeManager extends BaseService implements SizeManager {
         int oldWidth = getColWidth(col);
         measuredWidths.remove(col);
         LayoutEngine le = getService(LayoutEngine.KEY);
-        if (le == null) return;
+        BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+        if (le == null || adp == null) return;
         LayoutModel model = le.getLayoutModel();
-        withService(HolderManager.KEY, hm -> hm.preCol(col, model.rowStart, model.rowEnd));
+        if (adp.containsCol(col)) withService(HolderManager.KEY, hm -> hm.preCol(col, model.rowStart, model.rowEnd));
         int newWidth = getColWidth(col);
         if (newWidth != oldWidth) {
-            le.updateWidth(col, oldWidth, newWidth, LayoutEngine.DIMEN_GRAVITY_CENTER);
+            // 宽度变化只影响右侧,偏移不动
+            le.updateWidth(col, oldWidth, newWidth, LayoutEngine.DIMEN_GRAVITY_START);
         }
     }
 
@@ -238,12 +240,14 @@ public class LattSizeManager extends BaseService implements SizeManager {
         int oldHeight = getRowHeight(row);
         measuredHeights.remove(row);
         LayoutEngine le = getService(LayoutEngine.KEY);
-        if (le == null) return;
+        BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+        if (le == null || adp == null) return;
         LayoutModel model = le.getLayoutModel();
-        withService(HolderManager.KEY, hm -> hm.preRow(row, model.colStart, model.colEnd));
+        if (adp.containsRow(row)) withService(HolderManager.KEY, hm -> hm.preRow(row, model.colStart, model.colEnd));
         int newHeight = getRowHeight(row);
         if (newHeight != oldHeight) {
-            le.updateHeight(row, oldHeight, newHeight, LayoutEngine.DIMEN_GRAVITY_CENTER);
+            // 高度变化只影响下侧,偏移不动
+            le.updateHeight(row, oldHeight, newHeight, LayoutEngine.DIMEN_GRAVITY_START);
         }
     }
 
@@ -252,6 +256,18 @@ public class LattSizeManager extends BaseService implements SizeManager {
     public void clearMeasured() {
         measuredWidths.clear();
         measuredHeights.clear();
+    }
+
+    // 清除指定列的列宽测量结果(不立即重新测量)
+    @Override
+    public void clearMeasuredWidth(int col) {
+        measuredWidths.remove(col);
+    }
+
+    // 清除指定行的行高测量结果(不立即重新测量)
+    @Override
+    public void clearMeasuredHeight(int row) {
+        measuredHeights.remove(row);
     }
 
     // 替换用户列宽表(数据迁移到新容器)

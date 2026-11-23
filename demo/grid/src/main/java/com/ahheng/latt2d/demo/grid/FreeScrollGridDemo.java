@@ -155,7 +155,7 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         heightMenu.addTarget(canvasSizeTarget);
         heightMenu.addTarget(layoutSizeTarget);
 
-        setContentView(build(linear(pageLayout -> {
+        setContentView(Linear(pageLayout -> {
             pageLayout.size(-1, -1)
             .vertical();
             pageLayout.layout(NoSwipeViewPager.class, new LinearLayout.LayoutParams(-1, 0, 1), vp -> {
@@ -179,7 +179,7 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                     return true;
                 });
             });
-        })));
+        }).get());
         // 绑定调试面板菜单
         debugMenuItem.setAction(() -> {
             lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
@@ -205,7 +205,7 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 画布端页面
     private View canvasPage() {
-        return build(linear(page -> {
+        return Linear(page -> {
             page.size(-1, -1)
             .vertical();
             page.view(LattView.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
@@ -219,12 +219,12 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 ));
                 lattView.seek(0, 0);
             });
-        }));
+        }).get();
     }
 
     // 布局端页面
     private View layoutPage() {
-        return build(linear(page -> {
+        return Linear(page -> {
             page.size(-1, -1)
             .vertical();
             page.layout(LattLayout.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
@@ -238,7 +238,7 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 ));
                 lattLayout.seek(0, 0);
             });
-        }));
+        }).get();
     }
 
 }

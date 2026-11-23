@@ -6,7 +6,8 @@
         <!-- 代理宿主：所有 Demo 页经由此 Activity 反射启动，免清单注册 -->
         <activity
             android:name="com.ahheng.latt2d.demo.ProxyActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:windowSoftInputMode="adjustPan" />
 
     </application>
 

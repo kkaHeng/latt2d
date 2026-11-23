@@ -21,4 +21,5 @@ dependencies {
     implementation libs.hdsl
     implementation libs.material
     implementation libs.viewpager
+    implementation libs.univocity.parsers
 }

@@ -526,6 +526,14 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
     }
 
     // 适配器
-    public static abstract class Adapter extends BaseLattAdapter<LattHolder> {}
+    public static abstract class Adapter extends BaseLattAdapter<LattHolder> {
+
+        @Override
+        public abstract LattLayout.LattHolder onCreateLattHolder(int type);
+
+        @Override
+        public abstract void onBindLattHolder(LattLayout.LattHolder holder, int col, int row);
+
+    }
 
 }

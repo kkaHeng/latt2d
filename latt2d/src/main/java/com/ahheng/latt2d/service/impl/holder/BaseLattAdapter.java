@@ -39,4 +39,25 @@ public abstract class BaseLattAdapter <T extends BaseLattHolder> implements Serv
     	return Integer.MAX_VALUE;
     }
 
-}
+    // 检查是否包含坐标
+    public boolean contains(int col, int row) {
+    	return containsCol(col) && containsRow(row);
+    }
+
+    // 检查是否包含列
+    public boolean containsCol(int col) {
+    	return col >= getLeftBound() && col <= getRightBound();
+    }
+
+    // 检查是否包含行
+    public boolean containsRow(int row) {
+    	return row >= getTopBound() && row <= getBottomBound();
+    }
+
+    // 检查是否包含范围
+    public boolean contains(int left, int top, int right, int bottom) {
+    	return left >= getLeftBound() && right <= getRightBound() &&
+               top >= getTopBound() && bottom <= getBottomBound();
+    }
+
+}    

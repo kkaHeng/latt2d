@@ -165,6 +165,16 @@ public interface AndroidViewRenderer {
         getServiceManager().withService(SizeManager.KEY, sm -> sm.deleteUserHeight(row, gravity));
     }
 
+    // 清除指定列的列宽测量结果(不立即重新测量)
+    default void clearMeasuredWidth(int col) {
+        getServiceManager().withService(SizeManager.KEY, sm -> sm.clearMeasuredWidth(col));
+    }
+
+    // 清除指定行的行高测量结果(不立即重新测量)
+    default void clearMeasuredHeight(int row) {
+        getServiceManager().withService(SizeManager.KEY, sm -> sm.clearMeasuredHeight(row));
+    }
+
     // 数据更新
 
     default void update(int col, int row) {
@@ -175,8 +185,8 @@ public interface AndroidViewRenderer {
         getServiceManager().withService(HolderManager.KEY, hm -> hm.updateRange(colStart, rowStart, colEnd, rowEnd));
     }
 
-    default void updateColumn(int col) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.updateColumn(col));
+    default void updateCol(int col) {
+        getServiceManager().withService(HolderManager.KEY, hm -> hm.updateCol(col));
     }
 
     default void updateRow(int row) {
@@ -184,14 +194,7 @@ public interface AndroidViewRenderer {
     }
 
     default void updateAll() {
-        getServiceManager().withService(SizeManager.KEY, SizeManager::clearMeasured);
-        getServiceManager().withService(HolderManager.KEY, HolderManager::recycleData);
-        Scheduler s = getScheduler();
-        if (s == null) return;
-        getServiceManager().withService(LayoutEngine.KEY, le -> {
-            LayoutModel model = le.getLayoutModel();
-            s.seek(model.colStart, model.rowStart, model.offsetX, model.offsetY);
-        });
+        getServiceManager().withService(HolderManager.KEY, HolderManager::updateAll);
     }
 
     // 濒死区与预取区
