@@ -28,4 +28,14 @@ public interface UserInputHandler extends Service {
     // 停止滚动动画
     void cancelAnimator();
 
+    // 滚动控制
+
+    void setHorizontalScrollEnabled(boolean enabled);
+
+    void setVerticalScrollEnabled(boolean enabled);
+
+    boolean isHorizontalScrollEnabled();
+
+    boolean isVerticalScrollEnabled();
+
 }

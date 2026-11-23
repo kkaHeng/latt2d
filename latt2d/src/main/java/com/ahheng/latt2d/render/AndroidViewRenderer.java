@@ -346,21 +346,23 @@ public interface AndroidViewRenderer {
     // 滚动开关
 
     default void setHorizontalScrollEnabled(boolean enabled) {
-        getServiceManager().withService(LayoutEngine.KEY, le -> le.setHorizontalScrollEnabled(enabled));
+        getServiceManager().withService(UserInputHandler.KEY,
+                h -> h.setHorizontalScrollEnabled(enabled));
     }
 
     default void setVerticalScrollEnabled(boolean enabled) {
-        getServiceManager().withService(LayoutEngine.KEY, le -> le.setVerticalScrollEnabled(enabled));
+        getServiceManager().withService(UserInputHandler.KEY,
+                h -> h.setVerticalScrollEnabled(enabled));
     }
 
     default boolean isHorizontalScrollEnabled() {
-        LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-        return le == null || le.isHorizontalScrollEnabled();
+        UserInputHandler h = getServiceManager().get(UserInputHandler.KEY);
+        return h == null || h.isHorizontalScrollEnabled();
     }
 
     default boolean isVerticalScrollEnabled() {
-        LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-        return le == null || le.isVerticalScrollEnabled();
+        UserInputHandler h = getServiceManager().get(UserInputHandler.KEY);
+        return h == null || h.isVerticalScrollEnabled();
     }
 
     // 布局模型

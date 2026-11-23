@@ -25,8 +25,6 @@ public class LattLayoutEngine implements LayoutEngine {
     // 通过实现这个接口，你可以以任何你想要的方式渲染
     private final PlatformInterface platformInterface;
 
-    private boolean horizontalScrollEnabled = true;
-    private boolean verticalScrollEnabled = true;
     private int measureMode = MEASURE_MODE_NONE;
     private int windowWidth;
     private int windowHeight;
@@ -124,9 +122,6 @@ public class LattLayoutEngine implements LayoutEngine {
     // 横向同步到 [-单元格宽度, 0]
     @Override
     public void horizontal(float dx) {
-        if (!horizontalScrollEnabled) {
-            return;
-        }
         float offsetX = original.offsetX + dx;
         int contentWidth = original.contentWidth;
         int colStart = original.colStart;
@@ -205,9 +200,6 @@ public class LattLayoutEngine implements LayoutEngine {
     // 纵向同步到 [-单元格高度, 0]
     @Override
     public void vertical(float dy) {
-        if (!verticalScrollEnabled) {
-            return;
-        }
         float offsetY = original.offsetY + dy;
         int contentHeight = original.contentHeight;
         int rowStart = original.rowStart;
@@ -596,26 +588,6 @@ public class LattLayoutEngine implements LayoutEngine {
     public void reset() {
         original.reset();
         original.copyTo(output);
-    }
-
-    @Override
-    public void setHorizontalScrollEnabled(boolean enabled) {
-        horizontalScrollEnabled = enabled;
-    }
-
-    @Override
-    public void setVerticalScrollEnabled(boolean enabled) {
-        verticalScrollEnabled = enabled;
-    }
-
-    @Override
-    public boolean isHorizontalScrollEnabled() {
-        return horizontalScrollEnabled;
-    }
-
-    @Override
-    public boolean isVerticalScrollEnabled() {
-        return verticalScrollEnabled;
     }
 
     @Override

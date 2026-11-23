@@ -1,0 +1,24 @@
+plugins {
+    alias(libs.plugins.android.library)
+}
+
+android {
+    namespace 'com.ahheng.latt2d.demo.game'
+    compileSdk 34
+    defaultConfig {
+        minSdk 21
+        versionName project.findProperty('version.name')
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation project(":demo:basic")
+    implementation project(":latt2d")
+    implementation libs.hdsl
+    implementation libs.material
+    implementation libs.viewpager
+}

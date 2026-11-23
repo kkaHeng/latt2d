@@ -25,6 +25,8 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
     private int lastScrollerY;
     private boolean absorbX; // 本次甩动水平轴是否已吸收速度
     private boolean absorbY; // 本次甩动垂直轴是否已吸收速度
+    private boolean horizontalScrollEnabled = true; // 是否允许横向滚动
+    private boolean verticalScrollEnabled = true; // 是否允许纵向滚动
 
     private UserInputEdgeEffect edgeEffect; // 触摸边缘效果(缓存)
 
@@ -89,8 +91,8 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
         boolean blockedX = false; // 水平轴是否被边界挡住
         boolean blockedY = false; // 垂直轴是否被边界挡住
         // 撞边的轴丢弃增量并只吸收一次速度，另一轴继续惯性
-        if (dx != 0 && le != null && le.isHorizontalScrollEnabled()) {
-            if ((dx > 0 && le.isAtLeftBound()) || (dx < 0 && le.isAtRightBound())) {
+        if (dx != 0 && isHorizontalScrollEnabled()) {
+            if (le != null && ((dx > 0 && le.isAtLeftBound()) || (dx < 0 && le.isAtRightBound()))) {
                 blockedX = true;
                 if (!absorbX && edge != null) {
                     absorbX = true;
@@ -102,8 +104,8 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
                 scrolled = true;
             }
         }
-        if (dy != 0 && le != null && le.isVerticalScrollEnabled()) {
-            if ((dy > 0 && le.isAtTopBound()) || (dy < 0 && le.isAtBottomBound())) {
+        if (dy != 0 && isVerticalScrollEnabled()) {
+            if (le != null && ((dy > 0 && le.isAtTopBound()) || (dy < 0 && le.isAtBottomBound()))) {
                 blockedY = true;
                 if (!absorbY && edge != null) {
                     absorbY = true;
@@ -164,20 +166,39 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
         if (!scroller.isFinished()) scroller.abortAnimation();
     }
 
+    @Override
+    public void setHorizontalScrollEnabled(boolean enabled) {
+        horizontalScrollEnabled = enabled;
+    }
+
+    @Override
+    public void setVerticalScrollEnabled(boolean enabled) {
+        verticalScrollEnabled = enabled;
+    }
+
+    @Override
+    public boolean isHorizontalScrollEnabled() {
+        return horizontalScrollEnabled;
+    }
+
+    @Override
+    public boolean isVerticalScrollEnabled() {
+        return verticalScrollEnabled;
+    }
+
     // 手势监听
     private class GestureListener extends GestureDetector.SimpleOnGestureListener {
 
         // 拖动:位移取反后同步布局(内容跟随手指)
         @Override
         public boolean onScroll(MotionEvent e1, MotionEvent e2, float distanceX, float distanceY) {
-            LayoutEngine le = getService(LayoutEngine.KEY);
             boolean scrolled = false;
             float dx = 0, dy = 0;
-            if (le != null && le.isHorizontalScrollEnabled()) {
+            if (isHorizontalScrollEnabled()) {
                 dx = -distanceX;
                 scrolled = true;
             }
-            if (le != null && le.isVerticalScrollEnabled()) {
+            if (isVerticalScrollEnabled()) {
                 dy = -distanceY;
                 scrolled = true;
             }
@@ -193,14 +214,14 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
         public boolean onFling(MotionEvent e1, MotionEvent e2, float velocityX, float velocityY) {
             boolean flingX = false, flingY = false;
 
-            if (Math.abs(velocityX) >= minVelocity) {
+            if (isHorizontalScrollEnabled() && Math.abs(velocityX) >= minVelocity) {
                 velocityX = velocityX < 0 ? Math.max(velocityX, -maxVelocity) : Math.min(velocityX, maxVelocity);
                 flingX = true;
             } else {
                 velocityX = 0;
             }
 
-            if (Math.abs(velocityY) >= minVelocity) {
+            if (isVerticalScrollEnabled() && Math.abs(velocityY) >= minVelocity) {
                 velocityY = velocityY < 0 ? Math.max(velocityY, -maxVelocity) : Math.min(velocityY, maxVelocity);
                 flingY = true;
             } else {

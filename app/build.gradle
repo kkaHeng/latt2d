@@ -28,4 +28,5 @@ dependencies {
     implementation project(":latt2d")
     implementation project(":demo:basic")
     implementation project(":demo:grid")
+    implementation project(":demo:game")
 }

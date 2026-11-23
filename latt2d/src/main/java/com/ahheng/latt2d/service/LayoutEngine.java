@@ -60,14 +60,6 @@ public interface LayoutEngine extends Service {
 
     void reset();
 
-    void setHorizontalScrollEnabled(boolean enabled);
-
-    void setVerticalScrollEnabled(boolean enabled);
-
-    boolean isHorizontalScrollEnabled();
-
-    boolean isVerticalScrollEnabled();
-
     int getWindowWidth();
 
     int getWindowHeight();

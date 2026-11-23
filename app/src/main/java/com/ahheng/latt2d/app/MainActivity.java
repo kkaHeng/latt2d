@@ -30,6 +30,7 @@ import com.ahheng.latt2d.demo.grid.PaintGridDemo;
 import com.ahheng.latt2d.demo.grid.SizeGridDemo;
 import com.ahheng.latt2d.demo.grid.TouchGridDemo;
 import com.ahheng.latt2d.demo.grid.UpdateGridDemo;
+import com.ahheng.latt2d.demo.game.Quoridor;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
@@ -50,8 +51,12 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         new DemoInfo("触摸事件", "验证单元格的触摸反馈：水波纹、单击与长按", "广度", TouchGridDemo.class),
         new DemoInfo("多类型单元格", "柏林噪声分布：空单元格与 N 种不同背景色的单元格", "广度", MultiTypeGridDemo.class),
         new DemoInfo("绘画白板", "原点白板按下即请求不拦截事件并绘图，旧笔迹逐次淡出", "广度", PaintGridDemo.class),
-        new DemoInfo("数据更新", "定时器每秒换色，仅更新目标单元格/列/行/范围可见，其余为 null", "广度", UpdateGridDemo.class),
-        new DemoInfo("表格编辑", "CSV/TSV表格编辑", "广度", GridEditor.class)
+        new DemoInfo("数据更新", "定时器每秒换色，仅更新目标单元格/列/行/范围可见，其余为 null", "广度", UpdateGridDemo.class)
+    );
+
+    private final List<DemoInfo> depthDemos = List.of(
+        new DemoInfo("表格编辑", "CSV/TSV表格编辑", "深度", GridEditor.class),
+        new DemoInfo("步步为营", "经典 Quoridor 桌游：九乘九棋盘、挡板与卡位", "深度", Quoridor.class)
     );
 
     @Override
@@ -146,6 +151,16 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
 
     // 广度页:入口卡片列表
     private View breadthPage() {
+        return demoList(breadthDemos);
+    }
+
+    // 深度页:入口卡片列表
+    private View depthPage() {
+        return demoList(depthDemos);
+    }
+
+    // 入口卡片列表
+    private View demoList(List<DemoInfo> demos) {
         var scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         var list = new LinearLayout(this);
@@ -153,21 +168,10 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         list.setPadding(0, dp2px(4), 0, dp2px(8));
         scroll.addView(list);
         int index = 0;
-        for (DemoInfo info : breadthDemos) {
+        for (DemoInfo info : demos) {
             list.addView(demoCard(info, index++));
         }
         return scroll;
-    }
-
-    // 深度页:占位
-    private View depthPage() {
-        var placeholder = new TextView(this);
-        placeholder.setText("深度测试(游戏引擎)准备中");
-        placeholder.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        placeholder.setTextColor(color(M_COLOR_ON_SURFACE_VARIANT));
-        placeholder.setGravity(Gravity.CENTER);
-        placeholder.setLayoutParams(new ViewGroup.LayoutParams(-1, -1));
-        return placeholder;
     }
 
     // 入口卡片(Material 卡片:圆角 + 阴影 + 点击涟漪，硬编码配色按序轮换)
