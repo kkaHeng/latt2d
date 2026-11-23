@@ -205,6 +205,8 @@ public class TouchGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         lattLayout.setAdapter(null);
         lattView = null;
         lattLayout = null;
+        viewPager.setAdapter(null);
+        viewPager = null;
         super.onDestroy();
     }
 

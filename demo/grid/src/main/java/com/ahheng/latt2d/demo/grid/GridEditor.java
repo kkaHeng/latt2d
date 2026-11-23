@@ -146,6 +146,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
     // 视图
     private LattLayout lattLayout; // 网格布局
     private MaterialButtonToggleGroup formatGroup; // 格式开关
+    private BottomSheetDialog editorDialog; // 当前编辑面板
     private InputMethodManager imm; // 输入法管理器
 
     // 文件通道
@@ -402,6 +403,19 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
     private void clearCell(int col, int row) {
         setCell(row, col, "");
         lattLayout.update(col, row);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (editorDialog != null) {
+            editorDialog.dismiss();
+            editorDialog = null;
+        }
+        if (lattLayout != null) {
+            lattLayout.setAdapter(null);
+            lattLayout = null;
+        }
+        super.onDestroy();
     }
 
     // ===== 加载 =====
@@ -687,8 +701,8 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
     // 打开编辑面板
     private void openEditor(int col, int row) {
         TextInputEditText editor = createEditor(cell(row, col));
-        BottomSheetDialog dialog = createSheet(editor, col, row);
-        dialog.show();
+        editorDialog = createSheet(editor, col, row);
+        editorDialog.show();
         showKeyboard(editor);
     }
 
