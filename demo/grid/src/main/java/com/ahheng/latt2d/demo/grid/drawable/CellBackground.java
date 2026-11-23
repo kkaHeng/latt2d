@@ -35,7 +35,7 @@ public class CellBackground extends LayerDrawable {
 
     // 基础层(底色 + 边框)
     private static GradientDrawable base(int fillColor, float strokeWidth, int strokeColor) {
-        GradientDrawable drawable = new GradientDrawable();
+        var drawable = new GradientDrawable();
         drawable.setColor(fillColor);
         drawable.setStroke((int) strokeWidth, strokeColor);
         return drawable;
@@ -43,7 +43,7 @@ public class CellBackground extends LayerDrawable {
 
     // 系统水波纹
     private static Drawable ripple(Context context) {
-        TypedValue value = new TypedValue();
+        var value = new TypedValue();
         if (!context.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, value, true)) {
             return null;
         }

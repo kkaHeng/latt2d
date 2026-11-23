@@ -109,7 +109,7 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                         @Override
                         public LattLayout.LattHolder onCreateLattHolder(int type) {
                         	return new LattLayout.LattHolder(Text(tv -> {
-                                GradientDrawable gd = new GradientDrawable();
+                                var gd = new GradientDrawable();
                                 gd.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
                                 tv.textSizeDp(18)
                                 .paddingHorizontalDp(16)
@@ -120,9 +120,9 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                         }
                         @Override
                         public void onBindLattHolder(LattLayout.LattHolder holder, int col, int row) {
-                            TextView tv = (TextView) holder.contentView;
+                            var tv = (TextView) holder.contentView;
                         	tv.setText(contents[row][col]);
-                            GradientDrawable gd = (GradientDrawable) tv.getBackground();
+                            var gd = (GradientDrawable) tv.getBackground();
                             gd.setColor(row == 0 ? color(M_COLOR_TERTIARY_CONTAINER) : Color.TRANSPARENT);
                         	tv.setTextColor(row == 0 ? color(M_COLOR_ON_TERTIARY_CONTAINER) : color(M_COLOR_ON_SURFACE));
                         }

@@ -19,7 +19,7 @@ public class LayoutTextHolder extends LattLayout.LattHolder implements UiMod, MR
         super(new TextView(context));
         this.context = context;
         Text((TextView) contentView, tv -> {
-            GradientDrawable gd = new GradientDrawable();
+            var gd = new GradientDrawable();
             gd.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
             tv.textSizeDp(18)
             .paddingHorizontalDp(16)

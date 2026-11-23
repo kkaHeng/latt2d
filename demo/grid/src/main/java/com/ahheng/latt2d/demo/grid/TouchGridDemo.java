@@ -344,7 +344,7 @@ public class TouchGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 .gravity(Gravity.CENTER)
                 .background(new CellBackground(myContext(), 0, dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT)));
             }).get());
-            TextView tv = (TextView) contentView;
+            var tv = (TextView) contentView;
             tv.setOnClickListener(v -> postText("单击 (" + col + ", " + row + ")"));
             tv.setOnLongClickListener(v -> {
                 postText("长按 (" + col + ", " + row + ")");
@@ -356,7 +356,7 @@ public class TouchGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         void bind(int col, int row) {
             this.col = col;
             this.row = row;
-            TextView tv = (TextView) contentView;
+            var tv = (TextView) contentView;
             tv.setText("(" + col + ", " + row + ")");
             tv.setTextColor(color(M_COLOR_ON_SURFACE));
         }

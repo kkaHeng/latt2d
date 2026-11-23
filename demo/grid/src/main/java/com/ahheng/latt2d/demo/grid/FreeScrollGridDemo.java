@@ -12,10 +12,8 @@ import com.ahheng.latt2d.demo.grid.adp.LattLayoutAdapter;
 import com.ahheng.latt2d.demo.grid.adp.LattViewAdapter;
 import com.ahheng.latt2d.demo.grid.adp.UiPageAdapter;
 import com.ahheng.latt2d.demo.grid.widget.NoSwipeViewPager;
-import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.Int32MenuItem;
-import com.ahheng.latt2d.demo.menu.impl.RandomSizeMenu;
 import com.ahheng.latt2d.demo.menu.impl.TravellerMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
@@ -35,9 +33,6 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
     private final Int32MenuItem int32MenuItem = new Int32MenuItem(-30, -50, 30, 50); // int32 扩展菜单
-    private final RandomSizeMenu widthMenu = new RandomSizeMenu(true); // 随机宽度菜单
-    private final RandomSizeMenu heightMenu = new RandomSizeMenu(false); // 随机高度菜单
-    private final BaseMenuItem sizeMenuItem = new BaseMenuItem("随机调整尺寸", false, null); // 随机尺寸菜单
 
     // 快速旅行
     private final TravellerMenuItem travellerMenuItem = new TravellerMenuItem(new TravellerMenuItem.Target() {
@@ -66,78 +61,6 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
     });
 
-    // 画布端尺寸目标
-    private final RandomSizeMenu.Target canvasSizeTarget = new RandomSizeMenu.Target() {
-        @Override
-        public AndroidViewRenderer getRenderer() {
-            return lattView;
-        }
-        @Override
-        public boolean isVisible() {
-            return viewPager != null && viewPager.getCurrentItem() == 0;
-        }
-        @Override
-        public int getViewWidth() {
-            return lattView != null ? lattView.getWidth() : 0;
-        }
-        @Override
-        public int getViewHeight() {
-            return lattView != null ? lattView.getHeight() : 0;
-        }
-        @Override
-        public int getStartBound(boolean width) {
-            return width ? int32MenuItem.getLeftBound() : int32MenuItem.getTopBound();
-        }
-        @Override
-        public int getEndBound(boolean width) {
-            return width ? int32MenuItem.getRightBound() : int32MenuItem.getBottomBound();
-        }
-        @Override
-        public int dp2px(int dp) {
-            return FreeScrollGridDemo.this.dp2px(dp);
-        }
-        @Override
-        public void postText(String text) {
-            FreeScrollGridDemo.this.postText(text);
-        }
-    };
-
-    // 布局端尺寸目标
-    private final RandomSizeMenu.Target layoutSizeTarget = new RandomSizeMenu.Target() {
-        @Override
-        public AndroidViewRenderer getRenderer() {
-            return lattLayout;
-        }
-        @Override
-        public boolean isVisible() {
-            return viewPager != null && viewPager.getCurrentItem() == 1;
-        }
-        @Override
-        public int getViewWidth() {
-            return lattLayout != null ? lattLayout.getWidth() : 0;
-        }
-        @Override
-        public int getViewHeight() {
-            return lattLayout != null ? lattLayout.getHeight() : 0;
-        }
-        @Override
-        public int getStartBound(boolean width) {
-            return width ? int32MenuItem.getLeftBound() : int32MenuItem.getTopBound();
-        }
-        @Override
-        public int getEndBound(boolean width) {
-            return width ? int32MenuItem.getRightBound() : int32MenuItem.getBottomBound();
-        }
-        @Override
-        public int dp2px(int dp) {
-            return FreeScrollGridDemo.this.dp2px(dp);
-        }
-        @Override
-        public void postText(String text) {
-            FreeScrollGridDemo.this.postText(text);
-        }
-    };
-
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -146,14 +69,7 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         // 注册菜单
         addMenuItem(debugMenuItem);
         addMenuItem(int32MenuItem);
-        sizeMenuItem.addItem(widthMenu);
-        sizeMenuItem.addItem(heightMenu);
-        addMenuItem(sizeMenuItem);
         addMenuItem(travellerMenuItem);
-        widthMenu.addTarget(canvasSizeTarget);
-        widthMenu.addTarget(layoutSizeTarget);
-        heightMenu.addTarget(canvasSizeTarget);
-        heightMenu.addTarget(layoutSizeTarget);
 
         setContentView(Linear(pageLayout -> {
             pageLayout.size(-1, -1)

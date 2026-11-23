@@ -59,7 +59,7 @@ public class RandomSizeMenu extends BaseMenuItem {
         Target anchor = null;
         Target fallback = null;
         for (Target t : targets) {
-            LayoutModel m = model(t);
+            var m = model(t);
             if (m == null || (width ? m.colStart > m.colEnd : m.rowStart > m.rowEnd)) {
                 continue;
             }
@@ -77,7 +77,7 @@ public class RandomSizeMenu extends BaseMenuItem {
         if (anchor == null) {
             return;
         }
-        LayoutModel anchorModel = model(anchor);
+        var anchorModel = model(anchor);
         int lo = anchor.getStartBound(width);
         int hi = anchor.getEndBound(width);
         if (hi < lo) {

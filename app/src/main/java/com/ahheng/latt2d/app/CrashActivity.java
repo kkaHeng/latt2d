@@ -21,37 +21,37 @@ public class CrashActivity extends AppCompatActivity {
 
         String stack = LattApplication.readCrashStack(this);
 
-        TextView messageView = new TextView(this);
+        var messageView = new TextView(this);
         messageView.setText(stack);
         messageView.setTextIsSelectable(true);
         messageView.setTextSize(12);
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
         messageView.setPadding(pad, pad, pad, pad);
 
-        ScrollView scroll = new ScrollView(this);
+        var scroll = new ScrollView(this);
         scroll.addView(messageView);
 
-        Button copyButton = new Button(this);
+        var copyButton = new Button(this);
         copyButton.setText("复制堆栈");
         copyButton.setOnClickListener(v -> {
-            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            var cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             cm.setPrimaryClip(ClipData.newPlainText("crash", stack));
         });
 
-        LinearLayout root = new LinearLayout(this);
+        var root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.addView(copyButton, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         root.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        TextView title = new TextView(this);
+        var title = new TextView(this);
         title.setText("上次崩溃堆栈");
         title.setTextSize(18);
         title.setGravity(Gravity.CENTER);
         title.setPadding(pad, pad, pad, pad >> 1);
 
-        LinearLayout page = new LinearLayout(this);
+        var page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.addView(title, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));

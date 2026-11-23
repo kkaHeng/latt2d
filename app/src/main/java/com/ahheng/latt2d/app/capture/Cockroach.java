@@ -93,7 +93,7 @@ public final class Cockroach {
             return;
         }
 
-        Handler mainHandler = new Handler(Looper.getMainLooper());
+        var mainHandler = new Handler(Looper.getMainLooper());
         mMainHandlerRef = new WeakReference<>(mainHandler);
 
         mainHandler.post(() -> {

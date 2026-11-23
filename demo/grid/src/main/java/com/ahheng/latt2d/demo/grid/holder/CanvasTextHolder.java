@@ -19,7 +19,7 @@ public class CanvasTextHolder extends LattView.LattHolder implements UiMod, MRes
         this.context = context;
         this.tv = new FakeTextView();
 
-        GradientDrawable bg = new GradientDrawable();
+        var bg = new GradientDrawable();
         bg.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
         tv.setBackground(bg);
         tv.setTextSize(dp2px(18));

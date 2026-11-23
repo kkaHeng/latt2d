@@ -436,7 +436,7 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         void bind(int col, int row) {
             this.col = col;
             this.row = row;
-            TextView tv = (TextView) contentView;
+            var tv = (TextView) contentView;
             tv.setText("(" + col + ", " + row + ")");
             tv.setTextColor(currentForeground());
             bg.fill(currentBackground());

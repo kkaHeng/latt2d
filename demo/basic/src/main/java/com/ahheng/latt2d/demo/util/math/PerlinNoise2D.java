@@ -15,7 +15,7 @@ public final class PerlinNoise2D {
         for (int i = 0; i < 256; i++) {
             table[i] = i;
         }
-        Random random = new Random(seed);
+        var random = new Random(seed);
         for (int i = 255; i > 0; i--) { // Fisher-Yates 洗牌(确定性)
             int j = random.nextInt(i + 1);
             int tmp = table[i];
@@ -63,24 +63,16 @@ public final class PerlinNoise2D {
 
     // 八方向单位梯度点积
     private static double grad(int hash, double x, double y) {
-        switch (hash & 7) {
-            case 0:
-                return x;
-            case 1:
-                return -x;
-            case 2:
-                return y;
-            case 3:
-                return -y;
-            case 4:
-                return (x + y) * DIAG;
-            case 5:
-                return (x - y) * DIAG;
-            case 6:
-                return (-x + y) * DIAG;
-            default:
-                return (-x - y) * DIAG;
-        }
+        return switch (hash & 7) {
+            case 0 -> x;
+            case 1 -> -x;
+            case 2 -> y;
+            case 3 -> -y;
+            case 4 -> (x + y) * DIAG;
+            case 5 -> (x - y) * DIAG;
+            case 6 -> (-x + y) * DIAG;
+            default -> (-x - y) * DIAG;
+        };
     }
 
     // 五次曲线(6t⁵ - 15t⁴ + 10t³，一二阶导在端点为零)

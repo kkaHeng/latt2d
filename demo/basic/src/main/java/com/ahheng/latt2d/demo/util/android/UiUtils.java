@@ -68,16 +68,16 @@ public class UiUtils {
 
     // 获取屏幕宽度
     public static int getScreenWidth(@NonNull Context context) {
-        WindowManager wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
-        Point point = new Point();
+        var wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
+        var point = new Point();
         wm.getDefaultDisplay().getSize(point);
         return point.x;
     }
 
     // 获取屏幕高度
     public static int getScreenHeight(@NonNull Context context) {
-        WindowManager wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
-        Point point = new Point();
+        var wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
+        var point = new Point();
         wm.getDefaultDisplay().getSize(point);
         return point.y;
     }
@@ -109,7 +109,7 @@ public class UiUtils {
 
     // Activity 截图（含状态栏与导航栏）
     public static Bitmap getActivityScreenShot(@NonNull Activity activity) {
-        View view = activity.getWindow().getDecorView();
+        var view = activity.getWindow().getDecorView();
         Bitmap bitmap = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
         view.draw(new Canvas(bitmap));
         return bitmap;

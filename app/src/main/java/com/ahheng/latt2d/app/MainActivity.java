@@ -65,15 +65,15 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightStatusBars(!night);
         int statusBarRes = getResources().getIdentifier("status_bar_height", "dimen", "android");
         int statusBarInsets = statusBarRes > 0 ? getResources().getDimensionPixelSize(statusBarRes) : dp2px(24);
-        LinearLayout page = new LinearLayout(this);
+        var page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         setContentView(page);
 
         // 头部(玻璃片:主题色三段渐隐 + 底部大圆角，不依赖实时模糊)
-        LinearLayout hero = new LinearLayout(this);
+        var hero = new LinearLayout(this);
         hero.setOrientation(LinearLayout.VERTICAL);
         hero.setPadding(dp2px(20), statusBarInsets + dp2px(16), dp2px(20), dp2px(20));
-        GradientDrawable glow = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+        var glow = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{
                         withAlpha(color(X_COLOR_PRIMARY), 0x59),
                         withAlpha(color(X_COLOR_PRIMARY), 0x26),
@@ -83,30 +83,30 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         page.addView(hero, new LinearLayout.LayoutParams(-1, -2));
 
         // 标语区
-        TextView title = new TextView(this);
+        var title = new TextView(this);
         title.setText("天方");
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 32);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setTextColor(color(X_COLOR_PRIMARY));
         hero.addView(title);
-        TextView intro = new TextView(this);
+        var intro = new TextView(this);
         intro.setText("支持 Int32 全域索引的二维虚拟化网格容器，提供画布与布局双渲染端。");
         intro.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         intro.setTextColor(color(M_COLOR_ON_SURFACE_VARIANT));
-        LinearLayout.LayoutParams introLp = new LinearLayout.LayoutParams(-2, -2);
+        var introLp = new LinearLayout.LayoutParams(-2, -2);
         introLp.topMargin = dp2px(6);
         intro.setLayoutParams(introLp);
         hero.addView(intro);
 
         // 内容区(分页器)
-        LinearLayout content = new LinearLayout(this);
+        var content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp2px(20), 0, dp2px(20), 0);
         content.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1));
         page.addView(content);
 
         // 分页器(换页只走底部导航栏)
-        NoSwipeViewPager pager = new NoSwipeViewPager(this);
+        var pager = new NoSwipeViewPager(this);
         pager.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1));
         pager.setAdapter(new HomePagerAdapter());
         pager.addOnPageChangeListener(new ViewPager.SimpleOnPageChangeListener() {
@@ -119,7 +119,7 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         content.addView(pager);
 
         // 底部导航(整宽，不受内容区内边距影响)
-        BottomNavigationView nav = new BottomNavigationView(this);
+        var nav = new BottomNavigationView(this);
         nav.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         nav.getMenu().add(0, 0, 0, "广度").setIcon(R.drawable.ic_breadth);
         nav.getMenu().add(0, 1, 1, "深度").setIcon(R.drawable.ic_depth);
@@ -146,9 +146,9 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
 
     // 广度页:入口卡片列表
     private View breadthPage() {
-        ScrollView scroll = new ScrollView(this);
+        var scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        LinearLayout list = new LinearLayout(this);
+        var list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(0, dp2px(4), 0, dp2px(8));
         scroll.addView(list);
@@ -161,7 +161,7 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
 
     // 深度页:占位
     private View depthPage() {
-        TextView placeholder = new TextView(this);
+        var placeholder = new TextView(this);
         placeholder.setText("深度测试(游戏引擎)准备中");
         placeholder.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         placeholder.setTextColor(color(M_COLOR_ON_SURFACE_VARIANT));
@@ -174,33 +174,33 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
     private View demoCard(DemoInfo info, int index) {
         int container = CARD_BG[index % CARD_BG.length];
         int onContainer = CARD_ON[index % CARD_ON.length];
-        MaterialCardView card = new MaterialCardView(this);
+        var card = new MaterialCardView(this);
         card.setRadius(dp2px(16));
         card.setCardBackgroundColor(container);
         card.setCardElevation(dp2px(4));
         card.setClickable(true);
         card.setFocusable(true);
-        card.setOnClickListener(v -> startActivity(ProxyActivity.createIntent(this, info.getPageClass())));
-        LinearLayout box = new LinearLayout(this);
+        card.setOnClickListener(v -> startActivity(ProxyActivity.createIntent(this, info.pageClass())));
+        var box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp2px(16), dp2px(16), dp2px(16), dp2px(16));
         card.addView(box, new ViewGroup.LayoutParams(-1, -2));
         // 标题
-        TextView title = new TextView(this);
-        title.setText(info.getTitle());
+        var title = new TextView(this);
+        title.setText(info.title());
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setTextColor(onContainer);
         box.addView(title);
         // 描述
-        TextView desc = new TextView(this);
-        desc.setText(info.getDescription());
+        var desc = new TextView(this);
+        desc.setText(info.description());
         desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         desc.setTextColor(onContainer);
         desc.setPadding(0, dp2px(4), 0, 0);
         box.addView(desc);
         // 卡片间距(外边距给阴影留出空间，避免水平截断)
-        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
+        var cardLp = new LinearLayout.LayoutParams(-1, -2);
         cardLp.setMargins(dp2px(8), 0, dp2px(8), dp2px(8));
         card.setLayoutParams(cardLp);
         return card;

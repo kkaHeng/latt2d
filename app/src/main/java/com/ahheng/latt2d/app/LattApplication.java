@@ -29,7 +29,7 @@ public class LattApplication extends Application {
         }
         Cockroach.getInstance().install((thread, throwable) -> {
             // 堆栈先落盘
-            StringWriter sw = new StringWriter();
+            var sw = new StringWriter();
             throwable.printStackTrace(new PrintWriter(sw));
             try (FileWriter writer = new FileWriter(new File(getFilesDir(), CRASH_FILE))) {
                 writer.write(sw.toString());
@@ -49,7 +49,7 @@ public class LattApplication extends Application {
     // 读取崩溃堆栈文件（供 CrashActivity 使用）
     @NonNull
     public static String readCrashStack(Context context) {
-        File file = new File(context.getFilesDir(), CRASH_FILE);
+        var file = new File(context.getFilesDir(), CRASH_FILE);
         try (java.util.Scanner scanner = new java.util.Scanner(file)) {
             return scanner.useDelimiter("\\A").hasNext() ? scanner.next() : "";
         } catch (Exception e) {

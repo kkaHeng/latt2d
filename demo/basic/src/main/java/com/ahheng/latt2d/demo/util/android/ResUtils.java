@@ -26,7 +26,7 @@ public class ResUtils {
 
     // 获取图标
     public static @Nullable Drawable getDrawable(@NonNull Context context, @AnyRes int resId) {
-        Resources res = context.getResources();
+        var res = context.getResources();
         String type = res.getResourceTypeName(resId);
         if ("attr".equals(type)) {
             // 解析资源
@@ -64,7 +64,7 @@ public class ResUtils {
     // 获取颜色值
     @ColorInt
     public static int getColor(@NonNull Context context, @AnyRes int resId) {
-        Resources res = context.getResources();
+        var res = context.getResources();
         String type = res.getResourceTypeName(resId);
         if ("attr".equals(type)) {
             // 解析资源
@@ -90,7 +90,7 @@ public class ResUtils {
     // 支持 R.color（含 selector）和 R.attr
     @Nullable
     public static ColorStateList getColorStateList(@NonNull Context context, @AnyRes int resId) {
-        Resources res = context.getResources();
+        var res = context.getResources();
         String type = res.getResourceTypeName(resId);
         if ("attr".equals(type)) {
             // 解析资源
@@ -128,7 +128,7 @@ public class ResUtils {
     // args 为 null 表示不做格式化
     @NonNull
     private static String resolveString(@NonNull Context context, @AnyRes int resId, @Nullable Object[] args) {
-        Resources res = context.getResources();
+        var res = context.getResources();
         String type = res.getResourceTypeName(resId);
         if ("attr".equals(type)) {
             // 解析资源
@@ -154,7 +154,7 @@ public class ResUtils {
 
     // 解析 attr 资源
     public static TypedValue resolve(@NonNull Resources.Theme theme, @AttrRes int resId) {
-        TypedValue value = new TypedValue();
+        var value = new TypedValue();
         if (theme.resolveAttribute(resId, value, true)) {
             return value;
         } else {

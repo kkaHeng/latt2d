@@ -220,7 +220,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
 
     // 构建格式开关
     private void buildFormatToggle(RefLayout<MaterialButtonToggleGroup, ?> ref) {
-        MaterialButtonToggleGroup group = ref.ref();
+        var group = ref.ref();
         ref.marginDp(8);
         formatGroup = group;
         group.setSingleSelection(true); // 单选
@@ -245,7 +245,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
 
     // 加载菜单
     private void showLoadMenu(View anchor) {
-        PopupMenu menu = new PopupMenu(this, anchor, 0, com.google.android.material.R.attr.popupMenuStyle, 0);
+        var menu = new PopupMenu(this, anchor, 0, com.google.android.material.R.attr.popupMenuStyle, 0);
         menu.getMenu().add(0, 0, 0, "打开文件");
         menu.getMenu().add(0, 1, 1, "读取剪贴板");
         menu.setOnMenuItemClickListener(item -> {
@@ -261,7 +261,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
 
     // 保存菜单
     private void showSaveMenu(View anchor) {
-        PopupMenu menu = new PopupMenu(this, anchor, 0, com.google.android.material.R.attr.popupMenuStyle, 0);
+        var menu = new PopupMenu(this, anchor, 0, com.google.android.material.R.attr.popupMenuStyle, 0);
         menu.getMenu().add(0, 0, 0, "保存文件");
         menu.getMenu().add(0, 1, 1, "写入剪贴板");
         menu.setOnMenuItemClickListener(item -> {
@@ -277,7 +277,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
 
     // 长按操作菜单
     private void showOperationMenu(View anchor, int col, int row) {
-        PopupMenu menu = new PopupMenu(this, anchor, 0,
+        var menu = new PopupMenu(this, anchor, 0,
                 com.google.android.material.R.attr.popupMenuStyle, 0);
         SubMenu colMenu = menu.getMenu().addSubMenu("列操作");
         MenuItem moveLeft = colMenu.add(0, 1, 1, "←列前移");
@@ -455,7 +455,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
 
     // 用当前格式解析
     private List<String[]> parse(String text) {
-        CsvParserSettings settings = new CsvParserSettings();
+        var settings = new CsvParserSettings();
         settings.getFormat().setDelimiter(format.delimiter); // CSV/TSV 分隔符
         settings.setNullValue("");
         settings.setSkipEmptyLines(false); // 保留空行
@@ -543,7 +543,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
 
     // 列数一致性得分:多列行的众数列数占比
     private double consistency(String text, Format format) {
-        CsvParserSettings settings = new CsvParserSettings();
+        var settings = new CsvParserSettings();
         settings.getFormat().setDelimiter(format.delimiter);
         settings.setSkipEmptyLines(true);
         List<String[]> rows = new CsvParser(settings).parseAll(new StringReader(text));
@@ -617,10 +617,10 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
 
     // 序列化为当前格式的文本
     private String toText() {
-        CsvWriterSettings settings = new CsvWriterSettings();
+        var settings = new CsvWriterSettings();
         settings.getFormat().setDelimiter(format.delimiter); // CSV/TSV 分隔符
-        StringWriter out = new StringWriter();
-        CsvWriter writer = new CsvWriter(out, settings);
+        var out = new StringWriter();
+        var writer = new CsvWriter(out, settings);
         try {
             for (List<String> row : datas) {
                 writer.writeRow(row.toArray(new String[0]));
@@ -715,7 +715,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
 
     // 创建底部面板(输入框 + 保存按钮)
     private BottomSheetDialog createSheet(TextInputEditText editor, int col, int row) {
-        BottomSheetDialog dialog = new BottomSheetDialog(this,
+        var dialog = new BottomSheetDialog(this,
                 com.ahheng.latt2d.demo.R.style.Theme_App_BottomSheetDialog);
         dialog.setContentView(Linear(rowLayout -> {
             rowLayout.horizontal();
@@ -726,7 +726,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
                 input.ref().setHint(col + "," + row);
                 input.view(editor, -1, -1);
             });
-            LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(-2, -2);
+            var saveParams = new LinearLayout.LayoutParams(-2, -2);
             saveParams.leftMargin = dp2px(12);
             rowLayout.add(Button(MaterialButton.class, btn -> {
                 btn.text("保存");
@@ -772,7 +772,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
 
     // 读取全部字节
     private static byte[] readAll(InputStream in) throws Exception {
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        var buffer = new ByteArrayOutputStream();
         byte[] chunk = new byte[8192];
         int length;
         while ((length = in.read(chunk)) != -1) {

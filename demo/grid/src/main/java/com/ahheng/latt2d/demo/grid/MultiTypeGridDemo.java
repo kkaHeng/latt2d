@@ -370,7 +370,7 @@ public class MultiTypeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         LayoutColorHolder(Context context, int type) {
             super(context);
             this.type = type;
-            TextView tv = tv();
+            var tv = tv();
             tv.setTextColor(color(FOREGROUNDS[type - 1]));
             tv.setBackground(new CellBackground(myContext(), color(BACKGROUNDS[type - 1]),
                     dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT)));

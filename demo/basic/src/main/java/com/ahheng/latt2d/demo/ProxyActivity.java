@@ -51,7 +51,7 @@ public class ProxyActivity extends AppCompatActivity implements HDSL {
 
     // 页面布局
     private LinearLayout buildToolbarLayout() {
-        Toolbar toolbar = new Toolbar(this);
+        var toolbar = new Toolbar(this);
         setSupportActionBar(toolbar);
         getSupportActionBar().setDisplayHomeAsUpEnabled(true);
         contentLayout = new LinearLayout(this);
@@ -132,7 +132,7 @@ public class ProxyActivity extends AppCompatActivity implements HDSL {
 
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
-        List<MenuItem> items = page != null ? page.getMenuItems() : null;
+        var items = page != null ? page.getMenuItems() : null;
         if (items != null) {
             menus.clear(); // 重建时清空旧注册
             addMenuItems(menu, items, new AtomicInteger(1)); // 单 Activity 内不重复

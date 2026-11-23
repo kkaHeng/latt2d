@@ -16,9 +16,9 @@ public interface CtxMod {
     // 感知上下文
     // 可能返回 null，在无法感知的场景需要自己实现 getContext()
     default @Nullable Context getContext() {
-        if (this instanceof Context) {
+        if (this instanceof Context ctx) {
             // 自己就是上下文
-            return (Context) this;
+            return ctx;
         }
         // View、Dialog 等类自带 getContext，不需要依靠此方法
         return null;

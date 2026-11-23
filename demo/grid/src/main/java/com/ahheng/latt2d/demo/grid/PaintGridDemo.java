@@ -117,7 +117,7 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 把白板(原点)挪到视窗中间(布局完成后执行，未就绪则等下一轮)
     private void centerWhiteboard(View view) {
-        AndroidViewRenderer renderer = (AndroidViewRenderer) view;
+        var renderer = (AndroidViewRenderer) view;
         int width = view.getWidth();
         int height = view.getHeight();
         if (width == 0 || height == 0) {
@@ -226,8 +226,8 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                     }
                     @Override
                     public void onBindLattHolder(LattView.LattHolder holder, int col, int row) {
-                        if (holder instanceof CellCanvasHolder) {
-                            ((CellCanvasHolder) holder).bind(col, row); // 白板不需要绑定
+                        if (holder instanceof CellCanvasHolder canvas) {
+                            canvas.bind(col, row); // 白板不需要绑定
                         }
                     }
                 });
@@ -263,8 +263,8 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                     }
                     @Override
                     public void onBindLattHolder(LattLayout.LattHolder holder, int col, int row) {
-                        if (holder instanceof CellLayoutHolder) {
-                            ((CellLayoutHolder) holder).bind(col, row); // 白板不需要绑定
+                        if (holder instanceof CellLayoutHolder cell) {
+                            cell.bind(col, row); // 白板不需要绑定
                         }
                     }
                 });
@@ -355,19 +355,16 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         @Override
         public void onTouchEvent(MotionEvent event) {
             switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
+                case MotionEvent.ACTION_DOWN -> {
                     requestDisallowInterceptTouchEvent(true); // 按下即请求不拦截
                     whiteboard.begin(event.getX(), event.getY(), paint);
                     invalidateWhiteboard();
-                    break;
-                case MotionEvent.ACTION_MOVE:
+                }
+                case MotionEvent.ACTION_MOVE -> {
                     whiteboard.extend(event.getX(), event.getY());
                     invalidateWhiteboard();
-                    break;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    whiteboard.end();
-                    break;
+                }
+                case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> whiteboard.end();
             }
         }
 
@@ -392,7 +389,7 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 .paddingVerticalDp(12)
                 .gravity(Gravity.CENTER);
             }).get());
-            TextView tv = (TextView) contentView;
+            var tv = (TextView) contentView;
             tv.setOnClickListener(v -> postText("单击 (" + col + ", " + row + ")"));
             tv.setOnLongClickListener(v -> {
                 postText("长按 (" + col + ", " + row + ")");
@@ -404,7 +401,7 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         void bind(int col, int row) {
             this.col = col;
             this.row = row;
-            TextView tv = (TextView) contentView;
+            var tv = (TextView) contentView;
             tv.setText("(" + col + ", " + row + ")");
             tv.setTextColor(color(M_COLOR_ON_SURFACE));
             tv.setBackground(new CellBackground(myContext(), 0, dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT)));
@@ -428,25 +425,26 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
         @Override
         public boolean onTouchEvent(MotionEvent event) {
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
+            return switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN -> {
                     if (getParent() != null) {
                         getParent().requestDisallowInterceptTouchEvent(true); // 按下即请求父布局不拦截
                     }
                     whiteboard.begin(event.getX(), event.getY(), paint);
                     invalidateWhiteboard();
-                    return true;
-                case MotionEvent.ACTION_MOVE:
+                    yield true;
+                }
+                case MotionEvent.ACTION_MOVE -> {
                     whiteboard.extend(event.getX(), event.getY());
                     invalidateWhiteboard();
-                    return true;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
+                    yield true;
+                }
+                case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     whiteboard.end();
-                    return true;
-                default:
-                    return super.onTouchEvent(event);
-            }
+                    yield true;
+                }
+                default -> super.onTouchEvent(event);
+            };
         }
 
         @Override
