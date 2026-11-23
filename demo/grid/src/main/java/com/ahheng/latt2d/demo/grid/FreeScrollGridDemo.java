@@ -110,8 +110,6 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     @Override
     protected void onDestroy() {
-        widthMenu.cancelAnimator();
-        heightMenu.cancelAnimator();
         lattView.setAdapter(null);
         lattLayout.setAdapter(null);
         lattView = null;
