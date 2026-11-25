@@ -20,25 +20,25 @@ import android.widget.TextView;
 
 import com.ahheng.hdsl.HDSL;
 import com.ahheng.hdsl.component.Component;
-import com.ahheng.hdsl.ref.RefLayout;
 import com.ahheng.hdsl.component.layout.RefLinear;
+import com.ahheng.hdsl.ref.RefLayout;
 import com.ahheng.latt2d.LayoutModel;
 import com.ahheng.latt2d.demo.UiPage;
+import com.ahheng.latt2d.demo.basic.bench.BenchmarkEnv;
+import com.ahheng.latt2d.demo.basic.bench.BenchmarkResult;
+import com.ahheng.latt2d.demo.basic.bench.BenchmarkRunner;
+import com.ahheng.latt2d.demo.basic.bench.BenchmarkText;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.ahheng.latt2d.demo.util.math.RandomUtils;
-import com.ahheng.latt2d.service.LayoutEngine;
-import com.ahheng.latt2d.service.impl.LattLayoutEngine;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.button.MaterialButtonToggleGroup;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
-import java.util.Arrays;
-import java.util.Locale;
 import java.util.Random;
 
-// 基准测试 Demo
+// 基准测试 Demo(引擎逻辑在 bench 包,可单独跑 JVM)
 public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // ===== 常量 =====
@@ -48,7 +48,6 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     private static final int BOUND_64_MIN = -64; // 64x 模式下界
     private static final int BOUND_64_MAX = 63; // 64x 模式上界
-    private static final int[] SCROLL_STEPS = {8, 16, 32, 64, 128, 256, 512}; // 随机滚动步进
     private static final int DEFAULT_ITERATIONS = 1000; // 默认迭代次数
 
     // 快速旅行菜单项(复刻 TravellerMenuItem)
@@ -68,8 +67,6 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
     private int viewportWidth; // 视窗宽(屏幕宽)
     private int viewportHeight; // 视窗高(屏幕高)
     private int cellSize; // 单元格尺寸(屏幕最小边的八分之一)
-
-    private final Counters counters = new Counters(); // 引擎回调计数
 
     private TextView logView; // 日志输出
     private final SpannableStringBuilder logBuffer = new SpannableStringBuilder(); // 日志缓冲(带样式)
@@ -196,21 +193,6 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
         }), -1, -2);
     }
 
-    // 复制日志到剪贴板
-    private void copyLog() {
-        if (logBuffer.length() == 0) {
-            postText("没有可复制的日志");
-            return;
-        }
-        var clipboard = (ClipboardManager) myContext().getSystemService(CLIPBOARD_SERVICE);
-        if (clipboard == null) {
-            postText("剪贴板不可用");
-            return;
-        }
-        clipboard.setPrimaryClip(ClipData.newPlainText("latt-bench", logBuffer.toString()));
-        postText("日志已复制");
-    }
-
     // 迭代次数输入框
     private void buildCountInput(RefLinear<LinearLayout, ?> content) {
         content.layout(TextInputLayout.class, -1, -2, inputLayout -> {
@@ -279,7 +261,6 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 执行旅行
     private void travel(int index) {
-        var rnd = new Random();
         switch (index) {
             case 0 -> travelTo(TRAVEL_LABELS[0], 0, 0);
             case 1 -> travelTo(TRAVEL_LABELS[1], leftBound, topBound);
@@ -290,23 +271,19 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
             case 6 -> travelTo(TRAVEL_LABELS[6], 0, bottomBound);
             case 7 -> travelTo(TRAVEL_LABELS[7], leftBound, bottomBound);
             case 8 -> travelTo(TRAVEL_LABELS[8], leftBound, 0);
-            default -> travelTo(TRAVEL_LABELS[9],
-                randomInBounds(rnd, leftBound, rightBound),
-                randomInBounds(rnd, topBound, bottomBound));
+            default -> {
+                var env = env();
+                var rnd = new Random();
+                travelTo(TRAVEL_LABELS[9],
+                    RandomUtils.nextInt(rnd, env.leftBound(), env.rightBound()),
+                    RandomUtils.nextInt(rnd, env.topBound(), env.bottomBound()));
+            }
         }
     }
 
-    // 旅行到指定坐标(单次 seek,统计回调)
+    // 旅行到指定坐标(单次 seek)
     private void travelTo(String label, int col, int row) {
-        runTest(label, engine -> {
-            var samples = new long[1];
-            var t0 = System.nanoTime();
-            counters.clear();
-            engine.seek(col, row);
-            samples[0] = System.nanoTime() - t0;
-            return travelLog("seek(" + col + ", " + row + ")", samples,
-                engine.getLayoutModel(), touchesBound(engine));
-        });
+        runTest(label, runner -> runner.seek(label, col, row));
     }
 
     // ===== 性能测试 =====
@@ -314,58 +291,20 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
     // 随机滚动测试
     private void randomScroll() {
         var iterations = iterations();
-        runTest("随机滚动测试", engine -> {
-            counters.clear();
-            var wall = 0;
-            var rnd = new Random();
-            var samples = new long[iterations];
-            var start = System.nanoTime();
-            for (var i = 0; i < iterations; i++) {
-                var step = SCROLL_STEPS[rnd.nextInt(SCROLL_STEPS.length)];
-                var sign = rnd.nextBoolean() ? 1 : -1;
-                var t0 = System.nanoTime();
-                engine.sync(sign * step, sign * step);
-                samples[i] = System.nanoTime() - t0;
-                if (touchesBound(engine)) wall++;
-            }
-            var total = System.nanoTime() - start;
-            var out = new SpannableStringBuilder();
-            out.append(metricsLog("sync", iterations, wall, samples, total));
-            out.append(modelLog(engine.getLayoutModel()));
-            return out;
-        });
+        runTest("随机滚动测试", runner -> runner.scroll("随机滚动测试", iterations));
     }
 
     // 随机跳转测试
     private void randomSeek() {
         var iterations = iterations();
-        runTest("随机跳转测试", engine -> {
-            counters.clear();
-            var wall = 0;
-            var rnd = new Random();
-            var samples = new long[iterations];
-            var start = System.nanoTime();
-            for (var i = 0; i < iterations; i++) {
-                var col = randomInBounds(rnd, leftBound, rightBound);
-                var row = randomInBounds(rnd, topBound, bottomBound);
-                var t0 = System.nanoTime();
-                engine.seek(col, row); // 合法范围内恒成功
-                samples[i] = System.nanoTime() - t0;
-                if (touchesBound(engine)) wall++;
-            }
-            var total = System.nanoTime() - start;
-            var out = new SpannableStringBuilder();
-            out.append(metricsLog("seek", iterations, wall, samples, total));
-            out.append(modelLog(engine.getLayoutModel()));
-            return out;
-        });
+        runTest("随机跳转测试", runner -> runner.seekRandom("随机跳转测试", iterations));
     }
 
-    // ===== 测试基础设施 =====
+    // ===== 测试运行 =====
 
     // 测试主体
     private interface TestTask {
-        CharSequence run(LattLayoutEngine engine);
+        BenchmarkResult run(BenchmarkRunner runner);
     }
 
     // 统一入口:先清空日志,子线程跑引擎,前台转圈
@@ -377,14 +316,15 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
             .setCancelable(false)
             .create();
         dialog.show();
+        var env = env();
         new Thread(() -> {
             var out = new SpannableStringBuilder();
             try {
                 span(out, "===== " + title + " =====\n\n", colorTitle, true);
-                var engine = createEngine();
-                out.append(environmentLog());
-                span(out, "\n# 测试信息\n", colorTitle, true);
-                out.append(task.run(engine));
+                var runner = new BenchmarkRunner(env);
+                out.append(environmentLog(env));
+                span(out, "# 测试信息\n", colorTitle, true);
+                out.append(resultLog(task.run(runner)));
             } catch (Throwable e) {
                 span(out, "测试异常: " + e + "\n", colorText, false);
             }
@@ -398,11 +338,12 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 初始状态:环境 + 一次 sync(0,0) + 布局模型
     private void initEnvironment() {
+        var env = env();
         new Thread(() -> {
             var out = new SpannableStringBuilder();
             try {
-                var engine = createEngine();
-                out.append(environmentLog());
+                var engine = new BenchmarkRunner(env).createEngine();
+                out.append(environmentLog(env));
                 engine.sync(0, 0);
                 out.append(modelLog(engine.getLayoutModel()));
             } catch (Throwable e) {
@@ -413,84 +354,21 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
         }, "latt-init").start();
     }
 
-    // 创建被测引擎(平台交互只计数,不渲染)
-    private LattLayoutEngine createEngine() {
-        var engine = new LattLayoutEngine(new LayoutEngine.BoundaryInterface() {
-            @Override
-            public int getLeftBound() {
-                return leftBound;
-            }
-
-            @Override
-            public int getTopBound() {
-                return topBound;
-            }
-
-            @Override
-            public int getRightBound() {
-                return rightBound;
-            }
-
-            @Override
-            public int getBottomBound() {
-                return bottomBound;
-            }
-        }, new LayoutEngine.PlatformInterface() {
-            @Override
-            public void preCol(int col, int rowStart, int rowEnd) {
-                // 恒为 0,不统计
-            }
-
-            @Override
-            public void preRow(int row, int colStart, int colEnd) {
-                // 恒为 0,不统计
-            }
-
-            @Override
-            public void enter(int col, int row) {
-                counters.enter++;
-            }
-
-            @Override
-            public void exit(int col, int row) {
-                counters.exit++;
-            }
-
-            @Override
-            public void onPreDiff(int colStart, int rowStart, int colEnd, int rowEnd) {
-            }
-
-            @Override
-            public void onPostDiff(LayoutModel model) {
-            }
-
-            @Override
-            public int getColWidth(int col) {
-                return cellSize;
-            }
-
-            @Override
-            public int getRowHeight(int row) {
-                return cellSize;
-            }
-        });
-        engine.setWindowWidth(viewportWidth);
-        engine.setWindowHeight(viewportHeight);
-        engine.setMeasureMode(LayoutEngine.MEASURE_MODE_NONE);
-        engine.reset();
-        engine.seek(0, 0);
-        return engine;
+    // 当前测试环境
+    private BenchmarkEnv env() {
+        return new BenchmarkEnv(viewportWidth, viewportHeight, cellSize,
+            leftBound, topBound, rightBound, bottomBound);
     }
 
     // ===== 日志 =====
 
     // 测试环境
-    private CharSequence environmentLog() {
+    private CharSequence environmentLog(BenchmarkEnv env) {
         var out = new SpannableStringBuilder();
         span(out, "# 测试环境\n", colorTitle, true);
-        line(out, "  视窗: ", viewportWidth + "x" + viewportHeight);
-        line(out, "  单元格: ", cellSize + "x" + cellSize);
-        line(out, "  数据边界: ", range(leftBound, rightBound) + ", " + range(topBound, bottomBound));
+        line(out, "  视窗: ", env.viewWidth() + "x" + env.viewHeight());
+        line(out, "  单元格: ", env.cellSize() + "x" + env.cellSize());
+        line(out, "  数据边界: ", env.boundsX() + ", " + env.boundsY());
         return out;
     }
 
@@ -498,42 +376,37 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
     private CharSequence modelLog(LayoutModel model) {
         var out = new SpannableStringBuilder();
         span(out, "\n# 布局模型\n", colorTitle, true);
-        line(out, "  col: ", range(model.colStart, model.colEnd)
-            + "  row: " + range(model.rowStart, model.rowEnd));
-        line(out, "  offset: ", fmt(model.offsetX) + ", " + fmt(model.offsetY));
+        line(out, "  col: ", BenchmarkText.range(model.colStart, model.colEnd)
+            + "  row: " + BenchmarkText.range(model.rowStart, model.rowEnd));
+        line(out, "  offset: ", BenchmarkText.fmt(model.offsetX)
+            + ", " + BenchmarkText.fmt(model.offsetY));
         line(out, "  content: ", model.contentWidth + "x" + model.contentHeight);
         return out;
     }
 
-    // 单次操作:耗时 + 回调计数 + 撞墙
-    private CharSequence travelLog(String action, long[] samples, LayoutModel model, boolean wall) {
+    // 测试结果
+    private CharSequence resultLog(BenchmarkResult result) {
         var out = new SpannableStringBuilder();
-        line(out, "  操作: ", action);
-        line(out, "  耗时: ", time(samples[0]));
-        line(out, "  enter: ", String.valueOf(counters.enter));
-        line(out, "  exit: ", String.valueOf(counters.exit));
-        line(out, "  撞墙: ", wall ? "是" : "否");
-        return out;
-    }
-
-    // 性能指标(含分位数)
-    private CharSequence metricsLog(String unit, int iterations, int wall,
-                                    long[] samples, long total) {
-        var out = new SpannableStringBuilder();
-        var sorted = samples.clone();
-        Arrays.sort(sorted);
-        line(out, "  操作: ", unit);
-        line(out, "  迭代: ", String.valueOf(iterations));
-        line(out, "  撞墙: ", wall + " 次");
-        span(out, "  总耗时: ", colorVariant, false);
-        span(out, time(total) + "\n", colorTitle, true);
-        line(out, "  平均: ", time(total / (double) iterations) + "/次");
-        line(out, "  最小: ", time(sorted[0]));
-        line(out, "  最大: ", time(sorted[sorted.length - 1]));
-        line(out, "  P50: ", time(percentile(sorted, 50)));
-        line(out, "  P90: ", time(percentile(sorted, 90)));
-        line(out, "  P95: ", time(percentile(sorted, 95)));
-        line(out, "  P99: ", time(percentile(sorted, 99)));
+        line(out, "  操作: ", result.action);
+        if (result.single()) {
+            line(out, "  耗时: ", BenchmarkText.time(result.totalNanos));
+            line(out, "  enter: ", String.valueOf(result.enter));
+            line(out, "  exit: ", String.valueOf(result.exit));
+            line(out, "  撞墙: ", result.wall > 0 ? "是" : "否");
+        } else {
+            line(out, "  迭代: ", String.valueOf(result.iterations));
+            line(out, "  撞墙: ", result.wall + " 次");
+            span(out, "  总耗时: ", colorVariant, false);
+            span(out, BenchmarkText.time(result.totalNanos) + "\n", colorTitle, true);
+            line(out, "  平均: ", BenchmarkText.time(result.avg()) + "/次");
+            line(out, "  最小: ", BenchmarkText.time(result.min()));
+            line(out, "  最大: ", BenchmarkText.time(result.max()));
+            line(out, "  P50: ", BenchmarkText.time(result.percentile(50)));
+            line(out, "  P90: ", BenchmarkText.time(result.percentile(90)));
+            line(out, "  P95: ", BenchmarkText.time(result.percentile(95)));
+            line(out, "  P99: ", BenchmarkText.time(result.percentile(99)));
+        }
+        out.append(modelLog(result.model));
         return out;
     }
 
@@ -567,42 +440,22 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (logView != null) logView.setText("");
     }
 
-    // ===== 工具 =====
-
-    // 时间格式化:小于 1ms 用 ns,否则用 ms
-    private static String time(double nanos) {
-        if (nanos < 1e6) {
-            return String.format(Locale.US, "%.0f ns", nanos);
+    // 复制日志到剪贴板
+    private void copyLog() {
+        if (logBuffer.length() == 0) {
+            postText("没有可复制的日志");
+            return;
         }
-        return String.format(Locale.US, "%.3f ms", nanos / 1e6);
+        var clipboard = (ClipboardManager) myContext().getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard == null) {
+            postText("剪贴板不可用");
+            return;
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText("latt-bench", logBuffer.toString()));
+        postText("日志已复制");
     }
 
-    private static String fmt(float value) {
-        return String.format(Locale.US, "%.1f", value);
-    }
-
-    // 闭区间格式化 [x,y]
-    private static String range(int low, int high) {
-        return "[" + low + "," + high + "]";
-    }
-
-    // 最近秩分位数
-    private static long percentile(long[] sorted, int p) {
-        if (sorted.length == 0) return 0;
-        var rank = (int) Math.ceil(sorted.length * p / 100.0) - 1;
-        return sorted[Math.max(0, Math.min(sorted.length - 1, rank))];
-    }
-
-    // 是否触及任意数据边界(多边合并为一次)
-    private static boolean touchesBound(LayoutEngine engine) {
-        return engine.isAtLeftBound() || engine.isAtTopBound()
-            || engine.isAtRightBound() || engine.isAtBottomBound();
-    }
-
-    // 范围内随机整数(闭区间,跨度最长 2^32)
-    private static int randomInBounds(Random rnd, int low, int high) {
-        return RandomUtils.nextInt(rnd, low, high);
-    }
+    // ===== 工具 =====
 
     // 迭代次数
     private int iterations() {
@@ -625,20 +478,6 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
             .typeface(Typeface.BOLD)
             .text(title);
         });
-    }
-
-    // ===== 内部类 =====
-
-    // 引擎回调计数
-    private static final class Counters {
-
-        long enter;
-        long exit;
-
-        void clear() {
-            enter = exit = 0;
-        }
-
     }
 
     // 只允许大于 0 的整数
