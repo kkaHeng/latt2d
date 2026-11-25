@@ -2,7 +2,7 @@ package com.ahheng.latt2d.demo.util.math;
 
 import java.util.Random;
 
-// 随机数工具:兼容低版本 API(不依赖 API 24 的 nextLong(bound))
+// 随机数工具:兼容低版本 API(只用 API 1 的 Random.nextInt/nextLong,不碰 API 24 的 nextLong(bound))
 public final class RandomUtils {
 
     private RandomUtils() {
@@ -14,11 +14,11 @@ public final class RandomUtils {
             return low;
         }
         var span = (long) high - low + 1;
-        return (int) (low + nextLong(rnd, span));
+        return (int) (low + randomBelow(rnd, span));
     }
 
     // [0, bound) 的均匀随机 long(拒绝采样,消除取模偏差)
-    public static long nextLong(Random rnd, long bound) {
+    public static long randomBelow(Random rnd, long bound) {
         long bits;
         long value;
         do {

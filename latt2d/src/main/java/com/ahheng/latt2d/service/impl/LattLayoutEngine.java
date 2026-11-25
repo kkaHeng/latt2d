@@ -52,10 +52,10 @@ public class LattLayoutEngine implements LayoutEngine {
         int topBound = boundaryInterface.getTopBound();
         int rightBound = boundaryInterface.getRightBound();
         int bottomBound = boundaryInterface.getBottomBound();
-        if (colStart > rightBound ||
-            rowStart > bottomBound ||
-            colEnd < leftBound ||
-            rowEnd < topBound) {
+        if (colStart < leftBound ||
+            rowStart < topBound ||
+            colEnd > rightBound ||
+            rowEnd > bottomBound) {
             // 视窗超出数据范围，拒了
             return false;
         }
