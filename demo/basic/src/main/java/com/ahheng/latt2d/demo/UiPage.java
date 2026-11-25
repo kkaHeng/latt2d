@@ -45,6 +45,14 @@ public abstract class UiPage extends ContextThemeWrapper {
     protected void onDestroy() {
     }
 
+    // 保存页面状态(配置变更前调用)
+    protected void onSaveInstanceState(Bundle outState) {
+    }
+
+    // 恢复页面状态(配置变更后调用)
+    protected void onRestoreInstanceState(Bundle savedInstanceState) {
+    }
+
     // 注册页面菜单(在页面开头调用，宿主每次开菜单读取缓存)
     protected void addMenuItem(MenuItem item) {
         menuItems.add(item);
