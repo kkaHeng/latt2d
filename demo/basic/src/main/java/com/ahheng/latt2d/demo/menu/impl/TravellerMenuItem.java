@@ -2,6 +2,8 @@ package com.ahheng.latt2d.demo.menu.impl;
 
 import com.ahheng.latt2d.render.AndroidViewRenderer;
 
+import com.ahheng.latt2d.demo.util.math.RandomUtils;
+
 import java.util.concurrent.ThreadLocalRandom;
 
 // 快速旅行
@@ -64,10 +66,7 @@ public class TravellerMenuItem extends BaseMenuItem {
 
     // 闭区间随机(long 承载范围，避免相减溢出)
     private static int randomBetween(int lo, int hi) {
-        if (lo >= hi) {
-            return lo;
-        }
-        return (int) (lo + ThreadLocalRandom.current().nextLong((long) hi - lo + 1));
+        return RandomUtils.nextInt(ThreadLocalRandom.current(), lo, hi);
     }
 
     // 目标提供者:适配器边界 + 让当前显示的渲染端跳转

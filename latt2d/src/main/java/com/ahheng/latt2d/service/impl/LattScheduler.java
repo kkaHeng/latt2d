@@ -27,22 +27,23 @@ public class LattScheduler extends BaseService implements Scheduler {
             @Override
             public int getLeftBound() {
                 BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-                return adp != null ? adp.getLeftBound() : -1; // 如果没有适配器，返回一个非法空间
+                // 没有适配器时返回空区间(左边界大于右边界)
+                return adp != null ? adp.getLeftBound() : 0;
             }
             @Override
             public int getTopBound() {
                 BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-                return adp != null ? adp.getTopBound() : -1; // 如果没有适配器，返回一个非法空间
+                return adp != null ? adp.getTopBound() : 0;
             }
             @Override
             public int getRightBound() {
                 BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-                return adp != null ? adp.getRightBound() : 0; // 如果没有适配器，返回一个非法空间
+                return adp != null ? adp.getRightBound() : -1;
             }
             @Override
             public int getBottomBound() {
                 BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-                return adp != null ? adp.getBottomBound() : 0; // 如果没有适配器，返回一个非法空间
+                return adp != null ? adp.getBottomBound() : -1;
             }
         }, new LayoutEngine.PlatformInterface() {
             @Override

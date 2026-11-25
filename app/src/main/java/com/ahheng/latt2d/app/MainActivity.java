@@ -37,6 +37,7 @@ import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.google.android.material.card.MaterialCardView;
 
+import java.util.Arrays;
 import java.util.List;
 
 // 主页：天方(广度/深度分页，点击进入不关闭主页)
@@ -45,7 +46,7 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
     private ViewPager viewPager; // 分页器
     private BottomNavigationView navigation; // 底部导航
 
-    private final List<DemoInfo> breadthDemos = List.of(
+    private final List<DemoInfo> breadthDemos = Arrays.asList(
         new DemoInfo("基础渲染", "验证单元格的基础绘制：文本测量换行、表头底色与描边", "广度", BaseGridDemo.class),
         new DemoInfo("自由滚动", "验证自由滚动与越界效果：拖动、甩动惯性与边缘回弹", "广度", FreeScrollGridDemo.class),
         new DemoInfo("尺寸变化", "验证单元格宽高的动态调整与居中扩展动画", "广度", SizeGridDemo.class),
@@ -56,7 +57,7 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         new DemoInfo("基准测试", "与渲染无关的纯引擎测试：吞吐、索引与数据一致性的性能/正确性基准", "广度", BenchmarkDemo.class)
     );
 
-    private final List<DemoInfo> depthDemos = List.of(
+    private final List<DemoInfo> depthDemos = Arrays.asList(
         new DemoInfo("表格编辑", "CSV/TSV表格编辑", "深度", GridEditor.class),
         new DemoInfo("步步为营", "经典 Quoridor 桌游：九乘九棋盘、挡板与卡位", "深度", Quoridor.class)
     );

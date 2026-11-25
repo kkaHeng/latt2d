@@ -26,6 +26,7 @@ import com.ahheng.latt2d.LayoutModel;
 import com.ahheng.latt2d.demo.UiPage;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
+import com.ahheng.latt2d.demo.util.math.RandomUtils;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.impl.LattLayoutEngine;
 import com.google.android.material.button.MaterialButton;
@@ -598,22 +599,9 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
             || engine.isAtRightBound() || engine.isAtBottomBound();
     }
 
-    // 范围内随机整数(闭区间,跨度最长 2^32,用 long 防溢出)
+    // 范围内随机整数(闭区间,跨度最长 2^32)
     private static int randomInBounds(Random rnd, int low, int high) {
-        if (low >= high) return low;
-        var span = (long) high - low + 1;
-        return (int) (low + nextLong(rnd, span));
-    }
-
-    // [0, bound) 的均匀随机 long(拒绝采样,兼容低版本 API)
-    private static long nextLong(Random rnd, long bound) {
-        long bits;
-        long value;
-        do {
-            bits = rnd.nextLong() >>> 1; // 非负
-            value = bits % bound;
-        } while (bits - value + (bound - 1) < 0L); // 消除取模偏差
-        return value;
+        return RandomUtils.nextInt(rnd, low, high);
     }
 
     // 迭代次数

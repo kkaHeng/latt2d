@@ -8,6 +8,8 @@ import com.ahheng.latt2d.service.SizeManager;
 
 import java.util.ArrayList;
 import java.util.List;
+import com.ahheng.latt2d.demo.util.math.RandomUtils;
+
 import java.util.concurrent.ThreadLocalRandom;
 
 // 随机尺寸菜单(尺寸动画共用:随机数量 + 视窗中间目标，各渲染端共享目标集合)
@@ -200,10 +202,7 @@ public class RandomSizeMenu extends BaseMenuItem {
 
     // 闭区间随机索引(long 承载范围，避免相减溢出)
     private int randomIndex(int lo, int hi) {
-        if (lo >= hi) {
-            return lo;
-        }
-        return (int) (lo + ThreadLocalRandom.current().nextLong((long) hi - lo + 1));
+        return RandomUtils.nextInt(ThreadLocalRandom.current(), lo, hi);
     }
 
     // 尺寸动画目标:只提供渲染端、视窗尺寸、边界与消息，具体操作走渲染接口默认方法
