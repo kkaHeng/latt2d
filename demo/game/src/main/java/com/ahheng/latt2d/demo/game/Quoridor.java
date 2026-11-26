@@ -30,6 +30,17 @@ import androidx.core.content.ContextCompat;
 import com.ahheng.hdsl.HDSL;
 import com.ahheng.hdsl.component.layout.RefFrame;
 import com.ahheng.latt2d.demo.UiPage;
+import com.ahheng.latt2d.demo.ai.AiConfigProvider;
+import com.ahheng.latt2d.demo.ai.AiControlPanel;
+import com.ahheng.latt2d.demo.ai.AiGame;
+import com.ahheng.latt2d.demo.ai.AiMatchController;
+import com.ahheng.latt2d.demo.ai.GameAi;
+import com.ahheng.latt2d.demo.game.ai.QuoridorAi;
+import com.ahheng.latt2d.demo.game.ai.QuoridorBoard;
+import com.ahheng.latt2d.demo.game.ai.QuoridorMove;
+import com.ahheng.latt2d.demo.ai.AiMatchMode;
+import com.ahheng.latt2d.demo.ai.AiMenu;
+import com.ahheng.latt2d.demo.ai.AiOption;
 import com.ahheng.latt2d.demo.game.drawable.BoardBorderDrawable;
 import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
@@ -49,6 +60,7 @@ import java.util.Date;
 import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -171,6 +183,11 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
     private final ActionManager actionManager = new ActionManager();
 
     // 摆放
+    private boolean aiRunning; // AI 对战中
+    private GameAi<QuoridorBoard> aiA; // 玩家 A 的 AI
+    private GameAi<QuoridorBoard> aiB; // 玩家 B 的 AI
+    private AiMatchController<QuoridorBoard, QuoridorMove> controller; // AI 对战控制器
+
     private boolean placing; // 是否处于摆放模式
     private Wall pending; // 待放置的挡板
     private PlacementOverlay overlay; // 摆放覆盖层
@@ -209,6 +226,63 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
             root.view(gamePage, -1, -1);
             gamePage.setVisibility(View.GONE); // 游戏布局默认隐藏
         }).get());
+        initAiController();
+    }
+
+    // 初始化 AI 控制器
+    private void initAiController() {
+        controller = new AiMatchController<>(buildAiGame());
+        controller.setScheduler(new AiMatchController.Scheduler() {
+            @Override
+            public void postDelayed(Runnable action, long delayMillis) {
+                if (overlay != null) {
+                    overlay.postDelayed(action, delayMillis);
+                }
+            }
+
+            @Override
+            public void removeCallbacks(Runnable action) {
+                if (overlay != null) overlay.removeCallbacks(action);
+            }
+        });
+        controller.setListener(new AiMatchController.Listener() {
+            @Override
+            public void onMatchStarted(AiMatchMode mode) {
+            }
+
+            @Override
+            public void onThinking(int player, String aiName) {
+            }
+
+            @Override
+            public void onMoveApplied(int player, String aiName) {
+            }
+
+            @Override
+            public void onMatchFinished() {
+                aiRunning = false;
+                refreshTurn();
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                postText("AI 出错: " + error);
+                aiRunning = false;
+                refreshTurn();
+            }
+        });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (controller != null) controller.resume();
+    }
+
+    @Override
+    protected void onPause() {
+        if (controller != null) controller.pause();
+        super.onPause();
     }
 
     @Override
@@ -227,6 +301,12 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
 
     @Override
     protected void onDestroy() {
+        if (controller != null) {
+            controller.dispose();
+            controller = null;
+        }
+        aiA = null;
+        aiB = null;
         exitPlacement();
         if (lattView != null) {
             lattView.cancelAnimator();
@@ -420,6 +500,145 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
     private void registerMenus() {
         addMenuItem(new BaseMenuItem("悔棋", false, actionManager::undo));
         addMenuItem(new BaseMenuItem("保存截图", false, this::saveScreenshot));
+        addMenuItem(new AiMenu(this::showAiPanel));
+    }
+
+    // ===== AI 对决 =====
+
+    // 打开 AI 控制中枢
+    private void showAiPanel() {
+        var panel = new AiControlPanel(this, new AiConfigProvider() {
+            @Override
+            public List<AiOption> options() {
+                return buildAiOptions();
+            }
+
+            @Override
+            public void onStart(AiMatchMode mode, Map<String, String> values) {
+                startAiMatch(mode, values);
+            }
+
+            @Override
+            public void onStop() {
+                stopAiMatch();
+            }
+        });
+        panel.setRunning(aiRunning);
+        panel.show();
+    }
+
+    // 本游戏支持的 AI 配置项
+    private List<AiOption> buildAiOptions() {
+        return List.of(
+            AiOption.choice("level", "AI 难度", 1, QuoridorAi.levelNames()),
+            AiOption.choiceIn(AiMatchMode.AI_VS_AI, "minThink", "最小思考时长", 1,
+                "1 秒", "2 秒", "3 秒", "禁用")
+        );
+    }
+
+    // 开始 AI 对决
+    private void startAiMatch(AiMatchMode mode, Map<String, String> values) {
+        // 在主页启动时先切到游戏界面,避免"界面在主页但对局已开始"
+        if (homePage != null) homePage.setVisibility(View.GONE);
+        if (gamePage != null) gamePage.setVisibility(View.VISIBLE);
+        if (gameOver) resetMatch(); // 已分胜负则自动开新局
+        var level = values.getOrDefault("level", "普通");
+        var minThink = parseMinThink(values.get("minThink"));
+        // 停止上一场,避免重复启动
+        if (controller != null) {
+            controller.stop();
+            controller.setMinThinkMillis(minThink);
+        }
+        aiRunning = true;
+        // 人机:A 由人控制、B 为 AI;机机:双方都是 AI
+        aiA = mode == AiMatchMode.AI_VS_AI ? new QuoridorAi(0, level) : null;
+        aiB = new QuoridorAi(1, level);
+        refreshTurn();
+        controller.start(mode);
+    }
+
+    // 解析最小思考时长
+    private static long parseMinThink(String value) {
+        if (value == null) return 1000L;
+        return switch (value) {
+            case "2 秒" -> 2000L;
+            case "3 秒" -> 3000L;
+            case "禁用" -> 0L;
+            default -> 1000L;
+        };
+    }
+
+    // 停止 AI 对决
+    private void stopAiMatch() {
+        aiRunning = false;
+        aiA = null;
+        aiB = null;
+        controller.stop();
+        refreshTurn();
+    }
+
+    // 构建 AI 框架用的对局适配器
+    private AiGame<QuoridorBoard, QuoridorMove> buildAiGame() {
+        return new AiGame<>() {
+            @Override
+            public QuoridorBoard snapshot() {
+                var board = new QuoridorBoard();
+                board.aCol = playerA.col;
+                board.aRow = playerA.row;
+                board.aWalls = playerA.boardCount;
+                board.bCol = playerB.col;
+                board.bRow = playerB.row;
+                board.bWalls = playerB.boardCount;
+                for (var wall : walls) {
+                    board.setWall(wall.horizontal, wall.col, wall.row);
+                }
+                return board;
+            }
+
+            @Override
+            public boolean isAiTurn() {
+                if (!aiRunning || gameOver) return false;
+                return (currentPlayer == 0 ? aiA : aiB) != null;
+            }
+
+            @Override
+            public int currentPlayer() {
+                return currentPlayer;
+            }
+
+            @Override
+            public GameAi<QuoridorBoard> aiOf(int player) {
+                return player == 0 ? aiA : aiB;
+            }
+
+            @Override
+            public void apply(QuoridorMove move) {
+                if (move.isWall()) {
+                    var wall = new Wall(move.horizontal, move.col, move.row, currentPlayer);
+                    // AI 产生的挡板同样要过界面规则(重叠/中心重合/不封死路径)
+                    if (canPlace(wall)) {
+                        pending = wall;
+                        commit();
+                        return;
+                    }
+                    // 非法挡板:退化为一个合法走子,避免对局卡死
+                    var fallback = firstLegalPawnMove();
+                    if (fallback != null) moveTo(fallback[0], fallback[1]);
+                } else {
+                    moveTo(move.col, move.row);
+                }
+            }
+
+            @Override
+            public boolean isFinished() {
+                return gameOver;
+            }
+
+            @Override
+            public boolean isBusy() {
+                return placing;
+            }
+        };
     }
 
     // 存储权限申请(Android 10 以下才需要)
@@ -569,8 +788,8 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         return false;
     }
 
-    // 摆放规则:界内、任意半边不重叠、中心不交叉,且双方仍能抵达目标行
-    private boolean canPlace(Wall wall) {
+    // 几何合法性:界内、两端任意重叠、中心重合(含旋转 90 度的十字架)
+    private boolean geometryLegal(Wall wall) {
         if (wall.horizontal) {
             if (wall.col < 1 || wall.col + 1 > MAP_WIDTH) return false;
             if (wall.row < 1 || wall.row >= MAP_HEIGHT) return false;
@@ -579,7 +798,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
             if (wall.col < 1 || wall.col >= MAP_WIDTH) return false;
         }
         for (var other : walls) {
-            // 中心重合一律禁止(含十字架)
+            // 中心重合一律禁止:同一锚点无论方向都算十字架
             if (other.col == wall.col && other.row == wall.row) return false;
             // 同向且任意半边重叠
             if (other.horizontal == wall.horizontal) {
@@ -590,6 +809,12 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
                 }
             }
         }
+        return true;
+    }
+
+    // 摆放规则:几何合法,且双方仍能抵达目标行
+    private boolean canPlace(Wall wall) {
+        if (!geometryLegal(wall)) return false;
         // 双方都必须还能抵达各自的目标行
         var trial = new ArrayList<>(walls);
         trial.add(wall);
@@ -605,20 +830,27 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         for (var c = 0; c < moveTargets.length; c++) {
             Arrays.fill(moveTargets[c], false);
         }
-        if (!gameOver) {
+        // 只有轮到人类时才显示可走格
+        var humanTurn = !gameOver && (currentPlayer == 0 ? aiA : aiB) == null;
+        if (humanTurn) {
             var p = currentPlayer == 0 ? playerA : playerB;
             var o = currentPlayer == 0 ? playerB : playerA;
             for (var move : legalMoves(p, o)) {
                 moveTargets[move[0]][move[1]] = true;
             }
         }
+        // 每个玩家的放板按钮只在该玩家由人控制时显示
+        var showA = !gameOver && aiA == null;
+        var showB = !gameOver && aiB == null;
         if (aButton != null) {
+            aButton.setVisibility(showA ? View.VISIBLE : View.GONE);
             aButton.setText("玩家 A 放板(" + playerA.boardCount + ")");
-            aButton.setEnabled(!gameOver && currentPlayer == 0 && playerA.boardCount > 0);
+            aButton.setEnabled(showA && currentPlayer == 0 && playerA.boardCount > 0);
         }
         if (bButton != null) {
+            bButton.setVisibility(showB ? View.VISIBLE : View.GONE);
             bButton.setText("玩家 B 放板(" + playerB.boardCount + ")");
-            bButton.setEnabled(!gameOver && currentPlayer == 1 && playerB.boardCount > 0);
+            bButton.setEnabled(showB && currentPlayer == 1 && playerB.boardCount > 0);
         }
         if (lattView != null) lattView.updateAll();
     }
@@ -645,6 +877,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
     // 开始摆放(重复点击会归位到棋盘中间)
     private void startPlacement(int color) {
         if (gameOver) return;
+        if (isHumanLocked()) return; // AI 思考中,忽略人类操作
         if (color != currentPlayer) return; // 只轮到自己
         if ((color == 0 ? playerA : playerB).boardCount <= 0) return;
         placing = true;
@@ -654,6 +887,20 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
             overlay.invalidate();
             updateButtons();
         }
+    }
+
+    // 取一个合法走子(AI 兜底用)
+    private int[] firstLegalPawnMove() {
+        var p = currentPlayer == 0 ? playerA : playerB;
+        var o = currentPlayer == 0 ? playerB : playerA;
+        var moves = legalMoves(p, o);
+        return moves.isEmpty() ? null : moves.get(0);
+    }
+
+    // 当前回合是否由 AI 控制(此时人类操作应被忽略)
+    private boolean isHumanLocked() {
+        if (gameOver) return true;
+        return (currentPlayer == 0 ? aiA : aiB) != null;
     }
 
     // 棋盘中间的挡板
@@ -685,6 +932,11 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
     // 落地当前挡板
     private void commit() {
         if (pending == null) return;
+        // 硬校验:任意路径(人类/AI)都不允许落地非法挡板
+        if (!geometryLegal(pending)) {
+            exitPlacement();
+            return;
+        }
         var placer = pending.color == 0 ? playerA : playerB;
         actionManager.pushWall(pending.color, pending, placer.boardCount);
         walls.add(pending);
@@ -926,15 +1178,29 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         host.view(buttonBar, -2, -2);
     }
 
-    // 开始游戏
+    // 开始游戏(已分胜负则重开一局)
     private void startGame() {
+        if (gameOver) resetMatch();
         if (homePage != null) homePage.setVisibility(View.GONE);
         if (gamePage != null) gamePage.setVisibility(View.VISIBLE);
         refreshTurn();
     }
 
+    // 重开一局
+    private void resetMatch() {
+        stopAiMatch();
+        exitPlacement();
+        walls.clear();
+        actionManager.clear();
+        initPlayers();
+        currentPlayer = 0;
+        gameOver = false;
+        refreshTurn();
+    }
+
     // 返回游戏主页
     private void backToHome() {
+        stopAiMatch();
         exitPlacement();
         if (gamePage != null) gamePage.setVisibility(View.GONE);
         if (homePage != null) homePage.setVisibility(View.VISIBLE);
@@ -1101,6 +1367,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
 
         @Override
         public void onClick() {
+            if (isHumanLocked()) return; // AI 思考中,忽略人类操作
             if (moveTargets[getCol()][getRow()]) {
                 moveTo(getCol(), getRow()); // 可走格:落子
             }
@@ -1252,6 +1519,11 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         void pushWall(int player, Wall wall, int prevBoardCount) {
             history.addLast(new Action(Action.TYPE_WALL, player,
                 0, 0, 0, 0, wall, prevBoardCount));
+        }
+
+        // 清空历史
+        void clear() {
+            history.clear();
         }
 
         // 当前历史副本(用于快照)
