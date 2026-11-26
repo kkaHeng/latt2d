@@ -6,8 +6,7 @@ import com.ahheng.latt2d.service.LayoutEngine;
 // 《天方》布局引擎
 // 远眺万里，天地无垠。屹立如山，移步轻盈。
 // offset 的取值范围：[-起始锚点尺寸, 0]
-// 不需要单元测试，我故意的，就是不写~
-// horizontal&vertical 展示逻辑思维，diff 展示想象力
+// horizontal()、vertical() 展示逻辑思维；diff() 展示想象力
 public class LattLayoutEngine implements LayoutEngine {
 
     // 原始布局模型，不准在外部修改哈！
@@ -25,6 +24,8 @@ public class LattLayoutEngine implements LayoutEngine {
     // 通过实现这个接口，你可以以任何你想要的方式渲染
     private final PlatformInterface platformInterface;
 
+    // 测量模式
+    // 两条轴的测量都依赖对方提供确定的范围，循环依赖、悖论，因此依靠测量模式隔离
     private int measureMode = MEASURE_MODE_NONE;
     private int windowWidth;
     private int windowHeight;
@@ -35,11 +36,6 @@ public class LattLayoutEngine implements LayoutEngine {
     }
 
     // 同步视窗(帧间高频滚动)
-    // 检查视窗是否存在(尺寸尚未确立时为不存在)
-    private boolean hasWindow() {
-        return windowWidth > 0 && windowHeight > 0;
-    }
-
     @Override
     public boolean sync(float dx, float dy) {
         // dx/dy 单次短位移距离。为正时，内容向右/下移动，反之向左/上移动
@@ -75,27 +71,15 @@ public class LattLayoutEngine implements LayoutEngine {
         if (measureMode == MEASURE_MODE_WIDTH) {
             // 先确定垂直范围(基于默认值)
             vertical(dy);
-            if (original.contentHeight + original.offsetY < windowHeight && original.rowEnd == bottomBound) {
-                // 前面一路撞墙，再跑一次，触发开头的补偿分支
-                vertical(0);
-            }
+            if (isBottomBlank()) vertical(0);
             horizontal(dx);
-            if (original.contentWidth + original.offsetX < windowWidth && original.colEnd == rightBound) {
-                // 前面一路撞墙，再跑一次，触发开头的补偿分支
-                horizontal(0);
-            }
+            if (isRightBlank()) horizontal(0);
         } else {
             // 先确定水平范围(基于默认值)
             horizontal(dx);
-            if (original.contentWidth + original.offsetX < windowWidth && original.colEnd == rightBound) {
-                // 前面一路撞墙，再跑一次，触发开头的补偿分支
-                horizontal(0);
-            }
+            if (isRightBlank()) horizontal(0);
             vertical(dy);
-            if (original.contentHeight + original.offsetY < windowHeight && original.rowEnd == bottomBound) {
-                // 前面一路撞墙，再跑一次，触发开头的补偿分支
-                vertical(0);
-            }
+            if (isBottomBlank()) vertical(0);
         }
         commitDiff(lastColStart, lastRowStart, lastColEnd, lastRowEnd);
         return true;
@@ -119,6 +103,15 @@ public class LattLayoutEngine implements LayoutEngine {
         platformInterface.onPostDiff(output);
     }
 
+    // # 规则推导
+    // 1. offset 不能大于 0，不能小于 -起始锚点尺寸。
+    // 2. offset 大于 0 时，起始锚点自减。
+    // 3. offset 小于 -起始锚点尺寸 时，起始锚点自增。
+    // 4. content 扣掉 offset 的绝对值后小于视窗尺寸时，结尾锚点自增。
+    // 5. content 扣掉 offset 和结尾锚点尺寸的绝对值后大于视窗尺寸时，结尾锚点自减。
+    // 6. 起始锚点已经在数据左边界时，如果 offset 仍然大于 0，重置为 0。
+    // 7. 结尾锚点已经在数据右边界时，如果内容尺寸扣掉 offset 的绝对值后仍然小于视窗尺寸，将内容贴边视窗结尾边，并且由规则2与规则6消化。
+
     // 横向同步到 [-单元格宽度, 0]
     @Override
     public void horizontal(float dx) {
@@ -130,7 +123,7 @@ public class LattLayoutEngine implements LayoutEngine {
         int rightBound = boundaryInterface.getRightBound();
 
         // 起始锚点
-        if (contentWidth + offsetX < windowWidth && colEnd == rightBound) {
+        if (isRightBlank()) {
             // 右侧有空白，尝试右对齐，伪造用户向右拖事件
             // 在日常滚动中，通过这种方式避免右边出现空白，继续往左边拖动不会发生变化
             // 在 seek 中，如果距离数据右边界太近，会触发下面的循环补充左边
@@ -187,10 +180,6 @@ public class LattLayoutEngine implements LayoutEngine {
             colEnd--;
             endWidth = platformInterface.getColWidth(colEnd);
         }
-        if (contentWidth > windowWidth && contentWidth + offsetX < windowWidth && colEnd == rightBound) {
-            // 再次复核，发现前面2个循环导致右边出现空白，处理掉
-            offsetX = windowWidth - contentWidth;
-        }
         output.offsetX = original.offsetX = offsetX;
         original.contentWidth = contentWidth;
         original.colStart = colStart;
@@ -208,7 +197,7 @@ public class LattLayoutEngine implements LayoutEngine {
         int bottomBound = boundaryInterface.getBottomBound();
 
         // 起始锚点
-        if (contentHeight + offsetY < windowHeight && rowEnd == bottomBound) {
+        if (isBottomBlank()) {
             // 下侧有空白，尝试下对齐，伪造用户向下拖事件
             // 在日常滚动中，通过这种方式避免下边出现空白，继续往上边拖动不会发生变化
             // 在 seek 中，如果距离数据下边界太近，会触发下面的循环补充上边
@@ -265,10 +254,6 @@ public class LattLayoutEngine implements LayoutEngine {
             rowEnd--;
             endHeight = platformInterface.getRowHeight(rowEnd);
         }
-        if (contentHeight > windowHeight && contentHeight + offsetY < windowHeight && rowEnd == bottomBound) {
-            // 再次复核，发现前面2个循环导致下边出现空白，处理掉
-            offsetY = windowHeight - contentHeight;
-        }
         output.offsetY = original.offsetY = offsetY;
         original.contentHeight = contentHeight;
         original.rowStart = rowStart;
@@ -309,28 +294,28 @@ public class LattLayoutEngine implements LayoutEngine {
             // 先确定垂直范围(基于默认值)
             original.contentHeight = platformInterface.getRowHeight(row);
             vertical(dy);
-            vertical(0); // 补刀，避免起始锚点位于数据边界下边界附近时产生不完整的窗口
+            if (isBottomBlank()) vertical(0);
             platformInterface.preCol(col, original.rowStart, original.rowEnd);
             original.contentWidth = platformInterface.getColWidth(col);
             horizontal(dx);
-            horizontal(0); // 补刀
+            if (isRightBlank()) horizontal(0);
         } else if (measureMode == MEASURE_MODE_HEIGHT) {
             // 先确定水平范围(基于默认值)
             original.contentWidth = platformInterface.getColWidth(col);
             horizontal(dx);
-            horizontal(0); // 补刀，避免起始锚点位于数据边界右边界附近时产生不完整的窗口
+            if (isRightBlank()) horizontal(0);
             platformInterface.preRow(row, original.colStart, original.colEnd);
             original.contentHeight = platformInterface.getRowHeight(row);
             vertical(dy);
-            vertical(0); // 补刀
+            if (isBottomBlank()) vertical(0);
         } else {
             // 按常识顺序
             original.contentWidth = platformInterface.getColWidth(col);
             original.contentHeight = platformInterface.getRowHeight(row);
             horizontal(dx);
-            horizontal(0); // 补刀，避免起始锚点位于数据边界右边界附近时产生不完整的窗口
+            if (isRightBlank()) horizontal(0); // 补刀，避免起始锚点位于数据边界右边界附近时产生不完整的窗口
             vertical(dy);
-            vertical(0); // 补刀
+            if (isBottomBlank()) vertical(0); // 补刀
         }
         // 预处理新视窗
         platformInterface.onPreDiff(original.colStart, original.rowStart, original.colEnd, original.rowEnd);
@@ -427,13 +412,25 @@ public class LattLayoutEngine implements LayoutEngine {
         sync(dx, dy);
     }
 
+    // 检查右侧是否有空白
+    private boolean isRightBlank() {
+        // 如果右侧有空白，需要再跑一次 horizontal(0)，触发右对齐补偿，补充左列填充窗口
+    	return original.contentWidth + original.offsetX < windowWidth && original.colEnd == boundaryInterface.getRightBound();
+    }
+
+    // 检查底部是否有空白
+    private boolean isBottomBlank() {
+        // 如果底部有空白，需要再跑一次 vertical(0)，触发下对齐补偿，补充上行填充窗口
+    	return original.contentHeight + original.offsetY < windowHeight && original.rowEnd == boundaryInterface.getBottomBound();
+    }
+
     // 处理视窗边界
     private void diff(int oldColStart, int oldRowStart,
                       int oldColEnd, int oldRowEnd,
                       int newColStart, int newRowStart,
                       int newColEnd, int newRowEnd) {
         if (newColStart > oldColEnd || newRowStart > oldRowEnd || newColEnd < oldColStart || newRowEnd < oldRowStart) {
-            // 说明 sync 跑了很远，直接兜底
+            // # 兜底分支
             // 通常是由于 sync 收到异常巨大的 dx/dy 引起的，和 seek 不冲突
             exitRange(oldColStart, oldRowStart, oldColEnd, oldRowEnd);
 
@@ -441,10 +438,13 @@ public class LattLayoutEngine implements LayoutEngine {
             return;
         }
         if (oldColStart > oldColEnd || oldRowStart > oldRowEnd) {
+            // # 冷启动分支
             // 旧视窗不合法，或冷启动
             enterRange(newColStart, newRowStart, newColEnd, newRowEnd);
             return;
         }
+        // # 热路径分支
+
         // 计算最大边界
         int boundLeft = LayoutEngine.min(oldColStart, newColStart);
         int boundRight = LayoutEngine.max(oldColEnd, newColEnd);
@@ -458,18 +458,31 @@ public class LattLayoutEngine implements LayoutEngine {
         int inBottom = LayoutEngine.min(oldRowEnd, newRowEnd);
 
         /*
-        // 看不懂下面的代码的直接看图即可
-        +-----------------------+--------+
-        |   左上        上       |   右上  |
-        +--------+--------------+        |
-        |        |              |        |
-        |   左   |   视窗(交集)   |   右   |
-        |        |              |        |
-        |        +--------------+--------+
-        |  左下   |      下          右下  |
-        +--------+-----------------------+
+        // 示意图
+        ╔═════════════════════════════╦══════════════╗
+        ║                             ║              ║
+        ║   LeftTop    &     Top      ║   RightTop   ║
+        ║                             ║              ║
+        ╠══════════════╦══════════════╣      &       ║
+        ║              ║              ║              ║
+        ║     Left     ║    Window    ║     Right    ║
+        ║              ║              ║              ║
+        ║      &       ╠══════════════╩══════════════╣
+        ║              ║                             ║
+        ║  LeftBottom  ║    Bottom    & RightBottom  ║
+        ║              ║                             ║
+        ╚══════════════╩═════════════════════════════╝
+        // 以 col+1、row+1 演示
+        ╔═══════╦═════════════╦═══════╗
+        ║ #exit ║    #exit    ║  air  ║
+        ╠═══════╬═════════════╬═══════╣
+        ║       ║             ║       ║
+        ║ #exit ║     air     ║ enter ║
+        ║       ║             ║       ║
+        ╠═══════╬═════════════╬═══════╣
+        ║  air  ║    enter    ║ enter ║
+        ╚═══════╩═════════════╩═══════╝
         */
-
         // 遍历顶部区域
         if (boundTop < inTop) {
             diffRegion(boundLeft, inRight, boundTop, inTop - 1,
@@ -510,8 +523,10 @@ public class LattLayoutEngine implements LayoutEngine {
                 boolean inBefore = x >= oldColStart && x <= oldColEnd && y >= oldRowStart && y <= oldRowEnd;
                 boolean inAfter = x >= newColStart && x <= newColEnd && y >= newRowStart && y <= newRowEnd;
                 if (inBefore && !inAfter) {
+                    // 再见，希望你喜欢这属于你的戏份
                     platformInterface.exit(x, y);
                 } else if (!inBefore && inAfter) {
+                    // 请以单元格的身份，幸福的活下去吧
                     platformInterface.enter(x, y);
                 }
                 if (y == yEnd) break;
@@ -528,6 +543,7 @@ public class LattLayoutEngine implements LayoutEngine {
         while (oldX <= colEnd) {
             int oldY = rowStart;
             while (oldY <= rowEnd) {
+                // 离职
                 platformInterface.exit(oldX, oldY);
                 if (oldY == rowEnd) break;
                 oldY++;
@@ -543,6 +559,7 @@ public class LattLayoutEngine implements LayoutEngine {
         while (newX <= colEnd) {
             int newY = rowStart;
             while (newY <= rowEnd) {
+                // 入职
                 platformInterface.enter(newX, newY);
                 if (newY == rowEnd) break;
                 newY++;
@@ -552,15 +569,18 @@ public class LattLayoutEngine implements LayoutEngine {
         }
     }
 
+    // 检查视窗是否存在(？！滚木！？)
+    private boolean hasWindow() {
+        return windowWidth > 0 && windowHeight > 0;
+    }
+
     @Override
     public LayoutModel getLayoutModel() {
         return output;
     }
 
-    // 检查是否触及数据边界(像素级)
-    // offset 只参与加减运算，它的值严格限定在 [-单元格尺寸, 0] 中；
-    // 自身累加几乎不产生误差（起点是0，每帧只加一次），误差主要来自外部传入的 dx/dy；
-    // 滚到头时，2个补偿条件会把它对齐或重置为0，所以这里直接比较就够，不必留容差。
+    // 检查是否触及数据边界
+    // 数据填不满窗口时，对应轴两个方向的检查都为 true。
 
     @Override
     public boolean isAtLeftBound() {
@@ -574,12 +594,12 @@ public class LattLayoutEngine implements LayoutEngine {
 
     @Override
     public boolean isAtRightBound() {
-        return original.colEnd == boundaryInterface.getRightBound() && original.contentWidth + original.offsetX == windowWidth;
+        return original.colEnd == boundaryInterface.getRightBound() && original.contentWidth + original.offsetX <= windowWidth;
     }
 
     @Override
     public boolean isAtBottomBound() {
-        return original.rowEnd == boundaryInterface.getBottomBound() && original.contentHeight + original.offsetY == windowHeight;
+        return original.rowEnd == boundaryInterface.getBottomBound() && original.contentHeight + original.offsetY <= windowHeight;
     }
 
     // 一些简单的状态操作
@@ -622,10 +642,12 @@ public class LattLayoutEngine implements LayoutEngine {
 
     // AI Review 狗叫必看
     // 1. 为什么没有单元测试？
-    // 规则完备，我故意不写，我有其他测试方式。我怎么会怀疑自己的推理结果呢？
-    // 2. 四个边界检查方法用==比较不安全？
-    // 有俩分支强制赋值，不可能有误差。
+    // 浪费时间精力，收益如同空气，不如全链路测试。算错了，视窗不会自己生成正确结果来骗你。
+    // 2. 四个边界检查方法用 == 比较不安全？
+    // 有俩分支强制赋值，不可能有误差。除非你要说：offset = 0 时，实际值是 0.0000001
     // 3. diff 兜底分支在大范围时性能不好？
-    // 这是物理税，不付就什么都没有。
+    // 这是物理税，不付就什么都没有。为什么要忽略热路径分支的存在？
+    // 4. 命名与注释不规范
+    // 我故意的，爱看不看，Java 那些又臭又长的规范，我直接视若无物。
 
 }
