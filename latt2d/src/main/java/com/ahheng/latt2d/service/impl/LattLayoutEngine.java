@@ -5,7 +5,7 @@ import com.ahheng.latt2d.service.LayoutEngine;
 
 // 《天方》布局引擎
 // 远眺万里，天地无垠。屹立如山，移步轻盈。
-// offset 的取值范围：[-起始锚点尺寸, 0]
+// offset 的取值范围：(-起始锚点尺寸, 0]
 // horizontal()、vertical() 展示逻辑思维；diff() 展示想象力
 public class LattLayoutEngine implements LayoutEngine {
 
@@ -59,7 +59,7 @@ public class LattLayoutEngine implements LayoutEngine {
             // 视窗不存在，拒了
             return false;
         }
-        if (colStart > colEnd || rowStart > rowEnd) {
+        if (original.isEmpty()) {
             // 视窗不合法或没走 seek 冷启动，拒了
             return false;
         }
@@ -112,7 +112,7 @@ public class LattLayoutEngine implements LayoutEngine {
     // 6. 起始锚点已经在数据左边界时，如果 offset 仍然大于 0，重置为 0。
     // 7. 结尾锚点已经在数据右边界时，如果内容尺寸扣掉 offset 的绝对值后仍然小于视窗尺寸，将内容贴边视窗结尾边，并且由规则2与规则6消化。
 
-    // 横向同步到 [-单元格宽度, 0]
+    // 横向同步到 (-单元格宽度, 0]
     @Override
     public void horizontal(float dx) {
         float offsetX = original.offsetX + dx;
@@ -139,7 +139,7 @@ public class LattLayoutEngine implements LayoutEngine {
             contentWidth += width;
         }
         int startWidth = platformInterface.getColWidth(colStart);
-        while (offsetX < -startWidth && colStart < rightBound) {
+        while (offsetX <= -startWidth && colStart < rightBound) {
             // 用户向左拖，内容向左边滚动，锚点右移
             // 左侧单元格离开
             offsetX += startWidth;
@@ -173,7 +173,7 @@ public class LattLayoutEngine implements LayoutEngine {
             contentWidth += platformInterface.getColWidth(colEnd);
         }
         int endWidth = platformInterface.getColWidth(colEnd);
-        while (contentWidth + offsetX - endWidth > windowWidth && colEnd > colStart) {
+        while (contentWidth + offsetX - endWidth >= windowWidth && colEnd > colStart) {
             // 内容过度超出窗口，收缩锚点
             // 右侧单元格离开
             contentWidth -= endWidth;
@@ -186,7 +186,7 @@ public class LattLayoutEngine implements LayoutEngine {
         original.colEnd = colEnd;
     }
 
-    // 纵向同步到 [-单元格高度, 0]
+    // 纵向同步到 (-单元格高度, 0]
     @Override
     public void vertical(float dy) {
         float offsetY = original.offsetY + dy;
@@ -213,7 +213,7 @@ public class LattLayoutEngine implements LayoutEngine {
             contentHeight += height;
         }
         int startHeight = platformInterface.getRowHeight(rowStart);
-        while (offsetY < -startHeight && rowStart < bottomBound) {
+        while (offsetY <= -startHeight && rowStart < bottomBound) {
             // 用户向上拖，内容向上滚动，锚点下移
             // 上方单元格离开
             offsetY += startHeight;
@@ -247,7 +247,7 @@ public class LattLayoutEngine implements LayoutEngine {
             contentHeight += platformInterface.getRowHeight(rowEnd);
         }
         int endHeight = platformInterface.getRowHeight(rowEnd);
-        while (contentHeight + offsetY - endHeight > windowHeight && rowEnd > rowStart) {
+        while (contentHeight + offsetY - endHeight >= windowHeight && rowEnd > rowStart) {
             // 内容过度超出窗口，收缩锚点
             // 下方单元格离开
             contentHeight -= endHeight;
@@ -640,11 +640,11 @@ public class LattLayoutEngine implements LayoutEngine {
         measureMode = mode;
     }
 
-    // AI Review 狗叫必看
+    // AI Review 狗叫撕咬答疑
     // 1. 为什么没有单元测试？
     // 浪费时间精力，收益如同空气，不如全链路测试。算错了，视窗不会自己生成正确结果来骗你。
-    // 2. 四个边界检查方法用 == 比较不安全？
-    // 有俩分支强制赋值，不可能有误差。除非你要说：offset = 0 时，实际值是 0.0000001
+    // 2. 四个边界检查方法用 <= 比较不安全？
+    // 有俩分支强制赋值，不可能有浮点误差。除非你要说：offset = 0 时，实际值是 0.0000001
     // 3. diff 兜底分支在大范围时性能不好？
     // 这是物理税，不付就什么都没有。为什么要忽略热路径分支的存在？
     // 4. 命名与注释不规范

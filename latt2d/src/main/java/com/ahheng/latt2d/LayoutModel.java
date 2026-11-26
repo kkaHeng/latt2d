@@ -3,17 +3,17 @@ package com.ahheng.latt2d;
 // 布局模型
 public class LayoutModel {
 
-    // 逻辑范围(闭区间),start > end 表示空范围
+    // 逻辑范围(闭区间)，start > end 表示空范围
     public int colStart;
     public int rowStart;
     public int colEnd = -1;
     public int rowEnd = -1;
 
-    // 视窗整体偏移量
+    // 内容整体偏移量
     public float offsetX;
     public float offsetY;
 
-    // 内容宽度/高度（视窗覆盖范围）
+    // 内容尺寸(视窗覆盖范围)，通常略大于视窗尺寸
     public int contentWidth;
     public int contentHeight;
 
@@ -50,6 +50,11 @@ public class LayoutModel {
 
         contentWidth = 0;
         contentHeight = 0;
+    }
+
+    // 检查布局模型是否非法(为空)
+    public boolean isEmpty() {
+    	return colStart > colEnd || rowStart > rowEnd;
     }
 
 }
