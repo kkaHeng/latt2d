@@ -8,7 +8,7 @@ android {
 
     defaultConfig {
         applicationId 'com.ahheng.latt2d.app'
-        minSdk 22
+        minSdk 23
         targetSdk 34
         versionName project.findProperty('version.name')
         versionCode project.findProperty('version.code').toInteger()
@@ -25,6 +25,7 @@ dependencies {
     implementation libs.material
     implementation libs.hdsl
     implementation libs.viewpager
+    implementation libs.blurview
     implementation project(":latt2d")
     implementation project(":demo:basic")
     implementation project(":demo:grid")

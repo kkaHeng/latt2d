@@ -2,7 +2,11 @@ package com.ahheng.latt2d.app;
 
 import android.content.Context;
 import android.content.res.Configuration;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -11,6 +15,8 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -35,16 +41,21 @@ import com.ahheng.latt2d.demo.game.Quoridor;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
-import com.google.android.material.card.MaterialCardView;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Random;
 
-// 主页：天方(广度/深度分页，点击进入不关闭主页)
+import eightbitlab.com.blurview.BlurTarget;
+import eightbitlab.com.blurview.BlurView;
+
+// 主页:天方(磨砂玻璃风格，广度/深度分页)
 public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
 
     private ViewPager viewPager; // 分页器
     private BottomNavigationView navigation; // 底部导航
+    private BlurTarget blurTarget; // 被模糊的内容(背景)
+    private BackdropView backdrop; // 漂浮光斑背景
 
     private final List<DemoInfo> breadthDemos = Arrays.asList(
         new DemoInfo("基础渲染", "验证单元格的基础绘制：文本测量换行、表头底色与描边", "广度", BaseGridDemo.class),
@@ -65,7 +76,7 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // 状态栏透明，内容延伸到顶部(渐变自屏幕顶开始)，图标颜色随明暗自动切换
+        // 状态栏透明，内容延伸到顶部，图标颜色随明暗自动切换
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
@@ -73,45 +84,25 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightStatusBars(!night);
         int statusBarRes = getResources().getIdentifier("status_bar_height", "dimen", "android");
         int statusBarInsets = statusBarRes > 0 ? getResources().getDimensionPixelSize(statusBarRes) : dp2px(24);
-        var page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        setContentView(page);
 
-        // 头部(玻璃片:主题色三段渐隐 + 底部大圆角，不依赖实时模糊)
-        var hero = new LinearLayout(this);
-        hero.setOrientation(LinearLayout.VERTICAL);
-        hero.setPadding(dp2px(20), statusBarInsets + dp2px(16), dp2px(20), dp2px(20));
-        var glow = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{
-                        withAlpha(color(X_COLOR_PRIMARY), 0x59),
-                        withAlpha(color(X_COLOR_PRIMARY), 0x26),
-                        withAlpha(color(X_COLOR_PRIMARY), 0x00)});
-        glow.setCornerRadii(new float[]{0, 0, 0, 0, dp2px(36), dp2px(36), dp2px(36), dp2px(36)});
-        hero.setBackground(glow);
-        page.addView(hero, new LinearLayout.LayoutParams(-1, -2));
+        // 根容器:被模糊的背景 + 玻璃面板列
+        var root = new FrameLayout(this);
+        blurTarget = new BlurTarget(this);
+        backdrop = new BackdropView(this, color(M_COLOR_SURFACE),
+            withAlpha(0xFFFF8A3D, 0x80), // 橙
+            withAlpha(0xFF3D7BFF, 0x80), // 蓝
+            withAlpha(0xFF9B5CFF, 0x73), // 紫
+            withAlpha(0xFF2FC4C9, 0x66)); // 青
+        blurTarget.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(blurTarget, new FrameLayout.LayoutParams(-1, -1));
+        var column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setPadding(dp2px(20), statusBarInsets + dp2px(8), dp2px(20), dp2px(12));
+        root.addView(column, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(root);
 
-        // 标语区
-        var title = new TextView(this);
-        title.setText("天方");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 32);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        title.setTextColor(color(X_COLOR_PRIMARY));
-        hero.addView(title);
-        var intro = new TextView(this);
-        intro.setText("支持 Int32 全域索引的二维虚拟化网格容器，提供画布与布局双渲染端。");
-        intro.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        intro.setTextColor(color(M_COLOR_ON_SURFACE_VARIANT));
-        var introLp = new LinearLayout.LayoutParams(-2, -2);
-        introLp.topMargin = dp2px(6);
-        intro.setLayoutParams(introLp);
-        hero.addView(intro);
-
-        // 内容区(分页器)
-        var content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp2px(20), 0, dp2px(20), 0);
-        content.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1));
-        page.addView(content);
+        // 头部玻璃面板
+        column.addView(buildHero(), new LinearLayout.LayoutParams(-1, -2));
 
         // 分页器(换页只走底部导航栏)
         var pager = new NoSwipeViewPager(this);
@@ -124,33 +115,110 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
             }
         });
         viewPager = pager;
-        content.addView(pager);
+        column.addView(pager);
 
-        // 底部导航(整宽，不受内容区内边距影响)
+        // 底部导航(玻璃面板内)
+        var navPanel = blurPanel(28, 18);
+        var navLp = new LinearLayout.LayoutParams(-1, -2);
+        navLp.topMargin = dp2px(8);
+        navPanel.setLayoutParams(navLp);
         var nav = new BottomNavigationView(this);
-        nav.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        nav.setBackgroundColor(Color.TRANSPARENT);
         nav.getMenu().add(0, 0, 0, "广度").setIcon(R.drawable.ic_breadth);
         nav.getMenu().add(0, 1, 1, "深度").setIcon(R.drawable.ic_depth);
         nav.setOnItemSelectedListener(item -> {
             pager.setCurrentItem(item.getItemId());
             return true;
         });
+        navPanel.addView(nav, new FrameLayout.LayoutParams(-1, -2));
         navigation = nav;
-        page.addView(nav);
+        column.addView(navPanel);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (backdrop != null) backdrop.resume();
+    }
+
+    @Override
+    protected void onPause() {
+        if (backdrop != null) backdrop.pause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (backdrop != null) {
+            backdrop.pause();
+            backdrop = null;
+        }
+        blurTarget = null;
+        super.onDestroy();
+    }
+
+    // 头部:标签 + 标题 + 标语
+    private View buildHero() {
+        var hero = blurPanel(28, 20);
+        var heroLp = new LinearLayout.LayoutParams(-1, -2);
+        heroLp.topMargin = dp2px(4);
+        hero.setLayoutParams(heroLp);
+        var content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp2px(22), dp2px(20), dp2px(22), dp2px(20));
+        hero.addView(content, new FrameLayout.LayoutParams(-1, -2));
+
+        var kicker = new TextView(this);
+        kicker.setText("LATT2D · 二维网格引擎");
+        kicker.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        kicker.setLetterSpacing(0.18f);
+        kicker.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        kicker.setTextColor(color(X_COLOR_PRIMARY));
+        content.addView(kicker);
+
+        var title = new TextView(this);
+        title.setText("天方");
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 36);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        title.setTextColor(color(M_COLOR_ON_SURFACE));
+        var titleLp = new LinearLayout.LayoutParams(-2, -2);
+        titleLp.topMargin = dp2px(6);
+        title.setLayoutParams(titleLp);
+        content.addView(title);
+
+        var intro = new TextView(this);
+        intro.setText("支持 Int32 全域索引的二维虚拟化网格容器，提供画布与布局双渲染端。");
+        intro.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        intro.setTextColor(color(M_COLOR_ON_SURFACE_VARIANT));
+        intro.setLineSpacing(dp2px(4), 1f);
+        var introLp = new LinearLayout.LayoutParams(-2, -2);
+        introLp.topMargin = dp2px(8);
+        intro.setLayoutParams(introLp);
+        content.addView(intro);
+        return hero;
+    }
+
+    // 磨砂玻璃面板(圆角 + 轮廓裁剪 + 背景模糊)
+    private BlurView blurPanel(float radiusDp, float blurDp) {
+        var panel = new BlurView(this);
+        // 透明圆角背景只用来提供轮廓，避免遮挡模糊内容
+        var shape = new GradientDrawable();
+        shape.setColor(Color.TRANSPARENT);
+        shape.setCornerRadius(dp2px(radiusDp));
+        shape.setStroke(dp2px(1), withAlpha(color(M_COLOR_ON_SURFACE), 0x1A));
+        panel.setBackground(shape);
+        panel.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
+        panel.setClipToOutline(true);
+        panel.setupWith(blurTarget)
+            .setBlurRadius(dp2px(blurDp))
+            .setOverlayColor(withAlpha(color(M_COLOR_SURFACE), 0x4D));
+        return panel;
     }
 
     // 叠加透明度(保留 RGB)
     private int withAlpha(int color, int alpha) {
         return (color & 0x00FFFFFF) | (alpha << 24);
     }
-
-    // 卡片配色(硬编码调色板，新增 Demo 时按序取用)
-    private static final int[] CARD_BG = {
-            0xFFEADDFF, 0xFFE8DEF8, 0xFFFFD8E4, 0xFFFFE3C4, 0xFFD7E3FF, 0xFFC8EDCB
-    };
-    private static final int[] CARD_ON = {
-            0xFF21005D, 0xFF1D192B, 0xFF31111D, 0xFF2E1500, 0xFF001B3F, 0xFF00210A
-    };
 
     // 广度页:入口卡片列表
     private View breadthPage() {
@@ -166,9 +234,10 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
     private View demoList(List<DemoInfo> demos) {
         var scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
         var list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(0, dp2px(4), 0, dp2px(8));
+        list.setPadding(0, dp2px(14), 0, dp2px(8));
         scroll.addView(list);
         int index = 0;
         for (DemoInfo info : demos) {
@@ -177,40 +246,185 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         return scroll;
     }
 
-    // 入口卡片(Material 卡片:圆角 + 阴影 + 点击涟漪，硬编码配色按序轮换)
+    // 入口卡片(磨砂玻璃:背景模糊 + 细边框 + 序号徽标)
     private View demoCard(DemoInfo info, int index) {
-        int container = CARD_BG[index % CARD_BG.length];
-        int onContainer = CARD_ON[index % CARD_ON.length];
-        var card = new MaterialCardView(this);
-        card.setRadius(dp2px(16));
-        card.setCardBackgroundColor(container);
-        card.setCardElevation(dp2px(4));
+        var card = blurPanel(22, 12);
         card.setClickable(true);
         card.setFocusable(true);
         card.setOnClickListener(v -> startActivity(ProxyActivity.createIntent(this, info.pageClass())));
-        var box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp2px(16), dp2px(16), dp2px(16), dp2px(16));
-        card.addView(box, new ViewGroup.LayoutParams(-1, -2));
-        // 标题
+        var cardLp = new LinearLayout.LayoutParams(-1, -2);
+        cardLp.setMargins(0, 0, 0, dp2px(10));
+        card.setLayoutParams(cardLp);
+
+        var row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp2px(16), dp2px(16), dp2px(16), dp2px(16));
+        card.addView(row, new FrameLayout.LayoutParams(-1, -2));
+
+        // 序号徽标
+        var badge = new TextView(this);
+        badge.setText(String.format("%02d", index + 1));
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        badge.setGravity(Gravity.CENTER);
+        badge.setTextColor(color(X_COLOR_PRIMARY));
+        var badgeShape = new GradientDrawable();
+        badgeShape.setColor(withAlpha(color(X_COLOR_PRIMARY), 0x26));
+        badgeShape.setCornerRadius(dp2px(12));
+        badgeShape.setStroke(dp2px(1), withAlpha(color(X_COLOR_PRIMARY), 0x33));
+        badge.setBackground(badgeShape);
+        var badgeLp = new LinearLayout.LayoutParams(dp2px(38), dp2px(38));
+        badge.setLayoutParams(badgeLp);
+        row.addView(badge);
+
+        // 标题与描述
+        var texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        var textsLp = new LinearLayout.LayoutParams(0, -2, 1);
+        textsLp.leftMargin = dp2px(14);
+        texts.setLayoutParams(textsLp);
+        row.addView(texts);
+
         var title = new TextView(this);
         title.setText(info.title());
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        title.setTextColor(onContainer);
-        box.addView(title);
-        // 描述
+        title.setTextColor(color(M_COLOR_ON_SURFACE));
+        texts.addView(title);
+
         var desc = new TextView(this);
         desc.setText(info.description());
         desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        desc.setTextColor(onContainer);
-        desc.setPadding(0, dp2px(4), 0, 0);
-        box.addView(desc);
-        // 卡片间距(外边距给阴影留出空间，避免水平截断)
-        var cardLp = new LinearLayout.LayoutParams(-1, -2);
-        cardLp.setMargins(dp2px(8), 0, dp2px(8), dp2px(8));
-        card.setLayoutParams(cardLp);
+        desc.setTextColor(color(M_COLOR_ON_SURFACE_VARIANT));
+        desc.setLineSpacing(dp2px(3), 1f);
+        var descLp = new LinearLayout.LayoutParams(-2, -2);
+        descLp.topMargin = dp2px(4);
+        desc.setLayoutParams(descLp);
+        texts.addView(desc);
         return card;
+    }
+
+    // 背景:四块柔边彩色光斑，缓慢随机漂浮
+    private static class BackdropView extends View {
+
+        private static final int FRAME_MS = 40; // 25fps 足够表现缓慢漂浮
+
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Random random = new Random();
+        private final int base; // 底色
+        private final int[] colors; // 光斑颜色
+        private final float[] x; // 当前位置
+        private final float[] y;
+        private final float[] targetX; // 漂浮目标
+        private final float[] targetY;
+        private boolean running; // 是否在动画中
+
+        private final Runnable frame = new Runnable() {
+            @Override
+            public void run() {
+                step();
+                invalidate();
+                if (running) postDelayed(this, FRAME_MS);
+            }
+        };
+
+        BackdropView(Context context, int base, int... colors) {
+            super(context);
+            this.base = base;
+            this.colors = colors;
+            x = new float[colors.length];
+            y = new float[colors.length];
+            targetX = new float[colors.length];
+            targetY = new float[colors.length];
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            for (var i = 0; i < x.length; i++) {
+                x[i] = random.nextFloat() * w;
+                y[i] = random.nextFloat() * h;
+                newTarget(i, w, h);
+            }
+        }
+
+        // 每帧朝目标缓慢移动，到达后换新目标
+        private void step() {
+            var w = getWidth();
+            var h = getHeight();
+            if (w == 0 || h == 0) return;
+            var speed = Math.max(1f, Math.min(w, h) * 0.0032f);
+            for (var i = 0; i < x.length; i++) {
+                var dx = targetX[i] - x[i];
+                var dy = targetY[i] - y[i];
+                var distance = (float) Math.hypot(dx, dy);
+                if (distance <= speed) {
+                    x[i] = targetX[i];
+                    y[i] = targetY[i];
+                    newTarget(i, w, h);
+                } else {
+                    x[i] += dx / distance * speed;
+                    y[i] += dy / distance * speed;
+                }
+            }
+        }
+
+        // 生成新目标(允许略微越界，让光斑从边缘进出)
+        private void newTarget(int index, int w, int h) {
+            targetX[index] = random.nextFloat() * (w * 1.2f) - w * 0.1f;
+            targetY[index] = random.nextFloat() * (h * 1.2f) - h * 0.1f;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            canvas.drawColor(base);
+            var unit = Math.min(getWidth(), getHeight());
+            for (var i = 0; i < x.length; i++) {
+                var radius = unit * (0.45f + 0.08f * (i % 3));
+                var color = colors[i];
+                // 中心实色、边缘渐隐，看起来像一颗被模糊过的光斑
+                paint.setShader(new RadialGradient(x[i], y[i], radius,
+                    new int[]{color, color, withAlpha(color, 0)},
+                    new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+                canvas.drawCircle(x[i], y[i], radius, paint);
+                paint.setShader(null);
+            }
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            if (!running) {
+                running = true;
+                postDelayed(frame, FRAME_MS);
+            }
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            pause();
+            super.onDetachedFromWindow();
+        }
+
+        // 暂停动画(页面不可见时调用)
+        void pause() {
+            running = false;
+            removeCallbacks(frame);
+        }
+
+        // 恢复动画(页面回到前台时调用)
+        void resume() {
+            if (running || !isAttachedToWindow()) return;
+            running = true;
+            postDelayed(frame, FRAME_MS);
+        }
+
+        // 叠加透明度(保留 RGB)
+        private static int withAlpha(int color, int alpha) {
+            return (color & 0x00FFFFFF) | (alpha << 24);
+        }
+
     }
 
     // 分页适配器(页面构建一次复用)
