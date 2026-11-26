@@ -1,6 +1,5 @@
 package com.ahheng.latt2d.demo.basic;
 
-import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.graphics.Typeface;
@@ -34,6 +33,7 @@ import com.ahheng.latt2d.demo.util.math.RandomUtils;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.button.MaterialButtonToggleGroup;
 import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.textfield.TextInputLayout;
 
 import java.util.Random;
@@ -310,11 +310,24 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
     // 统一入口:先清空日志,子线程跑引擎,前台转圈
     private void runTest(String title, TestTask task) {
         clearLog();
-        var dialog = new AlertDialog.Builder(this)
-            .setTitle(title)
-            .setMessage("测试运行中…")
-            .setCancelable(false)
-            .create();
+        var dialog = new BottomSheetDialog(this,
+            com.ahheng.latt2d.demo.R.style.Theme_App_BottomSheetDialog);
+        dialog.setContentView(Linear(sheet -> {
+            sheet.vertical();
+            sheet.paddingDp(24);
+            sheet.add(Text(tv -> {
+                tv.text(title);
+                tv.textSizeDp(18);
+                tv.textColor(color(M_COLOR_ON_SURFACE));
+            }), -1, -2);
+            sheet.add(Text(tv -> {
+                tv.text("测试运行中…");
+                tv.textSizeDp(14);
+                tv.textColor(color(M_COLOR_ON_SURFACE_VARIANT));
+                tv.marginTopDp(8);
+            }), -1, -2);
+        }).get());
+        dialog.setCancelable(false);
         dialog.show();
         var env = env();
         new Thread(() -> {
