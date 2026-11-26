@@ -55,8 +55,8 @@ public final class BenchmarkReport {
             .append("(左/右/上/下同时贴住只计一次)。\n");
         sb.append("  这是滚动到数据边缘的**正常状态**,不是错误、异常或崩溃;次数多只说明随机游走")
             .append("经常走到数据边缘。\n");
-        sb.append("- **总耗时**:整步从开始到结束的墙钟时间,包含随机数生成等测试本身的开销。\n");
-        sb.append("- **平均**:总耗时 ÷ 迭代次数。\n");
+        sb.append("- **总耗时**:整步从开始到结束的墙钟时间。\n");
+        sb.append("- **平均(去极值)**:单次迭代耗时去掉最低与最高各一个后取平均,避免瞬时抖动污染。\n");
         sb.append("- **最小/最大**:单次迭代耗时中的最小/最大值,反映最坏情况。\n");
         sb.append("- **P50/P90/P95/P99**:分位数,分别表示 50%/90%/95%/99% 的迭代不超过该耗时。\n");
         sb.append("- **enter/exit**:引擎通知平台加载/卸载单元格的次数,单次跳转时可用来核对视窗格数。\n");
@@ -118,7 +118,7 @@ public final class BenchmarkReport {
             sb.append("迭代: ").append(r.iterations).append('\n');
             sb.append("撞墙: ").append(r.wall).append(" 次\n");
             sb.append("总耗时: ").append(BenchmarkText.time(r.totalNanos)).append('\n');
-            sb.append("平均: ").append(BenchmarkText.time(r.avg())).append("/次\n");
+            sb.append("平均(去极值): ").append(BenchmarkText.time(r.avg())).append("/次\n");
             sb.append("最小: ").append(BenchmarkText.time(r.min())).append('\n');
             sb.append("最大: ").append(BenchmarkText.time(r.max())).append('\n');
             sb.append("P50: ").append(BenchmarkText.time(r.percentile(50))).append('\n');

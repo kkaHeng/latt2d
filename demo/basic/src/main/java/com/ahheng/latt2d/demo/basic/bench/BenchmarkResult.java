@@ -45,9 +45,19 @@ public final class BenchmarkResult {
         return samples.length == 0 ? 0 : samples[samples.length - 1];
     }
 
-    // 平均每次耗时
+    // 平均每次耗时(去掉最低与最高各一个,避免极端值污染)
     public double avg() {
-        return iterations <= 0 ? 0 : totalNanos / (double) iterations;
+        if (samples.length == 0) return 0;
+        if (samples.length <= 2) {
+            var sum = 0L;
+            for (var sample : samples) sum += sample;
+            return sum / (double) samples.length;
+        }
+        var sum = 0L;
+        for (var i = 1; i < samples.length - 1; i++) {
+            sum += samples[i];
+        }
+        return sum / (double) (samples.length - 2);
     }
 
     // 最近秩分位数

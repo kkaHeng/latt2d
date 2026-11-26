@@ -398,7 +398,7 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
             line(out, "  撞墙: ", result.wall + " 次");
             span(out, "  总耗时: ", colorVariant, false);
             span(out, BenchmarkText.time(result.totalNanos) + "\n", colorTitle, true);
-            line(out, "  平均: ", BenchmarkText.time(result.avg()) + "/次");
+            line(out, "  平均(去极值): ", BenchmarkText.time(result.avg()) + "/次");
             line(out, "  最小: ", BenchmarkText.time(result.min()));
             line(out, "  最大: ", BenchmarkText.time(result.max()));
             line(out, "  P50: ", BenchmarkText.time(result.percentile(50)));
