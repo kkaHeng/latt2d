@@ -21,6 +21,11 @@ public final class BenchmarkReport {
     private static final int VIEW_H = 2400; // 视窗高
     private static final int CELL = 135; // 单元格尺寸
 
+    // 尾部阈值档位(纳秒):10µs / 50µs / 100µs / 500µs / 1ms / 5ms / 10ms
+    private static final long[] TAIL_THRESHOLDS = {
+        10_000L, 50_000L, 100_000L, 500_000L, 1_000_000L, 5_000_000L, 10_000_000L
+    };
+
     public static void main(String[] args) throws IOException {
         var out = new File(args.length > 0 ? args[0] : "基准测试结果.txt");
         var sb = new StringBuilder();
@@ -59,6 +64,8 @@ public final class BenchmarkReport {
         sb.append("- **平均(去极值)**:单次迭代耗时去掉最低与最高各一个后取平均,避免瞬时抖动污染。\n");
         sb.append("- **最小/最大**:单次迭代耗时中的最小/最大值,反映最坏情况。\n");
         sb.append("- **P50/P90/P95/P99**:分位数,分别表示 50%/90%/95%/99% 的迭代不超过该耗时。\n");
+        sb.append("- **超过阈值**:单次迭代超过 10µs/50µs/100µs/500µs/1ms/5ms/10ms 的次数,用于观察 P99 之外的尾部厚度。\n");
+        sb.append("  偶发一两次通常来自 GC 或系统调度抖动,不代表引擎错误;持续增长才值得关注。\n");
         sb.append("- **enter/exit**:引擎通知平台加载/卸载单元格的次数,单次跳转时可用来核对视窗格数。\n");
         sb.append("- **布局模型**:\n");
         sb.append("  - `col`/`row`:视窗覆盖的列/行闭区间;\n");
@@ -125,8 +132,20 @@ public final class BenchmarkReport {
             sb.append("P90: ").append(BenchmarkText.time(r.percentile(90))).append('\n');
             sb.append("P95: ").append(BenchmarkText.time(r.percentile(95))).append('\n');
             sb.append("P99: ").append(BenchmarkText.time(r.percentile(99))).append('\n');
+            sb.append("超过阈值: ").append(tail(r)).append('\n');
         }
         sb.append(model(r.model)).append('\n');
+    }
+
+    // 尾部阈值统计
+    private static String tail(BenchmarkResult r) {
+        var sb = new StringBuilder();
+        for (var threshold : TAIL_THRESHOLDS) {
+            if (sb.length() > 0) sb.append(", ");
+            sb.append('>').append(BenchmarkText.duration(threshold)).append(' ')
+                .append(r.countAbove(threshold)).append(" 次");
+        }
+        return sb.toString();
     }
 
     // 布局模型输出

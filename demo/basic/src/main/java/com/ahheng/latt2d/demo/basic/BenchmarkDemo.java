@@ -405,9 +405,22 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
             line(out, "  P90: ", BenchmarkText.time(result.percentile(90)));
             line(out, "  P95: ", BenchmarkText.time(result.percentile(95)));
             line(out, "  P99: ", BenchmarkText.time(result.percentile(99)));
+            line(out, "  超过阈值: ", tail(result));
         }
         out.append(modelLog(result.model));
         return out;
+    }
+
+    // 尾部阈值统计
+    private static String tail(BenchmarkResult result) {
+        long[] thresholds = {10_000L, 50_000L, 100_000L, 500_000L, 1_000_000L, 5_000_000L, 10_000_000L};
+        var sb = new StringBuilder();
+        for (var threshold : thresholds) {
+            if (sb.length() > 0) sb.append(", ");
+            sb.append('>').append(BenchmarkText.duration(threshold)).append(' ')
+                .append(result.countAbove(threshold)).append(" 次");
+        }
+        return sb.toString();
     }
 
     // 追加一行(次要标签 + 正文值)

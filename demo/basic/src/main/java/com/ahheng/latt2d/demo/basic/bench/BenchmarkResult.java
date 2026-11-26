@@ -60,6 +60,15 @@ public final class BenchmarkResult {
         return sum / (double) (samples.length - 2);
     }
 
+    // 超过阈值的迭代次数(用于观察 P99 之外的尾部)
+    public int countAbove(long nanos) {
+        var count = 0;
+        for (var sample : samples) {
+            if (sample > nanos) count++;
+        }
+        return count;
+    }
+
     // 最近秩分位数
     public long percentile(int p) {
         if (samples.length == 0) return 0;

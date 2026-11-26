@@ -16,6 +16,14 @@ public final class BenchmarkText {
         return String.format(Locale.US, "%.3f ms", nanos / 1e6);
     }
 
+    // 阈值时长标签(整 µs / 整 ms)
+    public static String duration(long nanos) {
+        if (nanos < 1_000_000) {
+            return (nanos / 1000) + " µs";
+        }
+        return (nanos / 1_000_000) + " ms";
+    }
+
     // 浮点(偏移量)
     public static String fmt(float value) {
         return String.format(Locale.US, "%.1f", value);
