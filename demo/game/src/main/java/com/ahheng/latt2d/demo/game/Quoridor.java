@@ -82,6 +82,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
 
     // 视觉比例(相对单元格尺寸)
     private static final float WALL_THICK_RATIO = 0.16f; // 挡板总厚度
+    private static final float WALL_TIP_TRIM_RATIO = 0.14f; // 圆角端内缩,接缝处留缝
     private static final float PAWN_INNER_RATIO = 0.20f; // 棋子本体半径
     private static final float PAWN_OUTER_RATIO = 0.30f; // 棋子外圈半径
     private static final float PAWN_RING_RATIO = 0.03f; // 外圈线宽
@@ -953,17 +954,18 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         if (overlay != null) overlay.invalidate();
     }
 
-    // 预览矩形(视图坐标系)
+    // 预览矩形(视图坐标系,两端按圆角内缩量与成品一致)
     private void previewRect(RectF rect) {
-        var thick = dp2px(6);
+        var thick = cellSize * WALL_THICK_RATIO;
+        var trim = cellSize * WALL_TIP_TRIM_RATIO;
         var ox = lattView.getLeft() + padding;
         var oy = lattView.getTop() + padding;
         if (pending.horizontal) {
-            rect.set(ox + (pending.col - 1) * cellSize, oy + pending.row * cellSize - thick / 2f,
-                ox + (pending.col + 1) * cellSize, oy + pending.row * cellSize + thick / 2f);
+            rect.set(ox + (pending.col - 1) * cellSize + trim, oy + pending.row * cellSize - thick / 2f,
+                ox + (pending.col + 1) * cellSize - trim, oy + pending.row * cellSize + thick / 2f);
         } else {
-            rect.set(ox + pending.col * cellSize - thick / 2f, oy + (pending.row - 1) * cellSize,
-                ox + pending.col * cellSize + thick / 2f, oy + (pending.row + 1) * cellSize);
+            rect.set(ox + pending.col * cellSize - thick / 2f, oy + (pending.row - 1) * cellSize + trim,
+                ox + pending.col * cellSize + thick / 2f, oy + (pending.row + 1) * cellSize - trim);
         }
     }
 
@@ -1486,18 +1488,20 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
     }
 
     // 挡板片段:底边条,只有外端一侧(左上角)一处圆角,沿轴线镜像
+    // 圆角端沿轴线内缩 WALL_TIP_TRIM_RATIO,让两块板相接处留出缝,避免拼成一根长条
     private void drawWallPiece(Canvas canvas, Paint paint, int color) {
         var thick = cellSize * WALL_THICK_RATIO / 2f; // 总厚占单元格的 16%,每格一半
+        var trim = cellSize * WALL_TIP_TRIM_RATIO; // 圆角端内缩量
         var y0 = cellSize - thick; // 片段上沿
         var radius = thick; // 唯一圆角半径
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(color);
         var path = new Path();
-        path.moveTo(0, y0 + radius);
-        path.quadTo(0, y0, radius, y0); // 左上角圆角(外端)
+        path.moveTo(trim, y0 + radius);
+        path.quadTo(trim, y0, trim + radius, y0); // 左上角圆角(外端)
         path.lineTo(cellSize, y0);
         path.lineTo(cellSize, cellSize);
-        path.lineTo(0, cellSize);
+        path.lineTo(trim, cellSize);
         path.close();
         canvas.drawPath(path, paint);
     }
