@@ -189,6 +189,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
     private GameAi<QuoridorBoard> aiB; // 玩家 B 的 AI
     private AiMatchController<QuoridorBoard, QuoridorMove> controller; // AI 对战控制器
 
+    private boolean restartPending; // 返回主页时对局还没结束,下次开始要重开
     private boolean placing; // 是否处于摆放模式
     private Wall pending; // 待放置的挡板
     private PlacementOverlay overlay; // 摆放覆盖层
@@ -343,6 +344,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
             root.put("turn", currentPlayer);
             root.put("over", gameOver);
             root.put("started", gamePage != null && gamePage.getVisibility() == View.VISIBLE);
+            root.put("restart", restartPending);
             root.put("placing", placing);
             root.put("a", playerJson(playerA));
             root.put("b", playerJson(playerB));
@@ -379,6 +381,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
             currentPlayer = root.optInt("turn", 0);
             gameOver = root.optBoolean("over");
             var started = root.optBoolean("started");
+            restartPending = root.optBoolean("restart");
             placing = root.optBoolean("placing");
             readPlayer(root.optJSONObject("a"), playerA, MAP_HEIGHT);
             readPlayer(root.optJSONObject("b"), playerB, 1);
@@ -542,7 +545,8 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         // 在主页启动时先切到游戏界面,避免"界面在主页但对局已开始"
         if (homePage != null) homePage.setVisibility(View.GONE);
         if (gamePage != null) gamePage.setVisibility(View.VISIBLE);
-        if (gameOver) resetMatch(); // 已分胜负则自动开新局
+        // 已分胜负、或上次从没打完的主页返回,都重开一局
+        if (gameOver || restartPending) resetMatch();
         var level = values.getOrDefault("level", "普通");
         var minThink = parseMinThink(values.get("minThink"));
         // 停止上一场,避免重复启动
@@ -1180,9 +1184,9 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         host.view(buttonBar, -2, -2);
     }
 
-    // 开始游戏(已分胜负则重开一局)
+    // 开始游戏(已分胜负、或上次是从没打完的主页返回,都重开一局)
     private void startGame() {
-        if (gameOver) resetMatch();
+        if (gameOver || restartPending) resetMatch();
         if (homePage != null) homePage.setVisibility(View.GONE);
         if (gamePage != null) gamePage.setVisibility(View.VISIBLE);
         refreshTurn();
@@ -1197,13 +1201,15 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         initPlayers();
         currentPlayer = 0;
         gameOver = false;
+        restartPending = false;
         refreshTurn();
     }
 
-    // 返回游戏主页
+    // 返回游戏主页:对局未结束时记下,下次开始游戏重开
     private void backToHome() {
         stopAiMatch();
         exitPlacement();
+        if (!gameOver) restartPending = true;
         if (gamePage != null) gamePage.setVisibility(View.GONE);
         if (homePage != null) homePage.setVisibility(View.VISIBLE);
     }
