@@ -21,6 +21,7 @@ import android.view.Gravity;
 import android.widget.FrameLayout;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.LinearLayout;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -190,6 +191,8 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
     private AiMatchController<QuoridorBoard, QuoridorMove> controller; // AI 对战控制器
 
     private boolean restartPending; // 返回主页时对局还没结束,下次开始要重开
+    private boolean pageVisible; // 页面是否可见(onResume 与 onPause 维护)
+    private boolean keepScreenOn; // 窗口当前是否已加常亮标志
     private boolean placing; // 是否处于摆放模式
     private Wall pending; // 待放置的挡板
     private PlacementOverlay overlay; // 摆放覆盖层
@@ -278,13 +281,33 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
     @Override
     protected void onResume() {
         super.onResume();
+        pageVisible = true;
         if (controller != null) controller.resume();
+        syncKeepScreenOn();
     }
 
     @Override
     protected void onPause() {
+        pageVisible = false;
         if (controller != null) controller.pause();
+        syncKeepScreenOn(); // 离开页面立刻关掉常亮
         super.onPause();
+    }
+
+    // 同步屏幕常亮:只有"机机对决正在这页上跑"才亮
+    // 离开页面、对局结束、回到主页都会把条件打掉,所以统一在这里判断
+    private void syncKeepScreenOn() {
+        var activity = getActivity();
+        if (activity == null) return;
+        var wanted = pageVisible && aiRunning && !gameOver
+            && aiA != null && aiB != null; // 双方都是 AI 才算机机对局
+        if (wanted == keepScreenOn) return; // 没变化,不动窗口标志
+        if (wanted) {
+            activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+        keepScreenOn = wanted;
     }
 
     @Override
@@ -303,6 +326,10 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
 
     @Override
     protected void onDestroy() {
+        // 页面销毁一定解除常亮,避免把标志留在被复用的窗口上
+        pageVisible = false;
+        aiRunning = false;
+        syncKeepScreenOn();
         if (controller != null) {
             controller.dispose();
             controller = null;
@@ -858,6 +885,8 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
             bButton.setEnabled(showB && currentPlayer == 1 && playerB.boardCount > 0);
         }
         if (lattView != null) lattView.updateAll();
+        // 对局状态(开打/分胜负/停手)都从这里汇合,常亮也在这里收口
+        syncKeepScreenOn();
     }
 
     // 当前玩家走到目标格
