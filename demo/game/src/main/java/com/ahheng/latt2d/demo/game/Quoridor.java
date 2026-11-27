@@ -88,6 +88,8 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
     private static final float PAWN_OUTER_RATIO = 0.30f; // 棋子外圈半径
     private static final float PAWN_RING_RATIO = 0.03f; // 外圈线宽
     private static final float PAWN_TEXT_RATIO = 0.24f; // 标注字号
+    private static final int GHOST_ALPHA_FILL = 0x3A; // 残影本体透明度
+    private static final int GHOST_ALPHA_RING = 0x5C; // 残影外圈透明度
 
     // 单元格四边
     private static final int EDGE_TOP = 0;
@@ -172,6 +174,12 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
     private Picture blankPicture; // 空白单元格
     private Picture playerAPicture; // 玩家 A 棋子
     private Picture playerBPicture; // 玩家 B 棋子
+    private Picture ghostAPicture; // 玩家 A 上一步的半透明残影
+    private Picture ghostBPicture; // 玩家 B 上一步的半透明残影
+    private int lastACol; // 玩家 A 上一步所在格(0 表示没有)
+    private int lastARow;
+    private int lastBCol; // 玩家 B 上一步所在格(0 表示没有)
+    private int lastBRow;
     private Picture wallAPicture; // 玩家 A 挡板片段
     private Picture wallBPicture; // 玩家 B 挡板片段
 
@@ -354,6 +362,8 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         blankPicture = null;
         playerAPicture = null;
         playerBPicture = null;
+        ghostAPicture = null;
+        ghostBPicture = null;
         wallAPicture = null;
         wallBPicture = null;
         pendingShot = null;
@@ -375,6 +385,9 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
             root.put("placing", placing);
             root.put("a", playerJson(playerA));
             root.put("b", playerJson(playerB));
+            // 上一步残影:旋转屏幕后要还原,否则标识会突然消失
+            root.put("ghostA", lastACol + "," + lastARow);
+            root.put("ghostB", lastBCol + "," + lastBRow);
             var wallArray = new JSONArray();
             for (var wall : walls) {
                 wallArray.put(wallJson(wall));
@@ -412,6 +425,8 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
             placing = root.optBoolean("placing");
             readPlayer(root.optJSONObject("a"), playerA, MAP_HEIGHT);
             readPlayer(root.optJSONObject("b"), playerB, 1);
+            readGhost(root.optString("ghostA"), true);
+            readGhost(root.optString("ghostB"), false);
             walls.clear();
             var wallArray = root.optJSONArray("walls");
             if (wallArray != null) {
@@ -473,6 +488,33 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         player.boardCount = item.optInt("boardCount", BOARD_COUNT);
     }
 
+    // 读取残影坐标("col,row",空或非法则不显示)
+    private void readGhost(String value, boolean isA) {
+        var col = 0;
+        var row = 0;
+        if (value != null && value.indexOf(',') > 0) {
+            try {
+                var parts = value.split(",");
+                col = Integer.parseInt(parts[0].trim());
+                row = Integer.parseInt(parts[1].trim());
+            } catch (NumberFormatException ignored) {
+                col = 0;
+                row = 0;
+            }
+        }
+        if (!onBoard(col, row)) {
+            col = 0;
+            row = 0;
+        }
+        if (isA) {
+            lastACol = col;
+            lastARow = row;
+        } else {
+            lastBCol = col;
+            lastBRow = row;
+        }
+    }
+
     // 挡板 -> JSON
     private static JSONObject wallJson(Wall wall) {
         var item = new JSONObject();
@@ -517,12 +559,22 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         playerB.boardCount = BOARD_COUNT;
     }
 
-    // 预录制:两个玩家、空单元格、两种颜色的挡板片段
+    // 清掉上一步残影(开新局、悔棋之后都要清)
+    private void clearGhosts() {
+        lastACol = 0;
+        lastARow = 0;
+        lastBCol = 0;
+        lastBRow = 0;
+    }
+
+    // 预录制:两个玩家、空单元格、两种颜色的挡板片段、两种残影
     private void initPictures() {
         var paint = new Paint(Paint.ANTI_ALIAS_FLAG); // 录制用画笔
         blankPicture = record(canvas -> drawBlankCell(canvas, paint));
         playerAPicture = record(canvas -> drawPlayer(canvas, paint, COLOR_A, LABEL_A));
         playerBPicture = record(canvas -> drawPlayer(canvas, paint, COLOR_B, LABEL_B));
+        ghostAPicture = record(canvas -> drawGhost(canvas, paint, COLOR_A));
+        ghostBPicture = record(canvas -> drawGhost(canvas, paint, COLOR_B));
         wallAPicture = record(canvas -> drawWallPiece(canvas, paint, COLOR_A));
         wallBPicture = record(canvas -> drawWallPiece(canvas, paint, COLOR_B));
     }
@@ -747,6 +799,15 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         return CELL_BLANK;
     }
 
+    // 该格是否要画残影(0 无,1 A 色,2 B 色)
+    // 棋子正占着的位置不画:残影是"上一步"的痕迹,和本体重叠只会显得脏
+    private int ghostOf(int col, int row) {
+        if (contentOf(col, row) != CELL_BLANK) return 0;
+        if (lastACol == col && lastARow == row) return 1;
+        if (lastBCol == col && lastBRow == row) return 2;
+        return 0;
+    }
+
     // 判断坐标是否是某个玩家
     private boolean isPlayer(Player player, int col, int row) {
         return player != null && player.col == col && player.row == row;
@@ -893,6 +954,14 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
     private void moveTo(int col, int row) {
         var p = currentPlayer == 0 ? playerA : playerB;
         actionManager.pushMove(currentPlayer, p.col, p.row, col, row);
+        // 记下走之前的格子,给对手和自己留一枚"上一步"残影
+        if (currentPlayer == 0) {
+            lastACol = p.col;
+            lastARow = p.row;
+        } else {
+            lastBCol = p.col;
+            lastBRow = p.row;
+        }
         p.col = col;
         p.row = row;
         var goalRow = currentPlayer == 0 ? 1 : MAP_HEIGHT;
@@ -1228,6 +1297,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         walls.clear();
         actionManager.clear();
         initPlayers();
+        clearGhosts();
         currentPlayer = 0;
         gameOver = false;
         restartPending = false;
@@ -1386,12 +1456,14 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
 
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG); // 画笔
         private int content; // 内容类型
+        private int ghost; // 残影颜色:0 无,1 A 色,2 B 色
         private final int[] edges = new int[4]; // 四边的挡板颜色:0 无,1 A 色,2 B 色
         private final boolean[] edgeEnds = new boolean[4]; // 四边是否位于挡板终点
 
         // 绑定单元格状态
         void bind(int col, int row) {
             content = contentOf(col, row);
+            ghost = ghostOf(col, row);
             edges[EDGE_TOP] = edgeColor(col, row, EDGE_TOP);
             edges[EDGE_RIGHT] = edgeColor(col, row, EDGE_RIGHT);
             edges[EDGE_BOTTOM] = edgeColor(col, row, EDGE_BOTTOM);
@@ -1422,6 +1494,10 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
                 if (edges[edge] != 0) {
                     drawWall(canvas, edge, edges[edge], edgeEnds[edge]);
                 }
+            }
+            // 上一步残影:画在棋子下面,棋子回到原位时会被盖住
+            if (ghost != 0) {
+                canvas.drawPicture(ghost == 1 ? ghostAPicture : ghostBPicture);
             }
             // 棋子
             if (content == CELL_PLAYER_A) {
@@ -1522,6 +1598,25 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         canvas.drawText(label, center, baseline, paint);
     }
 
+    // 上一步残影:只画淡色本体与细圈,不带标注,一眼能看出"刚从这里走开"
+    private void drawGhost(Canvas canvas, Paint paint, int pawnColor) {
+        var center = cellSize / 2f;
+        var inner = cellSize * PAWN_INNER_RATIO * 0.78f; // 比实体略小,避免抢戏
+        var outer = cellSize * PAWN_OUTER_RATIO * 0.92f;
+        var ring = cellSize * PAWN_RING_RATIO * 0.7f;
+        // 本体:半透明填充
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor((pawnColor & 0x00FFFFFF) | (GHOST_ALPHA_FILL << 24));
+        canvas.drawCircle(center, center, inner, paint);
+        // 外圈:虚线描边,和"可走格"的实线区分开
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(ring);
+        paint.setColor((pawnColor & 0x00FFFFFF) | (GHOST_ALPHA_RING << 24));
+        paint.setPathEffect(new DashPathEffect(new float[]{dp2px(3), dp2px(3)}, 0));
+        canvas.drawCircle(center, center, outer, paint);
+        paint.setPathEffect(null);
+    }
+
     // 挡板片段:底边条,只有外端一侧(左上角)一处圆角,沿轴线镜像
     // 圆角端沿轴线内缩 WALL_TIP_TRIM_RATIO,让两块板相接处留出缝,避免拼成一根长条
     private void drawWallPiece(Canvas canvas, Paint paint, int color) {
@@ -1589,6 +1684,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
                 revert(history.pollLast());
             } while (!history.isEmpty() && currentPlayer != owner);
             gameOver = false;
+            clearGhosts(); // 悔棋后"上一步"已经不存在了
             exitPlacement();
             refreshTurn();
             // 局面已经改完,再作废后台那一手;控制器会在新局面上重新思考
