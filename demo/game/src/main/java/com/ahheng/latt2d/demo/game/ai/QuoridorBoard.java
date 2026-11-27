@@ -202,4 +202,109 @@ public final class QuoridorBoard {
         count[0] = n / 3;
     }
 
+    // 一条到目标行的最短路径(广度优先,父指针回溯)
+    // 写入 out(每两个元素 col,row),返回路径上的格数(含起点),不可达返回 -1
+    public int path(int col, int row, int goalRow, int[] out) {
+        if (row == goalRow) {
+            out[0] = col;
+            out[1] = row;
+            return 1;
+        }
+        var seen = new boolean[W + 2][H + 2];
+        var fromCol = new int[W + 2][H + 2];
+        var fromRow = new int[W + 2][H + 2];
+        var qc = new int[W * H];
+        var qr = new int[W * H];
+        var head = 0;
+        var tail = 0;
+        qc[tail] = col;
+        qr[tail] = row;
+        tail++;
+        seen[col][row] = true;
+        var endCol = -1;
+        var endRow = -1;
+        while (head < tail) {
+            var c = qc[head];
+            var r = qr[head];
+            head++;
+            for (var dir = 0; dir < 4; dir++) {
+                if (blocked(c, r, dir)) continue;
+                var nc = c + dx(dir);
+                var nr = r + dy(dir);
+                if (!onBoard(nc, nr) || seen[nc][nr]) continue;
+                seen[nc][nr] = true;
+                fromCol[nc][nr] = c;
+                fromRow[nc][nr] = r;
+                if (nr == goalRow) {
+                    endCol = nc;
+                    endRow = nr;
+                    head = tail;
+                    break;
+                }
+                qc[tail] = nc;
+                qr[tail] = nr;
+                tail++;
+            }
+        }
+        if (endCol < 0) return -1;
+        // 回溯到起点,再反转成起点到终点
+        var n = 0;
+        var rev = new int[W * H * 2];
+        var c = endCol;
+        var r = endRow;
+        while (true) {
+            rev[n * 2] = c;
+            rev[n * 2 + 1] = r;
+            n++;
+            if (c == col && r == row) break;
+            var tc = fromCol[c][r];
+            var tr = fromRow[c][r];
+            c = tc;
+            r = tr;
+        }
+        for (var i = 0; i < n; i++) {
+            out[i * 2] = rev[(n - 1 - i) * 2];
+            out[i * 2 + 1] = rev[(n - 1 - i) * 2 + 1];
+        }
+        return n;
+    }
+
+    // 已放置的挡板锚点(写入 out,每三个元素:horizontal,col,row),返回挡板数
+    public int walls(int[] out) {
+        var n = 0;
+        for (var col = 1; col <= 8; col++) {
+            for (var row = 1; row <= 8; row++) {
+                if (hasH(col, row)) {
+                    out[n * 3] = 1;
+                    out[n * 3 + 1] = col;
+                    out[n * 3 + 2] = row;
+                    n++;
+                }
+                if (hasV(col, row)) {
+                    out[n * 3] = 0;
+                    out[n * 3 + 1] = col;
+                    out[n * 3 + 2] = row;
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    // 局面哈希(置换表用):挡板位图 + 棋子位置 + 剩余板数 + 行棋方
+    public long key(int side) {
+        var h = hMask * 0x9E3779B97F4A7C15L + vMask;
+        h = h * 31 + aCol;
+        h = h * 31 + aRow;
+        h = h * 31 + bCol;
+        h = h * 31 + bRow;
+        h = h * 31 + aWalls;
+        h = h * 31 + bWalls;
+        h = h * 31 + side;
+        h ^= h >>> 29;
+        h *= 0xBF58476D1CE4E5B9L;
+        h ^= h >>> 32;
+        return h;
+    }
+
 }

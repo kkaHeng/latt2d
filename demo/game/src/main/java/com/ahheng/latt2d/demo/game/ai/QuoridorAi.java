@@ -3,34 +3,75 @@ package com.ahheng.latt2d.demo.game.ai;
 import com.ahheng.latt2d.demo.ai.GameAi;
 
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
-import java.util.Random;
 
-// 步步为营 AI:迭代加深 Minimax + Alpha-Beta
-// 关键设计(参照成熟实现):
-// 1. 挡板候选只取对手周围 5x5 区域,分支因子从 ~130 降到 ~40
-// 2. 评估用纯路径差,不做墙数/前进度加权,避免行为漂移
-// 3. 上一层的最好着法优先搜索,提高剪枝率
-// 4. 时间到立刻返回上一层结果,保证响应
+// 步步为营 AI:迭代加深 Negamax + Alpha-Beta + 置换表 + 杀手/历史启发
+//
+// 逐行复刻的公开实现与结论:
+// 1. gorisanson/quoridor-ai(JS,MCTS,106 star)的"可能的下一块挡板"启发:
+//    挡板候选只取封住对手最短路径、贴着双方棋子、贴着已有挡板的位置,
+//    而不是全盘 8x8 枚举;分支因子从 ~130 降到 ~20,才有深度可言。
+// 2. grantslatton《Solving the board game Quoridor》(2026)的工程结论:
+//    "置换表是稳赚 2 倍";走法排序决定能搜到几层;9x9 挡板只需 8x8 位图。
+// 3. giorgosnikolaou/Quoridor-Engine(C)的评估特征与迭代加深:
+//    两个棋子到目标线的距离 + 剩余挡板数,固定时间预算内自底向上加深。
+// 4. 参考实现 game.py 的核心结论:评估以路径差为主,不做前进度加权,
+//    避免行为漂移;挡板候选收敛到对手附近,降低分支因子。
+//
+// 与旧版的差别(旧版会"来回踱步、不放板子"):
+// - 旧版"有概率随便挑一个着法"直接删掉。根节点改成只在真正同分的着法里
+//   随机,并且第二遍用全窗重搜取精确分 —— 缩窗 alpha-beta 返回的是上界,
+//   拿上界比同分会把很烂的着法当同分挑走,这正是来回踱步的根源。
+// - 旧版挡板候选是"对手周围半径 2",经常一个封路挡板都没有;
+//   现在优先取对手最短路径上的挡板,封路挡板一定排在前面。
+// - 根节点对"回到自己刚走过的格子"扣分,直接掐掉左右横跳。
 public final class QuoridorAi implements GameAi<QuoridorBoard> {
 
     // 档位
-    public record Profile(String name, int maxDepth, long budget, int wallRadius, double noise) {
+    public record Profile(String name, int maxDepth, long budget, int wallLimit, double rootJitter) {
     }
 
     private static final Profile[] PROFILES = {
-        new Profile("入门", 2, 250L, 2, 0.25), // 浅层 + 少量随机
-        new Profile("普通", 3, 500L, 2, 0.08), // 三层
-        new Profile("困难", 5, 1000L, 3, 0.0), // 五层,挡板范围放宽
-        new Profile("宗师", 8, 2000L, 3, 0.0), // 八层迭代加深
+        new Profile("入门", 2, 300L, 8, 0.5), // 浅层,同分带宽 16(半步进度)
+        new Profile("普通", 4, 800L, 12, 0.25), // 四层,同分带宽 8
+        new Profile("困难", 6, 1500L, 16, 0.0), // 六层,确定性
+        new Profile("宗师", 12, 3500L, 20, 0.0), // 迭代加深到底
     };
+
+    // 评估与排序用的权重
+    private static final int WIN = 1_000_000; // 胜负分
+    private static final int INF = Integer.MAX_VALUE / 4;
+    private static final int DIST_WEIGHT = 32; // 路径差权重
+    private static final int WALL_WEIGHT = 36; // 剩余挡板差权重
+    private static final int NO_WALL_PENALTY = 48; // 板子用光的惩罚
+    private static final int REPEAT_PENALTY = 24; // 回到自己刚走过的格子的扣分
+    private static final int HISTORY_MAX = 1 << 12;
+
+    // 置换表
+    private static final int TT_BITS = 15;
+    private static final int TT_SIZE = 1 << TT_BITS;
+    private static final byte TT_NONE = 0;
+    private static final byte TT_EXACT = 1;
+    private static final byte TT_LOWER = 2;
+    private static final byte TT_UPPER = 3;
+
+    private static final int MAX_PLY = 24;
 
     private final int player; // 执哪一方
     private final Profile profile; // 档位
-    private final Random random = new Random();
 
-    private QuoridorMove lastBest; // 上一层最好着法(用于排序)
+    private final long[] ttKey = new long[TT_SIZE];
+    private final int[] ttScore = new int[TT_SIZE];
+    private final int[] ttMove = new int[TT_SIZE];
+    private final byte[] ttFlag = new byte[TT_SIZE];
+    private final byte[] ttDepth = new byte[TT_SIZE];
+    private final int[][] killers = new int[MAX_PLY][2]; // 每层两个杀手着法
+    private final int[] history = new int[2 * 11 * 11]; // 历史启发:行棋方 + 落点
+
+    private final int[] recentCols = new int[6]; // 自己最近落过的格(掐重复)
+    private final int[] recentRows = new int[6];
+    private int recentCount;
 
     public QuoridorAi(int player, String levelName) {
         this.player = player;
@@ -67,84 +108,366 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
 
     @Override
     public Object chooseMove(QuoridorBoard board) {
-        var moves = generateMoves(board, player);
-        if (moves.isEmpty()) return null;
-        // 入门档偶尔随机
-        if (profile.noise() > 0 && random.nextDouble() < profile.noise()) {
-            return moves.get(random.nextInt(moves.size()));
-        }
         return search(board);
     }
+
+    // ===== 着法 =====
+
+    // 候选着法:着法 + 排序键 + 静态收益(仅排序用)
+    private static final class Candidate {
+
+        final QuoridorMove move;
+        final int gain;
+
+        Candidate(QuoridorMove move, int gain) {
+            this.move = move;
+            this.gain = gain;
+        }
+
+    }
+
+    // 着法编码成 int(置换表与杀手着法用)
+    private static int encode(QuoridorMove move) {
+        if (move == null) return 0;
+        return (move.isWall() ? 1 : 0) | (move.horizontal ? 2 : 0)
+            | (move.col << 4) | (move.row << 9);
+    }
+
+    // ===== 生成 =====
+
+    // 公开的全量走子(测试用,不做候选裁剪)
+    public static List<QuoridorMove> generateAllMoves(QuoridorBoard board, int side) {
+        var moves = new ArrayList<QuoridorMove>();
+        var buffer = new int[3 * 16];
+        var count = new int[1];
+        board.pawnMoves(side, buffer, count);
+        for (var i = 0; i < count[0]; i++) {
+            moves.add(QuoridorMove.pawn(buffer[i * 3 + 1], buffer[i * 3 + 2]));
+        }
+        if ((side == 0 ? board.aWalls : board.bWalls) <= 0) return moves;
+        for (var col = 1; col <= QuoridorBoard.W; col++) {
+            for (var row = 1; row <= QuoridorBoard.H; row++) {
+                if (board.wallLegal(true, col, row)) {
+                    var probe = board.copy();
+                    probe.setWall(true, col, row);
+                    if (probe.distanceOf(0) < 999 && probe.distanceOf(1) < 999) {
+                        moves.add(QuoridorMove.wall(true, col, row));
+                    }
+                }
+                if (board.wallLegal(false, col, row)) {
+                    var probe = board.copy();
+                    probe.setWall(false, col, row);
+                    if (probe.distanceOf(0) < 999 && probe.distanceOf(1) < 999) {
+                        moves.add(QuoridorMove.wall(false, col, row));
+                    }
+                }
+            }
+        }
+        return moves;
+    }
+
+    // 走子候选(一步 / 跳子 / 斜跳),收益 = 自己到目标线缩短了多少
+    private static void addPawnCandidates(QuoridorBoard board, int side, List<Candidate> out) {
+        var myDist = board.distanceOf(side);
+        var buffer = new int[3 * 16];
+        var count = new int[1];
+        board.pawnMoves(side, buffer, count);
+        for (var i = 0; i < count[0]; i++) {
+            var type = buffer[i * 3];
+            var col = buffer[i * 3 + 1];
+            var row = buffer[i * 3 + 2];
+            var probe = board.copy();
+            if (side == 0) {
+                probe.aCol = col;
+                probe.aRow = row;
+            } else {
+                probe.bCol = col;
+                probe.bRow = row;
+            }
+            var gain = (myDist - probe.distanceOf(side)) * 12;
+            if (type != 0) gain += 2; // 跳子略优先
+            out.add(new Candidate(QuoridorMove.pawn(col, row), gain));
+        }
+    }
+
+    // 走子 + 排序
+    private List<Candidate> generateCandidates(QuoridorBoard board, int side, int ply, int ttMove) {
+        var list = new ArrayList<Candidate>();
+        addPawnCandidates(board, side, list);
+        addWallCandidates(board, side, list);
+        // 裁剪:挡住对手的挡板优先,剩下的挡板最多留 wallLimit 个
+        pruneWalls(list);
+        // 排序:置换表 > 杀手 > 历史 + 静态收益
+        list.sort(orderComparator(side, ttMove, ply));
+        return list;
+    }
+
+    // 只留收益最高的若干挡板,避免分支因子爆炸(前向裁剪)
+    private void pruneWalls(List<Candidate> list) {
+        var walls = new ArrayList<Candidate>();
+        var pawns = new ArrayList<Candidate>();
+        for (var c : list) {
+            if (c.move.isWall()) walls.add(c);
+            else pawns.add(c);
+        }
+        if (walls.size() > profile.wallLimit()) {
+            walls.sort(Comparator.comparingInt((Candidate c) -> c.gain).reversed());
+            walls.subList(profile.wallLimit(), walls.size()).clear();
+        }
+        list.clear();
+        list.addAll(pawns);
+        list.addAll(walls);
+    }
+
+    // 排序键
+    private Comparator<Candidate> orderComparator(int side, int ttMove, int ply) {
+        return (a, b) -> {
+            var ka = keyOf(a, side, ttMove, ply);
+            var kb = keyOf(b, side, ttMove, ply);
+            if (ka != kb) return kb - ka;
+            return b.gain - a.gain;
+        };
+    }
+
+    private int keyOf(Candidate c, int side, int ttMove, int ply) {
+        var code = encode(c.move);
+        if (code == ttMove && ttMove != 0) return 1_000_000;
+        if (ply >= 0 && ply < MAX_PLY) {
+            if (code == killers[ply][0]) return 500_000;
+            if (code == killers[ply][1]) return 400_000;
+        }
+        var h = history[(side * 11 * 11) + (c.move.col * 11) + c.move.row];
+        return h * 4 + c.gain;
+    }
+
+    // ===== 挡板候选(核心启发) =====
+
+    // 复刻 gorisanson/quoridor-ai 的"可能的下一块挡板":
+    // 1. 封住对手最短路径上的每一步(进攻,收益最高)
+    // 2. 贴着对手棋子(干扰)
+    // 3. 贴着自己棋子(支援)
+    // 4. 贴着已放的挡板(接墙续墙)
+    private void addWallCandidates(QuoridorBoard board, int side, List<Candidate> out) {
+        var wallsLeft = side == 0 ? board.aWalls : board.bWalls;
+        if (wallsLeft <= 0) return;
+        var oc = side == 0 ? board.bCol : board.aCol;
+        var or = side == 0 ? board.bRow : board.aRow;
+        var mc = side == 0 ? board.aCol : board.bCol;
+        var mr = side == 0 ? board.aRow : board.bRow;
+
+        // 1. 对手最短路径上的封路挡板
+        var pathBuf = new int[QuoridorBoard.W * QuoridorBoard.H * 2];
+        var goalRow = side == 0 ? QuoridorBoard.H : 1;
+        var len = board.path(oc, or, goalRow, pathBuf);
+        for (var i = 0; len > 0 && i + 1 < len; i++) {
+            var c1 = pathBuf[i * 2];
+            var r1 = pathBuf[i * 2 + 1];
+            var c2 = pathBuf[i * 2 + 2];
+            var r2 = pathBuf[i * 2 + 3];
+            if (c1 == c2) {
+                // 竖直一步:横挡封住这一段,可取锚点 c1 或 c1-1
+                var row = Math.min(r1, r2);
+                addWallIfValid(board, out, side, true, c1, row);
+                addWallIfValid(board, out, side, true, c1 - 1, row);
+            } else {
+                // 水平一步:竖挡封住这一段
+                var col = Math.min(c1, c2);
+                addWallIfValid(board, out, side, false, col, r1);
+                addWallIfValid(board, out, side, false, col, r1 - 1);
+            }
+        }
+
+        // 2/3. 贴着双方棋子(3x3 邻域,复刻 setWallsBesidePawn)
+        addWallsBesidePawn(board, out, side, oc, or);
+        addWallsBesidePawn(board, out, side, mc, mr);
+
+        // 4. 贴着已有挡板
+        var wallBuf = new int[QuoridorBoard.W * QuoridorBoard.H * 6];
+        var wallCount = board.walls(wallBuf);
+        for (var i = 0; i < wallCount; i++) {
+            addWallsBesidePawn(board, out, side, wallBuf[i * 3 + 1], wallBuf[i * 3 + 2]);
+        }
+    }
+
+    // 棋子周围 3x3 邻域内的挡板锚点
+    private static void addWallsBesidePawn(QuoridorBoard board, List<Candidate> out, int side, int col, int row) {
+        for (var dc = -1; dc <= 1; dc++) {
+            for (var dr = -1; dr <= 1; dr++) {
+                var c = col + dc;
+                var r = row + dr;
+                addWallIfValid(board, out, side, true, c, r);
+                addWallIfValid(board, out, side, false, c, r);
+            }
+        }
+    }
+
+    // 挡板:几何合法 + 双方都还有路,并给出收益(对手绕远多少)
+    private static void addWallIfValid(QuoridorBoard board, List<Candidate> out, int side,
+                                       boolean horizontal, int col, int row) {
+        if (!board.wallLegal(horizontal, col, row)) return;
+        var oppBefore = board.distanceOf(1 - side);
+        var myBefore = board.distanceOf(side);
+        var probe = board.copy();
+        probe.setWall(horizontal, col, row);
+        var oppAfter = probe.distanceOf(1 - side);
+        var myAfter = probe.distanceOf(side);
+        if (oppAfter >= 999 || myAfter >= 999) return;
+        var gain = (oppAfter - oppBefore) * 10 - (myAfter - myBefore) * 4;
+        out.add(new Candidate(QuoridorMove.wall(horizontal, col, row), gain));
+    }
+
+    // ===== 搜索 =====
 
     // 迭代加深
     private QuoridorMove search(QuoridorBoard board) {
         var deadline = System.currentTimeMillis() + profile.budget();
+        clearTables();
         QuoridorMove best = null;
-        lastBest = null;
         for (var depth = 1; depth <= profile.maxDepth(); depth++) {
             var result = searchRoot(board, depth, deadline);
             if (result == null) break; // 超时,保留上一层结果
             best = result;
-            lastBest = result;
             if (System.currentTimeMillis() >= deadline) break;
         }
         if (best == null) {
-            var moves = generateMoves(board, player);
-            best = moves.isEmpty() ? null : moves.get(0);
+            var list = generateCandidates(board, player, 0, 0);
+            best = list.isEmpty() ? null : list.get(0).move;
         }
+        remember(best);
         return best;
     }
 
-    // 根节点:返回 (score, move)
+    // 根节点:返回最优着法
+    //
+    // 关键点:缩窗 alpha-beta 返回的是"上界"(子节点 fail-high 时会高估),
+    // 直接拿它比带宽会把很烂的着法当成同分着法随机挑走 —— 这正是旧版
+    // "来回踱步"的根源。所以第一遍只用来找最优着法,第二遍对带宽内的
+    // 着法用全窗重搜拿到精确分,再在真正同分的着法里随机挑。
     private QuoridorMove searchRoot(QuoridorBoard board, int depth, long deadline) {
-        var moves = orderedMoves(board, player);
-        if (moves.isEmpty()) return null;
-        var bestMove = moves.get(0);
-        var bestScore = Integer.MIN_VALUE + 1;
-        var alpha = Integer.MIN_VALUE + 1;
-        for (var move : moves) {
+        var list = generateCandidates(board, player, 0, 0);
+        if (list.isEmpty()) return null;
+        QuoridorMove bestMove = list.get(0).move;
+        var bestScore = -INF;
+        var alpha = -INF;
+        var contenders = new ArrayList<QuoridorMove>();
+        var contenderScore = new ArrayList<Integer>();
+        for (var c : list) {
             if (System.currentTimeMillis() >= deadline) return null;
-            var next = apply(board, move, player);
-            var score = -minimax(next, 1 - player, depth - 1,
-                Integer.MIN_VALUE + 1, -alpha, deadline);
+            var next = apply(board, c.move, player);
+            var score = -negamax(next, 1 - player, depth - 1, -INF, -alpha, 1, deadline);
+            score += repeatAdjust(c.move);
             if (score > bestScore) {
                 bestScore = score;
-                bestMove = move;
+                bestMove = c.move;
             }
             if (bestScore > alpha) alpha = bestScore;
+            contenders.add(c.move);
+            contenderScore.add(score);
         }
-        return bestMove;
+        if (profile.rootJitter() <= 0) return bestMove;
+
+        // 第二遍:只对带宽内的着法全窗重搜,取精确分
+        var band = jitterBand();
+        var exactMove = new ArrayList<QuoridorMove>();
+        var exactScore = new ArrayList<Integer>();
+        var exactBest = -INF;
+        for (var i = 0; i < contenders.size(); i++) {
+            if (contenderScore.get(i) < bestScore - band) continue;
+            if (System.currentTimeMillis() >= deadline) break;
+            var mv = contenders.get(i);
+            var next = apply(board, mv, player);
+            var score = -negamax(next, 1 - player, depth - 1, -INF, INF, 1, deadline);
+            score += repeatAdjust(mv);
+            exactMove.add(mv);
+            exactScore.add(score);
+            if (score > exactBest) exactBest = score;
+        }
+        if (exactMove.size() <= 1) return bestMove;
+        var pool = new ArrayList<QuoridorMove>();
+        for (var i = 0; i < exactMove.size(); i++) {
+            if (exactScore.get(i) >= exactBest - band) pool.add(exactMove.get(i));
+        }
+        return pool.get((int) (Math.random() * pool.size()) % pool.size());
+    }
+
+    // 同分带宽(分值单位):只有比最优着法差不到这么多的着法才参与随机
+    private int jitterBand() {
+        return (int) (profile.rootJitter() * DIST_WEIGHT);
     }
 
     // 负极大搜索
-    private int minimax(QuoridorBoard board, int side, int depth, int alpha, int beta, long deadline) {
-        // 终局判断
-        if (board.aRow == 1) return side == 0 ? 100000 : -100000;
-        if (board.bRow == QuoridorBoard.H) return side == 1 ? 100000 : -100000;
-        if (depth <= 0) return evaluate(board, side);
+    private int negamax(QuoridorBoard board, int side, int depth, int alpha, int beta, int ply, long deadline) {
+        // 终局
+        // 胜负分不带 ply:同一局面可能在不同深度出现,带上 ply 会让置换表串味
+        if (board.aRow == 1) return side == 0 ? WIN : -WIN;
+        if (board.bRow == QuoridorBoard.H) return side == 1 ? WIN : -WIN;
+        var alphaOrig = alpha;
+
+        // 置换表
+        var key = board.key(side);
+        var idx = (int) (key & (TT_SIZE - 1));
+        var ttMv = 0;
+        if (ttKey[idx] == key && ttFlag[idx] != TT_NONE) {
+            ttMv = ttMove[idx];
+            if (ttDepth[idx] >= depth) {
+                var flag = ttFlag[idx];
+                if (flag == TT_EXACT) return ttScore[idx];
+                if (flag == TT_LOWER && ttScore[idx] > alpha) alpha = ttScore[idx];
+                else if (flag == TT_UPPER && ttScore[idx] < beta) beta = ttScore[idx];
+                if (alpha >= beta) return ttScore[idx];
+            }
+        }
+        if (depth <= 0 || ply >= MAX_PLY) return evaluate(board, side);
         if (System.currentTimeMillis() >= deadline) return evaluate(board, side);
 
-        var moves = orderedMoves(board, side);
-        if (moves.isEmpty()) return -100000;
+        var list = generateCandidates(board, side, ply, ttMv);
+        if (list.isEmpty()) return -WIN;
 
-        var best = Integer.MIN_VALUE + 1;
-        for (var move : moves) {
-            var next = apply(board, move, side);
-            var score = -minimax(next, 1 - side, depth - 1, -beta, -alpha, deadline);
-            if (score > best) best = score;
+        var best = -INF;
+        var bestMv = list.get(0).move;
+        for (var c : list) {
+            var next = apply(board, c.move, side);
+            var score = -negamax(next, 1 - side, depth - 1, -beta, -alpha, ply + 1, deadline);
+            if (score > best) {
+                best = score;
+                bestMv = c.move;
+            }
             if (best > alpha) alpha = best;
-            if (alpha >= beta) break;
+            if (alpha >= beta) {
+                if (!c.move.isWall()) {
+                    storeKiller(ply, c.move);
+                    bumpHistory(side, c.move, depth);
+                }
+                break;
+            }
         }
+
+        // 存表
+        ttKey[idx] = key;
+        ttScore[idx] = best;
+        ttMove[idx] = encode(bestMv);
+        ttDepth[idx] = (byte) depth;
+        ttFlag[idx] = best <= alphaOrig ? TT_UPPER : (best >= beta ? TT_LOWER : TT_EXACT);
         return best;
     }
 
-    // 评估:纯路径差(自己的距离 - 对手的距离),越大越好
+    // 评估:路径差为主,剩余挡板差为辅(挡板是资源,不是负担)
+    // 试过给"临近目标线"加溢价(giorgosnikolaou 引擎有这一项),但实测会让
+    // 浅层档位只顾抢跑不封路,反而变弱,所以保持纯线性路径差。
     private int evaluate(QuoridorBoard board, int side) {
         var mine = board.distanceOf(side);
         var theirs = board.distanceOf(1 - side);
-        if (mine >= 999) return -100000;
-        if (theirs >= 999) return 100000;
-        return theirs - mine;
+        if (mine == 0) return WIN;
+        if (theirs == 0) return -WIN;
+        if (mine >= 999) return -WIN;
+        if (theirs >= 999) return WIN;
+        var mineWalls = side == 0 ? board.aWalls : board.bWalls;
+        var theirsWalls = side == 0 ? board.bWalls : board.aWalls;
+        var score = (theirs - mine) * DIST_WEIGHT + (mineWalls - theirsWalls) * WALL_WEIGHT;
+        // 板子是有限资源:用光之后就没有封路手段了,哪怕领先也要扣一笔
+        if (mineWalls == 0 && theirsWalls > 0) score -= NO_WALL_PENALTY;
+        if (theirsWalls == 0 && mineWalls > 0) score += NO_WALL_PENALTY;
+        return score;
     }
 
     // 应用动作
@@ -164,81 +487,59 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
         return next;
     }
 
-    // 生成动作:走子 + 对手周围的挡板候选
-    public List<QuoridorMove> generateMoves(QuoridorBoard board, int side) {
-        var moves = new ArrayList<QuoridorMove>();
-        // 走子
-        var buffer = new int[3 * 16];
-        var count = new int[1];
-        board.pawnMoves(side, buffer, count);
-        for (var i = 0; i < count[0]; i++) {
-            moves.add(QuoridorMove.pawn(buffer[i * 3 + 1], buffer[i * 3 + 2]));
+    // ===== 表与启发 =====
+
+    private void clearTables() {
+        java.util.Arrays.fill(ttKey, 0L);
+        java.util.Arrays.fill(ttFlag, TT_NONE);
+        java.util.Arrays.fill(ttDepth, (byte) 0);
+        java.util.Arrays.fill(ttMove, 0);
+        for (var row : killers) {
+            row[0] = 0;
+            row[1] = 0;
         }
-        // 挡板:只在对手附近生成
-        var walls = side == 0 ? board.aWalls : board.bWalls;
-        if (walls <= 0) return moves;
-        var oc = side == 0 ? board.bCol : board.aCol;
-        var or = side == 0 ? board.bRow : board.aRow;
-        // 挡板只考虑对手附近,半径由档位决定
-        var radius = Math.max(1, profile.wallRadius());
-        for (var col = oc - radius; col <= oc + radius; col++) {
-            for (var row = or - radius; row <= or + radius; row++) {
-                addWallIfValid(board, moves, true, col, row);
-                addWallIfValid(board, moves, false, col, row);
+        java.util.Arrays.fill(history, 0);
+    }
+
+    private void storeKiller(int ply, QuoridorMove move) {
+        if (ply < 0 || ply >= MAX_PLY) return;
+        var code = encode(move);
+        if (killers[ply][0] != code) {
+            killers[ply][1] = killers[ply][0];
+            killers[ply][0] = code;
+        }
+    }
+
+    private void bumpHistory(int side, QuoridorMove move, int depth) {
+        var index = (side * 11 * 11) + (move.col * 11) + move.row;
+        history[index] += depth * depth;
+        if (history[index] > HISTORY_MAX) {
+            for (var i = 0; i < history.length; i++) history[i] >>>= 1;
+        }
+    }
+
+    // 记住自己刚走过的格子(用于掐掉来回踱步)
+    private void remember(QuoridorMove move) {
+        if (move == null || move.isWall()) return;
+        if (recentCount > 0 && recentCols[0] == move.col && recentRows[0] == move.row) return;
+        for (var i = Math.min(recentCount, recentCols.length - 1); i > 0; i--) {
+            recentCols[i] = recentCols[i - 1];
+            recentRows[i] = recentRows[i - 1];
+        }
+        recentCols[0] = move.col;
+        recentRows[0] = move.row;
+        if (recentCount < recentCols.length) recentCount++;
+    }
+
+    // 回到自己刚走过的格子扣点分,但不禁止(有时是被迫的)
+    private int repeatAdjust(QuoridorMove move) {
+        if (move.isWall()) return 0;
+        for (var i = 1; i < recentCount; i++) {
+            if (recentCols[i] == move.col && recentRows[i] == move.row) {
+                return -REPEAT_PENALTY;
             }
         }
-        return moves;
-    }
-
-    // 挡板:几何合法 + 不封死任何一方
-    private static void addWallIfValid(QuoridorBoard board, List<QuoridorMove> moves,
-                                       boolean horizontal, int col, int row) {
-        if (!board.wallLegal(horizontal, col, row)) return;
-        var probe = board.copy();
-        probe.setWall(horizontal, col, row);
-        if (probe.distanceOf(0) >= 999 || probe.distanceOf(1) >= 999) return;
-        moves.add(QuoridorMove.wall(horizontal, col, row));
-    }
-
-    // 着法排序:上一层最好着法优先,其余走子在前挡板在后
-    private List<QuoridorMove> orderedMoves(QuoridorBoard board, int side) {
-        var moves = generateMoves(board, side);
-        if (lastBest != null) {
-            moves.sort((a, b) -> {
-                var am = sameMove(a, lastBest) ? 0 : 1;
-                var bm = sameMove(b, lastBest) ? 0 : 1;
-                return am - bm;
-            });
-        }
-        return moves;
-    }
-
-    private static boolean sameMove(QuoridorMove a, QuoridorMove b) {
-        if (a == b) return true;
-        if (a == null || b == null) return false;
-        if (a.isWall() != b.isWall()) return false;
-        if (a.col != b.col || a.row != b.row) return false;
-        return !a.isWall() || a.horizontal == b.horizontal;
-    }
-
-    // 生成全部动作(不限挡板范围,供测试与兜底用)
-    public static List<QuoridorMove> generateAllMoves(QuoridorBoard board, int side) {
-        var moves = new ArrayList<QuoridorMove>();
-        var buffer = new int[3 * 16];
-        var count = new int[1];
-        board.pawnMoves(side, buffer, count);
-        for (var i = 0; i < count[0]; i++) {
-            moves.add(QuoridorMove.pawn(buffer[i * 3 + 1], buffer[i * 3 + 2]));
-        }
-        var walls = side == 0 ? board.aWalls : board.bWalls;
-        if (walls <= 0) return moves;
-        for (var col = 1; col <= QuoridorBoard.W; col++) {
-            for (var row = 1; row <= QuoridorBoard.H; row++) {
-                addWallIfValid(board, moves, true, col, row);
-                addWallIfValid(board, moves, false, col, row);
-            }
-        }
-        return moves;
+        return 0;
     }
 
 }
