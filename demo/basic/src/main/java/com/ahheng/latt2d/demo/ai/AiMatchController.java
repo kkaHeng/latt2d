@@ -37,6 +37,9 @@ public class AiMatchController<S, A> {
     private boolean running; // 是否在轮询
     private boolean paused; // 是否暂停(页面不可见)
     private volatile boolean disposed; // 是否已销毁
+    // 世代号:start/stop 都会推进,用来丢弃上一场遗留的思考结果
+    // 重置对局后旧线程算完的那一手绝不能落到新局面上
+    private volatile long generation;
     private Scheduler scheduler; // UI 调度器
 
     private final Runnable tick = new Runnable() {
@@ -77,20 +80,38 @@ public class AiMatchController<S, A> {
     // 启动对战
     public void start(AiMatchMode newMode) {
         if (disposed || !newMode.isRunning()) return;
+        generation++; // 让上一场还没算完的思考作废
         mode = newMode;
         running = true;
         paused = false;
+        thinking.set(false);
         if (listener != null) listener.onMatchStarted(mode);
         post(tick, 0);
     }
 
-    // 停止对战
+    // 停止对战:立刻作废进行中的思考,不再落子
     public void stop() {
-        if (!running) return;
+        // 即使 running 已是 false,也要推进世代号,挡掉还在后台跑的思考
+        generation++;
+        thinking.set(false);
+        if (!running) {
+            cancel(tick);
+            mode = AiMatchMode.NONE;
+            return;
+        }
         running = false;
         cancel(tick);
         mode = AiMatchMode.NONE;
         if (listener != null) listener.onMatchFinished();
+    }
+
+    // 只作废当前这一手思考,对战继续进行(悔棋等"局面被改写"的操作要调它)
+    // 与 stop 的区别:轮询不停,AI 会在新局面上重新思考
+    public void cancelThinking() {
+        generation++;
+        thinking.set(false);
+        cancel(tick);
+        if (running && !disposed) post(tick, 0);
     }
 
     // 暂停(页面不可见)
@@ -127,17 +148,31 @@ public class AiMatchController<S, A> {
         if (!thinking.compareAndSet(false, true)) return; // 上一手还在思考
         if (listener != null) listener.onThinking(player, ai.getName());
         var state = game.snapshot();
-        thinkPool.execute(() -> think(player, ai, state));
+        var gen = generation;
+        thinkPool.execute(() -> think(player, ai, state, gen));
     }
 
     // 后台思考,完成后回到 UI 线程落子
-    private void think(int player, GameAi<S> ai, S state) {
+    private void think(int player, GameAi<S> ai, S state, long gen) {
         var thinkStart = System.currentTimeMillis();
+        var aborted = new AtomicBoolean(false); // 本次思考是否被中途取消
         Object action = null;
         Throwable error = null;
         try {
-            if (!disposed && !paused) {
-                action = ai.chooseMove(state);
+            // 对局已被重置/停止时,思考线程要尽快收手,别白算完再砸到新局面上
+            if (!disposed && !paused && gen == generation) {
+                action = ai.chooseMove(state, new AiCancel() {
+                    @Override
+                    public boolean isCancelled() {
+                        // 世代号变了或已销毁:让 AI 立刻放弃
+                        // 页面只是暂时不可见时不算作废,算完的结果在回调里再判断
+                        if (disposed || gen != generation) {
+                            aborted.set(true);
+                            return true;
+                        }
+                        return false;
+                    }
+                });
             }
         } catch (Throwable e) {
             error = e;
@@ -149,6 +184,8 @@ public class AiMatchController<S, A> {
         var delay = mode == AiMatchMode.AI_VS_AI
             ? Math.max(0, minThinkMillis - waited) : 0;
         post(() -> {
+            // 世代号变了说明这一手已经过期(重置/停止/重开),直接丢弃
+            if (gen != generation) return;
             thinking.set(false);
             if (disposed || paused) return;
             if (failure != null) {
@@ -157,6 +194,8 @@ public class AiMatchController<S, A> {
                 if (listener != null) listener.onError(failure);
                 return;
             }
+            // 被中途取消的思考不算"无着可走",不能把整场比对停掉
+            if (aborted.get()) return;
             if (result == null || game.isFinished()) {
                 stop();
                 return;

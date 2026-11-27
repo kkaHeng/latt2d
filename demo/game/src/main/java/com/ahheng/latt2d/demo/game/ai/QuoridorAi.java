@@ -1,5 +1,6 @@
 package com.ahheng.latt2d.demo.game.ai;
 
+import com.ahheng.latt2d.demo.ai.AiCancel;
 import com.ahheng.latt2d.demo.ai.GameAi;
 
 import java.util.ArrayList;
@@ -108,7 +109,13 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
 
     @Override
     public Object chooseMove(QuoridorBoard board) {
-        return search(board);
+        return search(board, AiCancel.NONE);
+    }
+
+    // 可取消的思考:对局被重置/停止时立刻收手,返回 null
+    @Override
+    public Object chooseMove(QuoridorBoard board, AiCancel cancel) {
+        return search(board, cancel);
     }
 
     // ===== 着法 =====
@@ -319,21 +326,27 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
     // ===== 搜索 =====
 
     // 迭代加深
-    private QuoridorMove search(QuoridorBoard board) {
+    // cancel 每层都会查一次:对局被重置或停止时立刻放弃思考,返回 null
+    private QuoridorMove search(QuoridorBoard board, AiCancel cancel) {
         var deadline = System.currentTimeMillis() + profile.budget();
         clearTables();
         QuoridorMove best = null;
         for (var depth = 1; depth <= profile.maxDepth(); depth++) {
-            var result = searchRoot(board, depth, deadline);
-            if (result == null) break; // 超时,保留上一层结果
+            if (cancel.isCancelled()) return null;
+            var result = searchRoot(board, depth, deadline, cancel);
+            if (result == null) {
+                if (cancel.isCancelled()) return null;
+                break; // 超时,保留上一层结果
+            }
             best = result;
             if (System.currentTimeMillis() >= deadline) break;
         }
+        if (cancel.isCancelled()) return null;
         if (best == null) {
             var list = generateCandidates(board, player, 0, 0);
             best = list.isEmpty() ? null : list.get(0).move;
         }
-        remember(best);
+        if (best != null) remember(best);
         return best;
     }
 
@@ -343,7 +356,8 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
     // 直接拿它比带宽会把很烂的着法当成同分着法随机挑走 —— 这正是旧版
     // "来回踱步"的根源。所以第一遍只用来找最优着法,第二遍对带宽内的
     // 着法用全窗重搜拿到精确分,再在真正同分的着法里随机挑。
-    private QuoridorMove searchRoot(QuoridorBoard board, int depth, long deadline) {
+    private QuoridorMove searchRoot(QuoridorBoard board, int depth, long deadline,
+                                   AiCancel cancel) {
         var list = generateCandidates(board, player, 0, 0);
         if (list.isEmpty()) return null;
         QuoridorMove bestMove = list.get(0).move;
@@ -352,9 +366,9 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
         var contenders = new ArrayList<QuoridorMove>();
         var contenderScore = new ArrayList<Integer>();
         for (var c : list) {
-            if (System.currentTimeMillis() >= deadline) return null;
+            if (System.currentTimeMillis() >= deadline || cancel.isCancelled()) return null;
             var next = apply(board, c.move, player);
-            var score = -negamax(next, 1 - player, depth - 1, -INF, -alpha, 1, deadline);
+            var score = -negamax(next, 1 - player, depth - 1, -INF, -alpha, 1, deadline, cancel);
             score += repeatAdjust(c.move);
             if (score > bestScore) {
                 bestScore = score;
@@ -373,10 +387,10 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
         var exactBest = -INF;
         for (var i = 0; i < contenders.size(); i++) {
             if (contenderScore.get(i) < bestScore - band) continue;
-            if (System.currentTimeMillis() >= deadline) break;
+            if (System.currentTimeMillis() >= deadline || cancel.isCancelled()) break;
             var mv = contenders.get(i);
             var next = apply(board, mv, player);
-            var score = -negamax(next, 1 - player, depth - 1, -INF, INF, 1, deadline);
+            var score = -negamax(next, 1 - player, depth - 1, -INF, INF, 1, deadline, cancel);
             score += repeatAdjust(mv);
             exactMove.add(mv);
             exactScore.add(score);
@@ -396,7 +410,8 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
     }
 
     // 负极大搜索
-    private int negamax(QuoridorBoard board, int side, int depth, int alpha, int beta, int ply, long deadline) {
+    private int negamax(QuoridorBoard board, int side, int depth, int alpha, int beta, int ply,
+                        long deadline, AiCancel cancel) {
         // 终局
         // 胜负分不带 ply:同一局面可能在不同深度出现,带上 ply 会让置换表串味
         if (board.aRow == 1) return side == 0 ? WIN : -WIN;
@@ -418,7 +433,7 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
             }
         }
         if (depth <= 0 || ply >= MAX_PLY) return evaluate(board, side);
-        if (System.currentTimeMillis() >= deadline) return evaluate(board, side);
+        if (System.currentTimeMillis() >= deadline || cancel.isCancelled()) return evaluate(board, side);
 
         var list = generateCandidates(board, side, ply, ttMv);
         if (list.isEmpty()) return -WIN;
@@ -427,7 +442,7 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
         var bestMv = list.get(0).move;
         for (var c : list) {
             var next = apply(board, c.move, side);
-            var score = -negamax(next, 1 - side, depth - 1, -beta, -alpha, ply + 1, deadline);
+            var score = -negamax(next, 1 - side, depth - 1, -beta, -alpha, ply + 1, deadline, cancel);
             if (score > best) {
                 best = score;
                 bestMv = c.move;

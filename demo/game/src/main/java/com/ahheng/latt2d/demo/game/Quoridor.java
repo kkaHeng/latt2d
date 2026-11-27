@@ -1547,13 +1547,27 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
             if (actions != null) history.addAll(actions);
         }
 
-        // 悔棋:回退最近一步
+        // 悔棋:撤销一个回合,退到"该谁走还是谁走"
+        // 只撤一步会让回合在双方之间来回换,连点悔棋就像在左右拉扯,所以这里
+        // 一直撤到轮回操作方(人机=人类,其余=当前行棋方)为止
         void undo() {
-            var action = history.pollLast();
-            if (action == null) {
+            if (history.isEmpty()) {
                 postText("没有可悔的棋");
                 return;
             }
+            var owner = undoOwner();
+            do {
+                revert(history.pollLast());
+            } while (!history.isEmpty() && currentPlayer != owner);
+            gameOver = false;
+            exitPlacement();
+            refreshTurn();
+            // 局面已经改完,再作废后台那一手;控制器会在新局面上重新思考
+            if (controller != null) controller.cancelThinking();
+        }
+
+        // 回退单个动作
+        private void revert(Action action) {
             if (action.type == Action.TYPE_WALL) {
                 walls.remove(action.wall);
                 var placer = action.player == 0 ? playerA : playerB;
@@ -1564,11 +1578,15 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
                 mover.row = action.fromRow;
             }
             currentPlayer = action.player; // 轮回执行者
-            gameOver = false;
-            exitPlacement();
-            refreshTurn();
         }
 
+    }
+
+    // 悔棋要退回到哪一方:人机以人类为准,双人与机机以当前行棋方为准
+    private int undoOwner() {
+        if (aiA == null && aiB != null) return 0; // 人类执 A
+        if (aiB == null && aiA != null) return 1; // 人类执 B
+        return currentPlayer; // 双人对战 / 机机对决
     }
 
     // ===== 适配器 =====

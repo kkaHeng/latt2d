@@ -18,4 +18,11 @@ public interface GameAi<S> {
     // state:当前局面快照(实现不应修改它)
     Object chooseMove(S state);
 
+    // 可取消的思考:对局被重置/停止时 cancel 会开始返回 true
+    // 长耗时的实现应当周期性检查它并尽快返回(返回 null 表示放弃本次思考)
+    // 默认实现忽略取消信号,适合瞬时完成的 AI
+    default Object chooseMove(S state, AiCancel cancel) {
+        return chooseMove(state);
+    }
+
 }
