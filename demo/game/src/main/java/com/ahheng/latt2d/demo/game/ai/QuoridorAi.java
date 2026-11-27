@@ -30,14 +30,19 @@ import java.util.List;
 public final class QuoridorAi implements GameAi<QuoridorBoard> {
 
     // 档位
-    public record Profile(String name, int maxDepth, long budget, int wallLimit, double rootJitter) {
+    // evalLevel: 0 只看路径差(不懂板子是资源),1 再加剩余板数,2 再加"板子用光"惩罚
+    // wallLimit 限制每层的挡板候选数量:数值越小视野越窄,弱者看不到好板
+    public record Profile(String name, int maxDepth, long budget, int wallLimit,
+                          double rootJitter, int evalLevel) {
     }
 
     private static final Profile[] PROFILES = {
-        new Profile("入门", 2, 300L, 8, 0.5), // 浅层,同分带宽 16(半步进度)
-        new Profile("普通", 4, 800L, 12, 0.25), // 四层,同分带宽 8
-        new Profile("困难", 6, 1500L, 16, 0.0), // 六层,确定性
-        new Profile("宗师", 12, 3500L, 20, 0.0), // 迭代加深到底
+        // 三件套同时拉开差距:深度、视野广度、评估完整度
+        // 只调深度的话,困难与宗师只差一层,体感上分辨不出来(旧版就是这样)
+        new Profile("入门", 2, 300L, 4, 0.5, 0), // 两层 + 窄视野 + 不懂板子价值
+        new Profile("普通", 3, 600L, 8, 0.25, 1), // 三层 + 视野一般 + 会数板子
+        new Profile("困难", 4, 1000L, 14, 0.0, 2), // 四层 + 宽视野 + 完整评估
+        new Profile("宗师", 6, 3000L, 24, 0.0, 2), // 五~六层 + 全量候选
     };
 
     // 评估与排序用的权重
@@ -120,6 +125,26 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
 
     // ===== 着法 =====
 
+    // 挡板生成上下文:同一个节点上复用的东西
+    private static final class WallGenContext {
+
+        int oppBefore; // 下板前对手到目标线的距离
+        int myBefore; // 下板前自己到目标线的距离
+        final long[] seen = new long[128]; // 已生成挡板的去重位图(8x8x2)
+
+        // 该锚点是否已经生成过
+        boolean mark(boolean horizontal, int col, int row) {
+            if (col < 1 || col > 8 || row < 1 || row > 8) return false;
+            var index = ((horizontal ? 1 : 0) * 64) + (col - 1) * 8 + (row - 1);
+            var word = index >>> 6;
+            var mask = 1L << (index & 63);
+            if ((seen[word] & mask) != 0) return false;
+            seen[word] |= mask;
+            return true;
+        }
+
+    }
+
     // 候选着法:着法 + 排序键 + 静态收益(仅排序用)
     private static final class Candidate {
 
@@ -154,18 +179,12 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
         if ((side == 0 ? board.aWalls : board.bWalls) <= 0) return moves;
         for (var col = 1; col <= QuoridorBoard.W; col++) {
             for (var row = 1; row <= QuoridorBoard.H; row++) {
-                if (board.wallLegal(true, col, row)) {
+                for (var horizontal = 0; horizontal < 2; horizontal++) {
+                    if (!board.wallLegal(horizontal == 1, col, row)) continue;
                     var probe = board.copy();
-                    probe.setWall(true, col, row);
+                    probe.setWall(horizontal == 1, col, row);
                     if (probe.distanceOf(0) < 999 && probe.distanceOf(1) < 999) {
-                        moves.add(QuoridorMove.wall(true, col, row));
-                    }
-                }
-                if (board.wallLegal(false, col, row)) {
-                    var probe = board.copy();
-                    probe.setWall(false, col, row);
-                    if (probe.distanceOf(0) < 999 && probe.distanceOf(1) < 999) {
-                        moves.add(QuoridorMove.wall(false, col, row));
+                        moves.add(QuoridorMove.wall(horizontal == 1, col, row));
                     }
                 }
             }
@@ -201,7 +220,12 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
     private List<Candidate> generateCandidates(QuoridorBoard board, int side, int ply, int ttMove) {
         var list = new ArrayList<Candidate>();
         addPawnCandidates(board, side, list);
-        addWallCandidates(board, side, list);
+        // 同一个节点上"下板前"的两个距离是常量,先算一次传给挡板生成
+        // 旧版每个候选都重算一遍(4 次 BFS 里有 2 次纯冗余),生成成本一半是白烧的
+        var ctx = new WallGenContext();
+        ctx.oppBefore = board.distanceOf(1 - side);
+        ctx.myBefore = board.distanceOf(side);
+        addWallCandidates(board, side, list, ctx);
         // 裁剪:挡住对手的挡板优先,剩下的挡板最多留 wallLimit 个
         pruneWalls(list);
         // 排序:置换表 > 杀手 > 历史 + 静态收益
@@ -254,7 +278,8 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
     // 2. 贴着对手棋子(干扰)
     // 3. 贴着自己棋子(支援)
     // 4. 贴着已放的挡板(接墙续墙)
-    private void addWallCandidates(QuoridorBoard board, int side, List<Candidate> out) {
+    private void addWallCandidates(QuoridorBoard board, int side, List<Candidate> out,
+                                   WallGenContext ctx) {
         var wallsLeft = side == 0 ? board.aWalls : board.bWalls;
         if (wallsLeft <= 0) return;
         var oc = side == 0 ? board.bCol : board.aCol;
@@ -274,52 +299,54 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
             if (c1 == c2) {
                 // 竖直一步:横挡封住这一段,可取锚点 c1 或 c1-1
                 var row = Math.min(r1, r2);
-                addWallIfValid(board, out, side, true, c1, row);
-                addWallIfValid(board, out, side, true, c1 - 1, row);
+                addWallIfValid(board, out, ctx, side, true, c1, row);
+                addWallIfValid(board, out, ctx, side, true, c1 - 1, row);
             } else {
                 // 水平一步:竖挡封住这一段
                 var col = Math.min(c1, c2);
-                addWallIfValid(board, out, side, false, col, r1);
-                addWallIfValid(board, out, side, false, col, r1 - 1);
+                addWallIfValid(board, out, ctx, side, false, col, r1);
+                addWallIfValid(board, out, ctx, side, false, col, r1 - 1);
             }
         }
 
         // 2/3. 贴着双方棋子(3x3 邻域,复刻 setWallsBesidePawn)
-        addWallsBesidePawn(board, out, side, oc, or);
-        addWallsBesidePawn(board, out, side, mc, mr);
+        addWallsBesidePawn(board, out, ctx, side, oc, or);
+        addWallsBesidePawn(board, out, ctx, side, mc, mr);
 
         // 4. 贴着已有挡板
         var wallBuf = new int[QuoridorBoard.W * QuoridorBoard.H * 6];
         var wallCount = board.walls(wallBuf);
         for (var i = 0; i < wallCount; i++) {
-            addWallsBesidePawn(board, out, side, wallBuf[i * 3 + 1], wallBuf[i * 3 + 2]);
+            addWallsBesidePawn(board, out, ctx, side, wallBuf[i * 3 + 1], wallBuf[i * 3 + 2]);
         }
     }
 
     // 棋子周围 3x3 邻域内的挡板锚点
-    private static void addWallsBesidePawn(QuoridorBoard board, List<Candidate> out, int side, int col, int row) {
+    private static void addWallsBesidePawn(QuoridorBoard board, List<Candidate> out, WallGenContext ctx,
+                                          int side, int col, int row) {
         for (var dc = -1; dc <= 1; dc++) {
             for (var dr = -1; dr <= 1; dr++) {
                 var c = col + dc;
                 var r = row + dr;
-                addWallIfValid(board, out, side, true, c, r);
-                addWallIfValid(board, out, side, false, c, r);
+                addWallIfValid(board, out, ctx, side, true, c, r);
+                addWallIfValid(board, out, ctx, side, false, c, r);
             }
         }
     }
 
     // 挡板:几何合法 + 双方都还有路,并给出收益(对手绕远多少)
-    private static void addWallIfValid(QuoridorBoard board, List<Candidate> out, int side,
-                                       boolean horizontal, int col, int row) {
+    private static void addWallIfValid(QuoridorBoard board, List<Candidate> out, WallGenContext ctx,
+                                       int side, boolean horizontal, int col, int row) {
+        // 同一块挡板会被"封路/贴棋子/贴挡板"三条线索同时命中,先按位图去重
+        // 实测中局重复率约 50%,不去重等于白搜一半节点
+        if (!ctx.mark(horizontal, col, row)) return;
         if (!board.wallLegal(horizontal, col, row)) return;
-        var oppBefore = board.distanceOf(1 - side);
-        var myBefore = board.distanceOf(side);
         var probe = board.copy();
         probe.setWall(horizontal, col, row);
         var oppAfter = probe.distanceOf(1 - side);
         var myAfter = probe.distanceOf(side);
         if (oppAfter >= 999 || myAfter >= 999) return;
-        var gain = (oppAfter - oppBefore) * 10 - (myAfter - myBefore) * 4;
+        var gain = (oppAfter - ctx.oppBefore) * 10 - (myAfter - ctx.myBefore) * 4;
         out.add(new Candidate(QuoridorMove.wall(horizontal, col, row), gain));
     }
 
@@ -404,9 +431,11 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
         return pool.get((int) (Math.random() * pool.size()) % pool.size());
     }
 
-    // 同分带宽(分值单位):只有比最优着法差不到这么多的着法才参与随机
+    // 同分带宽:rootJitter 表示"允许比最优着法差多少个路径步"(0=只认最优)
+    // 换成绝对值:评估里 1 步路径差就是 DIST_WEIGHT 分,带宽小于它就永远只
+    // 选中唯一最优着法,弱档位等于没有弱化 —— 旧版固定 16 分就是这样失效的
     private int jitterBand() {
-        return (int) (profile.rootJitter() * DIST_WEIGHT);
+        return (int) Math.round(profile.rootJitter() * DIST_WEIGHT);
     }
 
     // 负极大搜索
@@ -476,9 +505,14 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
         if (theirs == 0) return -WIN;
         if (mine >= 999) return -WIN;
         if (theirs >= 999) return WIN;
+        var score = (theirs - mine) * DIST_WEIGHT;
+        // 低档位故意不看板子价值:它会乱用板子、用光之后无板可放,
+        // 这是"弱"最容易被人感知到的表现,比单纯少算一层明显得多
+        if (profile.evalLevel() == 0) return score;
         var mineWalls = side == 0 ? board.aWalls : board.bWalls;
         var theirsWalls = side == 0 ? board.bWalls : board.aWalls;
-        var score = (theirs - mine) * DIST_WEIGHT + (mineWalls - theirsWalls) * WALL_WEIGHT;
+        score += (mineWalls - theirsWalls) * WALL_WEIGHT;
+        if (profile.evalLevel() < 2) return score;
         // 板子是有限资源:用光之后就没有封路手段了,哪怕领先也要扣一笔
         if (mineWalls == 0 && theirsWalls > 0) score -= NO_WALL_PENALTY;
         if (theirsWalls == 0 && mineWalls > 0) score += NO_WALL_PENALTY;

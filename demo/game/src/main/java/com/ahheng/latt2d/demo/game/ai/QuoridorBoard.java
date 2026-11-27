@@ -120,34 +120,53 @@ public final class QuoridorBoard {
     }
 
     // 到目标行的最短路径长度(不可达返回 999)
+    // 热点函数:搜索里每个候选挡板都要问 2 次,所以用定长缓冲复用(ThreadLocal),
+    // 避免每次分配 boolean[11][11] + 两个 int[162]
+    private static final int VIS_SIZE = (W + 2) * (H + 2); // 访问标记区大小
+    private static final int BFS_STRIDE = W + 2; // 访问标记的行跨度
+
+    private static final int STAMP_INDEX = (W + 2) * (H + 2); // 缓冲区里存当前代号的格子
+
+    private static final ThreadLocal<int[]> BFS_BUFFER = new ThreadLocal<int[]>() {
+        @Override
+        protected int[] initialValue() {
+            return new int[STAMP_INDEX + 1 + W * H * 5];
+        }
+    };
+
     public int distance(int col, int row, int goalRow) {
         if (row == goalRow) return 0;
-        var visited = new boolean[W + 2][H + 2];
-        var queue = new int[W * H * 2];
-        var dist = new int[W * H * 2];
+        var buf = BFS_BUFFER.get();
+        // 用代号代替清零:访问标记里存"第几代访问过",代号变一代就等于整片清空,
+        // 省掉每次都 fill 121 个格子的开销
+        var stamp = buf[STAMP_INDEX] + 1;
+        buf[STAMP_INDEX] = stamp;
+        var visOffset = 0; // 访问标记(存代号)
+        var queueOffset = STAMP_INDEX + 1; // 队列:col,row,dist 三元组
+        var stride = BFS_STRIDE;
         var head = 0;
         var tail = 0;
-        queue[tail] = col;
-        queue[tail + 1] = row;
-        dist[tail / 2] = 0;
-        tail += 2;
-        visited[col][row] = true;
+        buf[queueOffset] = col;
+        buf[queueOffset + 1] = row;
+        buf[queueOffset + 2] = 0;
+        tail += 3;
+        buf[visOffset + col * stride + row] = stamp;
         while (head < tail) {
-            var c = queue[head];
-            var r = queue[head + 1];
-            var d = dist[head / 2];
-            head += 2;
+            var c = buf[queueOffset + head];
+            var r = buf[queueOffset + head + 1];
+            var d = buf[queueOffset + head + 2];
+            head += 3;
             for (var dir = 0; dir < 4; dir++) {
                 if (blocked(c, r, dir)) continue;
                 var nc = c + dx(dir);
                 var nr = r + dy(dir);
-                if (!onBoard(nc, nr) || visited[nc][nr]) continue;
+                if (!onBoard(nc, nr) || buf[visOffset + nc * stride + nr] == stamp) continue;
                 if (nr == goalRow) return d + 1;
-                visited[nc][nr] = true;
-                queue[tail] = nc;
-                queue[tail + 1] = nr;
-                dist[tail / 2] = d + 1;
-                tail += 2;
+                buf[visOffset + nc * stride + nr] = stamp;
+                buf[queueOffset + tail] = nc;
+                buf[queueOffset + tail + 1] = nr;
+                buf[queueOffset + tail + 2] = d + 1;
+                tail += 3;
             }
         }
         return 999;
