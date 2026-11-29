@@ -19,8 +19,8 @@ public class LattSizeManager extends BaseService implements SizeManager {
     private IntIntMap measuredHeights; // 测量行高表
     private int defaultWidth; // 默认列宽
     private int defaultHeight; // 默认行高
-
-    private int measureMode = LayoutEngine.MEASURE_MODE_NONE; // 测量模式
+    private boolean measureWidthEnabled = true; // 是否允许测量列宽
+    private boolean measureHeightEnabled = true; // 是否允许测量行高
 
     public LattSizeManager() {
         userWidths = new IntIntHash();
@@ -54,17 +54,6 @@ public class LattSizeManager extends BaseService implements SizeManager {
     @Override
     public int getDefaultHeight() {
         return defaultHeight;
-    }
-
-    @Override
-    public void setMeasureMode(int mode) {
-        measureMode = mode;
-    }
-
-    // 获取测量模式
-    @Override
-    public int getMeasureMode() {
-        return measureMode;
     }
 
     @Override
@@ -179,7 +168,6 @@ public class LattSizeManager extends BaseService implements SizeManager {
         }
     }
 
-    // 删除用户宽度记录(回退测量/默认值)
     @Override
     public void deleteUserWidth(int col, int gravity) {
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
@@ -195,7 +183,6 @@ public class LattSizeManager extends BaseService implements SizeManager {
         applyWidthChange(col, oldWidth, getColWidth(col), gravity);
     }
 
-    // 删除用户高度记录(回退测量/默认值)
     @Override
     public void deleteUserHeight(int row, int gravity) {
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
@@ -211,11 +198,8 @@ public class LattSizeManager extends BaseService implements SizeManager {
         applyHeightChange(row, oldHeight, getRowHeight(row), gravity);
     }
 
-    // 使指定列的测量记录失效并重新探测(需在布局事务内调用)
-    // 自建重建不会触发引擎的探测通知，这里直接调用 preCol 复刻流程，宽度变化时补偿位移
     @Override
     public void invalidateColMeasure(int col) {
-        if (measureMode != LayoutEngine.MEASURE_MODE_WIDTH) return;
         if (!measuredWidths.has(col)) return;
         int oldWidth = getColWidth(col);
         measuredWidths.remove(col);
@@ -223,7 +207,9 @@ public class LattSizeManager extends BaseService implements SizeManager {
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
         if (le == null || adp == null) return;
         LayoutModel model = le.getLayoutModel();
-        if (adp.containsCol(col)) withService(HolderManager.KEY, hm -> hm.preCol(col, model.rowStart, model.rowEnd));
+        if (canMeasureWidth(col) && adp.containsCol(col)) {
+            withService(HolderManager.KEY, hm -> hm.measureCol(col, model.rowStart, model.rowEnd));
+        }
         int newWidth = getColWidth(col);
         if (newWidth != oldWidth) {
             // 宽度变化只影响右侧,偏移不动
@@ -231,11 +217,8 @@ public class LattSizeManager extends BaseService implements SizeManager {
         }
     }
 
-    // 使指定行的测量记录失效并重新探测(需在布局事务内调用)
-    // 自建重建不会触发引擎的探测通知，这里直接调用 preRow 复刻流程，高度变化时补偿位移
     @Override
     public void invalidateRowMeasure(int row) {
-        if (measureMode != LayoutEngine.MEASURE_MODE_HEIGHT) return;
         if (!measuredHeights.has(row)) return;
         int oldHeight = getRowHeight(row);
         measuredHeights.remove(row);
@@ -243,7 +226,9 @@ public class LattSizeManager extends BaseService implements SizeManager {
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
         if (le == null || adp == null) return;
         LayoutModel model = le.getLayoutModel();
-        if (adp.containsRow(row)) withService(HolderManager.KEY, hm -> hm.preRow(row, model.colStart, model.colEnd));
+        if (canMeasureHeight(row) && adp.containsRow(row)) {
+            withService(HolderManager.KEY, hm -> hm.measureRow(row, model.colStart, model.colEnd));
+        }
         int newHeight = getRowHeight(row);
         if (newHeight != oldHeight) {
             // 高度变化只影响下侧,偏移不动
@@ -251,23 +236,27 @@ public class LattSizeManager extends BaseService implements SizeManager {
         }
     }
 
-    // 使全部测量记录失效
     @Override
-    public void clearMeasured() {
+    public void clearMeasuredDimens() {
         measuredWidths.clear();
         measuredHeights.clear();
     }
 
-    // 清除指定列的列宽测量结果(不立即重新测量)
     @Override
-    public void clearMeasuredWidth(int col) {
+    public void deleteColMeasure(int col) {
+        if (!measuredWidths.has(col)) return;
+        int oldWidth = getColWidth(col);
         measuredWidths.remove(col);
+        // 尺寸变了要重绑单元格，走和设置用户尺寸同一条补偿路径
+        applyWidthChange(col, oldWidth, getColWidth(col), LayoutEngine.DIMEN_GRAVITY_START);
     }
 
-    // 清除指定行的行高测量结果(不立即重新测量)
     @Override
-    public void clearMeasuredHeight(int row) {
+    public void deleteRowMeasure(int row) {
+        if (!measuredHeights.has(row)) return;
+        int oldHeight = getRowHeight(row);
         measuredHeights.remove(row);
+        applyHeightChange(row, oldHeight, getRowHeight(row), LayoutEngine.DIMEN_GRAVITY_START);
     }
 
     // 替换用户列宽表(数据迁移到新容器)
@@ -329,42 +318,70 @@ public class LattSizeManager extends BaseService implements SizeManager {
     }
 
     @Override
-    public void updateMeasuredWidth(int col, int width) {
-        int oldWidth = 0;
-        if (measuredWidths.has(col)) {
-            oldWidth = measuredWidths.get(col);
-        }
-        measuredWidths.put(col, Math.max(oldWidth, width));
+    public void updateMeasuredWidth(int col, int width, boolean reflow) {
+        if (!canMeasureWidth(col)) return;
+        int oldWidth = getColWidth(col);
+        int newWidth = Math.max(measuredWidths.get(col), width);
+        if (newWidth == measuredWidths.get(col) && measuredWidths.has(col)) return;
+        measuredWidths.put(col, newWidth);
+        if (!reflow) return; // 只写表，视窗不动
+        applyWidthChange(col, oldWidth, getColWidth(col), LayoutEngine.DIMEN_GRAVITY_START);
     }
 
     @Override
-    public void updateMeasuredHeight(int row, int height) {
-        int oldHeight = 0;
-        if (measuredHeights.has(row)) {
-            oldHeight = measuredHeights.get(row);
-        }
-        measuredHeights.put(row, Math.max(oldHeight, height));
+    public void updateMeasuredHeight(int row, int height, boolean reflow) {
+        if (!canMeasureHeight(row)) return;
+        int oldHeight = getRowHeight(row);
+        int newHeight = Math.max(measuredHeights.get(row), height);
+        if (newHeight == measuredHeights.get(row) && measuredHeights.has(row)) return;
+        measuredHeights.put(row, newHeight);
+        if (!reflow) return; // 只写表，视窗不动
+        applyHeightChange(row, oldHeight, getRowHeight(row), LayoutEngine.DIMEN_GRAVITY_START);
     }
 
     @Override
-    public int getColMeasureMode(int col) {
-        if (measureMode == LayoutEngine.MEASURE_MODE_WIDTH && userWidths.has(col)) {
-            return LayoutEngine.MEASURE_MODE_NONE;
-        }
-        return measureMode;
+    public boolean canMeasureWidth(int col) {
+        return measureWidthEnabled && !userWidths.has(col);
     }
 
     @Override
-    public int getRowMeasureMode(int row) {
-        if (measureMode == LayoutEngine.MEASURE_MODE_HEIGHT && userHeights.has(row)) {
-            return LayoutEngine.MEASURE_MODE_NONE;
-        }
-        return measureMode;
+    public boolean canMeasureHeight(int row) {
+        return measureHeightEnabled && !userHeights.has(row);
+    }
+
+    @Override
+    public void setMeasureWidthEnabled(boolean enabled) {
+        measureWidthEnabled = enabled;
+    }
+
+    @Override
+    public void setMeasureHeightEnabled(boolean enabled) {
+        measureHeightEnabled = enabled;
+    }
+
+    @Override
+    public boolean isMeasureWidthEnabled() {
+        return measureWidthEnabled;
+    }
+
+    @Override
+    public boolean isMeasureHeightEnabled() {
+        return measureHeightEnabled;
+    }
+
+    @Override
+    public boolean hasMeasuredWidth(int col) {
+        return measuredWidths.size() > 0 && measuredWidths.has(col);
+    }
+
+    @Override
+    public boolean hasMeasuredHeight(int row) {
+        return measuredHeights.size() > 0 && measuredHeights.has(row);
     }
 
     @Override
     public void clear() {
-        // 所有表清掉清掉清掉清掉~还有这个！
+        // 所有表全部清掉清掉清掉清掉~还有这个！
         userWidths.clear();
         userHeights.clear();
         measuredWidths.clear();

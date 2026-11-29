@@ -8,10 +8,10 @@ public interface SizeManager extends Service {
 
     Key<SizeManager> KEY = Key.of("size.manager", SizeManager.class);
 
-    // 获取列宽
+    // 获取列宽(用户表＞测量表＞默认值，不受测量开关影响)
     int getColWidth(int col);
 
-    // 获取行高
+    // 获取行高(用户表＞测量表＞默认值，不受测量开关影响)
     int getRowHeight(int row);
 
     // 获取默认列宽
@@ -19,12 +19,6 @@ public interface SizeManager extends Service {
 
     // 获取默认行高
     int getDefaultHeight();
-
-    // 设置测量模式
-    void setMeasureMode(int mode);
-
-    // 获取测量模式
-    int getMeasureMode();
 
     // 设置用户宽度
     void setUserWidth(int col, int width, int gravity);
@@ -44,26 +38,50 @@ public interface SizeManager extends Service {
     // 设置默认高度
     void setDefaultHeight(int height);
 
-    // 更新测量宽度
-    void updateMeasuredWidth(int col, int width);
+    // 更新测量宽度(reflow 为 true 时整列重绑并补偿位移)
+    void updateMeasuredWidth(int col, int width, boolean reflow);
 
-    // 更新测量高度
-    void updateMeasuredHeight(int row, int height);
+    // 更新测量高度(reflow 为 true 时整行重绑并补偿位移)
+    void updateMeasuredHeight(int row, int height, boolean reflow);
 
-    // 使指定列的测量记录失效并重新探测(需在布局事务内调用)
+    // 使指定列的测量记录失效并重新探测
     void invalidateColMeasure(int col);
 
-    // 使指定行的测量记录失效并重新探测(需在布局事务内调用)
+    // 使指定行的测量记录失效并重新探测
     void invalidateRowMeasure(int row);
 
-    // 使全部测量记录失效
-    void clearMeasured();
+    // 删除指定列的测量记录并刷新
+    void deleteColMeasure(int col);
 
-    // 获取列的测量模式
-    int getColMeasureMode(int col);
+    // 删除指定行的测量记录并刷新
+    void deleteRowMeasure(int row);
 
-    // 获取行的测量模式
-    int getRowMeasureMode(int row);
+    // 删除全部测量记录
+    void clearMeasuredDimens();
+
+    // 是否可测量宽度
+    boolean canMeasureWidth(int col);
+
+    // 是否可测量高度
+    boolean canMeasureHeight(int row);
+
+    // 设置启用测量宽度
+    void setMeasureWidthEnabled(boolean enabled);
+
+    // 设置启用测量高度
+    void setMeasureHeightEnabled(boolean enabled);
+
+    // 检查启用测量宽度
+    boolean isMeasureWidthEnabled();
+
+    // 检查启用测量高度
+    boolean isMeasureHeightEnabled();
+
+    // 检查是否包含测量宽度
+    boolean hasMeasuredWidth(int col);
+
+    // 检查是否包含测量高度
+    boolean hasMeasuredHeight(int row);
 
     // 替换用户列宽表(数据迁移到新容器)
     void setUserWidths(IntIntMap map);
@@ -79,11 +97,5 @@ public interface SizeManager extends Service {
 
     // 清空一切
     void clear();
-
-    // 清除列宽测量结果(不立即重新测量)
-    void clearMeasuredWidth(int col);
-
-    // 清除行高测量结果(不立即重新测量)
-    void clearMeasuredHeight(int row);
 
 }

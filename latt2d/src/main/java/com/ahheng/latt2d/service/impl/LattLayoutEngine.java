@@ -6,7 +6,6 @@ import com.ahheng.latt2d.service.LayoutEngine;
 // 《天方》布局引擎
 // 远眺万里，天地无垠。屹立如山，移步轻盈。
 // offset 的取值范围：(-起始锚点尺寸, 0]
-// horizontal()、vertical() 展示逻辑思维；diff() 展示想象力
 public class LattLayoutEngine implements LayoutEngine {
 
     // 原始布局模型，不准在外部修改哈！
@@ -24,9 +23,7 @@ public class LattLayoutEngine implements LayoutEngine {
     // 通过实现这个接口，你可以以任何你想要的方式渲染
     private final PlatformInterface platformInterface;
 
-    // 测量模式
-    // 两条轴的测量都依赖对方提供确定的范围，循环依赖、悖论，因此依靠测量模式隔离
-    private int measureMode = MEASURE_MODE_NONE;
+    // 视窗尺寸
     private int windowWidth;
     private int windowHeight;
 
@@ -63,201 +60,25 @@ public class LattLayoutEngine implements LayoutEngine {
             // 视窗不合法或没走 seek 冷启动，拒了
             return false;
         }
-        // 记录旧锚点
-        int lastColStart = original.colStart;
-        int lastRowStart = original.rowStart;
-        int lastColEnd = original.colEnd;
-        int lastRowEnd = original.rowEnd;
-        if (measureMode == MEASURE_MODE_WIDTH) {
-            // 先确定垂直范围(基于默认值)
-            vertical(dy);
-            if (isBottomBlank()) vertical(0);
-            horizontal(dx);
-            if (isRightBlank()) horizontal(0);
-        } else {
-            // 先确定水平范围(基于默认值)
-            horizontal(dx);
-            if (isRightBlank()) horizontal(0);
-            vertical(dy);
-            if (isBottomBlank()) vertical(0);
-        }
-        commitDiff(lastColStart, lastRowStart, lastColEnd, lastRowEnd);
-        return true;
-    }
+        original.offsetX += dx;
+        original.offsetY += dy;
 
-    // 提交锚点，比对视窗
-    private void commitDiff(int lastColStart, int lastRowStart, int lastColEnd, int lastRowEnd) {
-        int colStart = original.colStart;
-        int rowStart = original.rowStart;
-        int colEnd = original.colEnd;
-        int rowEnd = original.rowEnd;
-        // 通知视窗计算完毕
-        platformInterface.onPreDiff(colStart, rowStart, colEnd, rowEnd);
+        // 你一次，我一次，再来一次又一次~
+        boolean nextLoop = true;
+        boolean nextHol = true;
+        boolean nextVel = true;
+        while (nextLoop) {
+            if (nextHol) {
+                nextLoop = nextHol = horizontal(leftBound, rightBound);
+            } else {
+                nextLoop = false;
+            }
+            if (nextVel) {
+                nextLoop |= nextVel = vertical(topBound, bottomBound);
+            }
+        }
         original.copyTo(output);
-        if (lastColStart != colStart || lastRowStart != rowStart
-            || lastColEnd != colEnd || lastRowEnd != rowEnd) {
-            // 视窗锚点发生变化，批量处理进出
-            diff(lastColStart, lastRowStart, lastColEnd, lastRowEnd, colStart, rowStart, colEnd, rowEnd);
-        }
-        // 通知本次同步完毕
-        platformInterface.onPostDiff(output);
-    }
-
-    // # 规则推导
-    // 1. offset 不能大于 0，不能小于 -起始锚点尺寸。
-    // 2. offset 大于 0 时，起始锚点自减。
-    // 3. offset 小于 -起始锚点尺寸 时，起始锚点自增。
-    // 4. content 扣掉 offset 的绝对值后小于视窗尺寸时，结尾锚点自增。
-    // 5. content 扣掉 offset 和结尾锚点尺寸的绝对值后大于视窗尺寸时，结尾锚点自减。
-    // 6. 起始锚点已经在数据左边界时，如果 offset 仍然大于 0，重置为 0。
-    // 7. 结尾锚点已经在数据右边界时，如果内容尺寸扣掉 offset 的绝对值后仍然小于视窗尺寸，将内容贴边视窗结尾边，并且由规则2与规则6消化。
-
-    // 横向同步到 (-单元格宽度, 0]
-    @Override
-    public void horizontal(float dx) {
-        float offsetX = original.offsetX + dx;
-        int contentWidth = original.contentWidth;
-        int colStart = original.colStart;
-        int colEnd = original.colEnd;
-        int leftBound = boundaryInterface.getLeftBound();
-        int rightBound = boundaryInterface.getRightBound();
-
-        // 起始锚点
-        if (isRightBlank()) {
-            // 右侧有空白，尝试右对齐，伪造用户向右拖事件
-            // 在日常滚动中，通过这种方式避免右边出现空白，继续往左边拖动不会发生变化
-            // 在 seek 中，如果距离数据右边界太近，会触发下面的循环补充左边
-            offsetX = windowWidth - contentWidth;
-        }
-        while (offsetX > 0 && colStart > leftBound) {
-            // 用户向右拖，内容向右边滚动，锚点左移
-            // 左侧单元格进入
-            colStart--;
-            if (measureMode == MEASURE_MODE_WIDTH) platformInterface.preCol(colStart, original.rowStart, original.rowEnd);
-            int width = platformInterface.getColWidth(colStart);
-            offsetX -= width;
-            contentWidth += width;
-        }
-        int startWidth = platformInterface.getColWidth(colStart);
-        while (offsetX <= -startWidth && colStart < rightBound) {
-            // 用户向左拖，内容向左边滚动，锚点右移
-            // 左侧单元格离开
-            offsetX += startWidth;
-            contentWidth -= startWidth;
-            colStart++;
-            if (colStart > colEnd) {
-                // 视窗内的列自然无需重复加载，越过了旧结尾锚点意味着离开了当前视窗
-                // 是新列，需要预加载
-                if (measureMode == MEASURE_MODE_WIDTH) platformInterface.preCol(colStart, original.rowStart, original.rowEnd);
-            }
-            startWidth = platformInterface.getColWidth(colStart);
-        }
-        if (colStart > colEnd) {
-            // 起点锚点越过结尾锚点了
-            // 让结尾锚点跳过前面的循环直接跟上，然后扩展直至填满视窗或抵达数据边界
-            colEnd = colStart;
-            contentWidth = startWidth;
-        }
-        if (offsetX > 0 && colStart == leftBound) {
-            // 左边存在空白，内容无法填满窗口，强制对齐左边缘
-            // 继续往右边拖动不会发生变化
-            offsetX = 0;
-        }
-
-        // 结尾锚点
-        while (contentWidth + offsetX < windowWidth && colEnd < rightBound) {
-            // 内容填不满窗口，扩展锚点
-            // 右侧单元格进入
-            colEnd++;
-            if (measureMode == MEASURE_MODE_WIDTH) platformInterface.preCol(colEnd, original.rowStart, original.rowEnd);
-            contentWidth += platformInterface.getColWidth(colEnd);
-        }
-        int endWidth = platformInterface.getColWidth(colEnd);
-        while (contentWidth + offsetX - endWidth >= windowWidth && colEnd > colStart) {
-            // 内容过度超出窗口，收缩锚点
-            // 右侧单元格离开
-            contentWidth -= endWidth;
-            colEnd--;
-            endWidth = platformInterface.getColWidth(colEnd);
-        }
-        output.offsetX = original.offsetX = offsetX;
-        original.contentWidth = contentWidth;
-        original.colStart = colStart;
-        original.colEnd = colEnd;
-    }
-
-    // 纵向同步到 (-单元格高度, 0]
-    @Override
-    public void vertical(float dy) {
-        float offsetY = original.offsetY + dy;
-        int contentHeight = original.contentHeight;
-        int rowStart = original.rowStart;
-        int rowEnd = original.rowEnd;
-        int topBound = boundaryInterface.getTopBound();
-        int bottomBound = boundaryInterface.getBottomBound();
-
-        // 起始锚点
-        if (isBottomBlank()) {
-            // 下侧有空白，尝试下对齐，伪造用户向下拖事件
-            // 在日常滚动中，通过这种方式避免下边出现空白，继续往上边拖动不会发生变化
-            // 在 seek 中，如果距离数据下边界太近，会触发下面的循环补充上边
-            offsetY = windowHeight - contentHeight;
-        }
-        while (offsetY > 0 && rowStart > topBound) {
-            // 用户向下拖，内容向下滚动，锚点上移
-            // 上方单元格进入
-            rowStart--;
-            if (measureMode == MEASURE_MODE_HEIGHT) platformInterface.preRow(rowStart, original.colStart, original.colEnd);
-            int height = platformInterface.getRowHeight(rowStart);
-            offsetY -= height;
-            contentHeight += height;
-        }
-        int startHeight = platformInterface.getRowHeight(rowStart);
-        while (offsetY <= -startHeight && rowStart < bottomBound) {
-            // 用户向上拖，内容向上滚动，锚点下移
-            // 上方单元格离开
-            offsetY += startHeight;
-            contentHeight -= startHeight;
-            rowStart++;
-            if (rowStart > rowEnd) {
-                // 视窗内的行自然无需重复加载，越过了旧结尾锚点意味着离开了当前视窗
-                // 是新行，需要预加载
-                if (measureMode == MEASURE_MODE_HEIGHT) platformInterface.preRow(rowStart, original.colStart, original.colEnd);
-            }
-            startHeight = platformInterface.getRowHeight(rowStart);
-        }
-        if (rowStart > rowEnd) {
-            // 起点锚点越过结尾锚点了
-            // 让结尾锚点跳过前面的循环直接跟上，然后扩展直至填满视窗或抵达数据边界
-            rowEnd = rowStart;
-            contentHeight = startHeight;
-        }
-        if (offsetY > 0 && rowStart == topBound) {
-            // 上边存在空白，内容无法填满窗口，强制对齐上边缘
-            // 继续往下边拖动不会发生变化
-            offsetY = 0;
-        }
-
-        // 结尾锚点
-        while (contentHeight + offsetY < windowHeight && rowEnd < bottomBound) {
-            // 内容填不满窗口，扩展锚点
-            // 下方单元格进入
-            rowEnd++;
-            if (measureMode == MEASURE_MODE_HEIGHT) platformInterface.preRow(rowEnd, original.colStart, original.colEnd);
-            contentHeight += platformInterface.getRowHeight(rowEnd);
-        }
-        int endHeight = platformInterface.getRowHeight(rowEnd);
-        while (contentHeight + offsetY - endHeight >= windowHeight && rowEnd > rowStart) {
-            // 内容过度超出窗口，收缩锚点
-            // 下方单元格离开
-            contentHeight -= endHeight;
-            rowEnd--;
-            endHeight = platformInterface.getRowHeight(rowEnd);
-        }
-        output.offsetY = original.offsetY = offsetY;
-        original.contentHeight = contentHeight;
-        original.rowStart = rowStart;
-        original.rowEnd = rowEnd;
+        return true;
     }
 
     // 定义原点(距离无关跳转)
@@ -278,10 +99,23 @@ public class LattLayoutEngine implements LayoutEngine {
             // 视窗不存在，拒了
             return false;
         }
-        // 强制卸载旧视窗
-        if (original.colStart <= original.colEnd && original.rowStart <= original.rowEnd) {
-            exitRange(original.colStart, original.rowStart, original.colEnd, original.rowEnd);
+        // 卸载旧视窗
+        if (original.colStart <= original.colEnd &&
+            original.rowStart <= original.rowEnd) {
+            int hol = original.colStart;
+            while (hol <= original.colEnd) {
+                int vel = original.rowStart;
+                while (vel <= original.rowEnd) {
+                    // 离职
+                    platformInterface.exit(hol, vel);
+                    if (vel == original.rowEnd) break;
+                    vel++;
+                }
+                if (hol == original.colEnd) break;
+                hol++;
+            }
         }
+
         // 加载起始锚点
         original.colStart = col;
         original.rowStart = row;
@@ -289,41 +123,178 @@ public class LattLayoutEngine implements LayoutEngine {
         original.rowEnd = row;
         original.offsetX = 0;
         original.offsetY = 0;
-        // 自动伸缩
-        if (measureMode == MEASURE_MODE_WIDTH) {
-            // 先确定垂直范围(基于默认值)
-            original.contentHeight = platformInterface.getRowHeight(row);
-            vertical(dy);
-            if (isBottomBlank()) vertical(0);
-            platformInterface.preCol(col, original.rowStart, original.rowEnd);
-            original.contentWidth = platformInterface.getColWidth(col);
-            horizontal(dx);
-            if (isRightBlank()) horizontal(0);
-        } else if (measureMode == MEASURE_MODE_HEIGHT) {
-            // 先确定水平范围(基于默认值)
-            original.contentWidth = platformInterface.getColWidth(col);
-            horizontal(dx);
-            if (isRightBlank()) horizontal(0);
-            platformInterface.preRow(row, original.colStart, original.colEnd);
-            original.contentHeight = platformInterface.getRowHeight(row);
-            vertical(dy);
-            if (isBottomBlank()) vertical(0);
-        } else {
-            // 按常识顺序
-            original.contentWidth = platformInterface.getColWidth(col);
-            original.contentHeight = platformInterface.getRowHeight(row);
-            horizontal(dx);
-            if (isRightBlank()) horizontal(0); // 补刀，避免起始锚点位于数据边界右边界附近时产生不完整的窗口
-            vertical(dy);
-            if (isBottomBlank()) vertical(0); // 补刀
+        platformInterface.enter(col, row);
+        original.contentWidth = platformInterface.getColWidth(col);
+        original.contentHeight = platformInterface.getRowHeight(row);
+        return sync(dx, dy);
+    }
+
+    // 同步过程
+
+    // 单次水平迭代
+    private boolean horizontal(int leftBound, int rightBound) {
+        boolean nextLoop = false; // 是否需要下次循环？正常迭代或补刀
+
+        // # 起始锚点
+        if (isRightBlank()) {
+            // # 右侧空气墙
+            // 右侧有空白，尝试右对齐，伪造用户向右拖事件
+            // 在日常滚动中，通过这种方式避免右边出现空白，继续往左边拖动不会发生变化
+            // 在 seek 中，如果距离数据右边界太近，会触发下面的左侧扩展分支补充左边。或者被左侧空气墙重置
+            original.offsetX = windowWidth - original.contentWidth;
         }
-        // 预处理新视窗
-        platformInterface.onPreDiff(original.colStart, original.rowStart, original.colEnd, original.rowEnd);
-        original.copyTo(output); // 强制同步模型
-        // 加载新视窗
-        enterRange(original.colStart, original.rowStart, original.colEnd, original.rowEnd);
-        platformInterface.onPostDiff(output);
-        return true;
+        // 左侧扩展
+        if (original.offsetX > 0 && original.colStart > leftBound) {
+            // 用户向右拖，内容向右边滚动，锚点左移
+            // 左侧单元格进入
+            original.colStart--;
+            platformInterface.enterCol(original.colStart, original.rowStart, original.rowEnd);
+            int width = platformInterface.getColWidth(original.colStart);
+            original.offsetX -= width;
+            original.contentWidth += width;
+            nextLoop = true;
+        }
+        // 左侧收缩
+        int startWidth = platformInterface.getColWidth(original.colStart);
+        if (original.offsetX <= -startWidth && original.colStart < rightBound) {
+            // 用户向左拖，内容向左边滚动，锚点右移
+            // 左侧单元格离开
+            original.offsetX += startWidth;
+            original.contentWidth -= startWidth;
+            platformInterface.exitCol(original.colStart, original.rowStart, original.rowEnd);
+            original.colStart++;
+            if (original.colStart > original.colEnd) {
+                // 视窗内的列自然无需重复加载，越过了旧结尾锚点意味着离开了当前视窗
+                // 是新列，需要加载
+                platformInterface.enterCol(original.colStart, original.rowStart, original.rowEnd);
+            }
+            startWidth = platformInterface.getColWidth(original.colStart);
+            nextLoop = true;
+        }
+        // # 左侧空气墙
+        if (original.offsetX > 0 && original.colStart == leftBound) {
+            // 左边存在空白，内容无法填满窗口，强制对齐左边缘
+            // 继续往右边拖动不会发生变化
+            original.offsetX = 0;
+        }
+
+        // # 结尾锚点
+        if (original.colStart > original.colEnd) {
+            // 起点锚点越过结尾锚点了
+            // 让结尾锚点跳过前面的循环直接跟上，然后扩展直至填满视窗或抵达数据边界
+            original.colEnd = original.colStart;
+            original.contentWidth = startWidth;
+        }
+        // # 右侧扩展
+        if (original.contentWidth + original.offsetX < windowWidth && original.colEnd < rightBound) {
+            // 内容填不满窗口，扩展锚点
+            // 右侧单元格进入
+            original.colEnd++;
+            platformInterface.enterCol(original.colEnd, original.rowStart, original.rowEnd);
+            original.contentWidth += platformInterface.getColWidth(original.colEnd);
+            nextLoop = true;
+        }
+        // # 右侧收缩
+        int endWidth = platformInterface.getColWidth(original.colEnd);
+        if (original.contentWidth + original.offsetX - endWidth >= windowWidth && original.colEnd > original.colStart) {
+            // 内容过度超出窗口，收缩锚点
+            // 右侧单元格离开
+            original.contentWidth -= endWidth;
+            platformInterface.exitCol(original.colEnd, original.rowStart, original.rowEnd);
+            original.colEnd--;
+            endWidth = platformInterface.getColWidth(original.colEnd);
+            nextLoop = true;
+        }
+    	return nextLoop;
+    }
+
+    // 单次垂直迭代
+    private boolean vertical(int topBound, int bottomBound) {
+        boolean nextLoop = false; // 是否需要下次循环？正常迭代或补刀
+
+        // # 起始锚点
+        if (isBottomBlank()) {
+            // # 底部空气墙
+            // 底部有空白，尝试下对齐，伪造用户向下拖事件
+            // 在日常滚动中，通过这种方式避免下边出现空白，继续往上边拖动不会发生变化
+            // 在 seek 中，如果距离数据下边界太近，会触发下面的上侧扩展分支补充上边。或者被上侧空气墙重置
+            original.offsetY = windowHeight - original.contentHeight;
+        }
+        // 上侧扩展
+        if (original.offsetY > 0 && original.rowStart > topBound) {
+            // 用户向下拖，内容向下滚动，锚点上移
+            // 上侧单元格进入
+            original.rowStart--;
+            platformInterface.enterRow(original.rowStart, original.colStart, original.colEnd);
+            int height = platformInterface.getRowHeight(original.rowStart);
+            original.offsetY -= height;
+            original.contentHeight += height;
+            nextLoop = true;
+        }
+        // 上侧收缩
+        int startHeight = platformInterface.getRowHeight(original.rowStart);
+        if (original.offsetY <= -startHeight && original.rowStart < bottomBound) {
+            // 用户向上拖，内容向上滚动，锚点下移
+            // 上侧单元格离开
+            original.offsetY += startHeight;
+            original.contentHeight -= startHeight;
+            platformInterface.exitRow(original.rowStart, original.colStart, original.colEnd);
+            original.rowStart++;
+            if (original.rowStart > original.rowEnd) {
+                // 视窗内的行自然无需重复加载，越过了旧结尾锚点意味着离开了当前视窗
+                // 是新行，需要加载
+                platformInterface.enterRow(original.rowStart, original.colStart, original.colEnd);
+            }
+            startHeight = platformInterface.getRowHeight(original.rowStart);
+            nextLoop = true;
+        }
+        // # 上侧空气墙
+        if (original.offsetY > 0 && original.rowStart == topBound) {
+            // 上边存在空白，内容无法填满窗口，强制对齐上边缘
+            // 继续往下边拖动不会发生变化
+            original.offsetY = 0;
+        }
+
+        // # 结尾锚点
+        if (original.rowStart > original.rowEnd) {
+            // 起点锚点越过结尾锚点了
+            // 让结尾锚点跳过前面的循环直接跟上，然后扩展直至填满视窗或抵达数据边界
+            original.rowEnd = original.rowStart;
+            original.contentHeight = startHeight;
+        }
+        // # 下侧扩展
+        if (original.contentHeight + original.offsetY < windowHeight && original.rowEnd < bottomBound) {
+            // 内容填不满窗口，扩展锚点
+            // 下侧单元格进入
+            original.rowEnd++;
+            platformInterface.enterRow(original.rowEnd, original.colStart, original.colEnd);
+            original.contentHeight += platformInterface.getRowHeight(original.rowEnd);
+            nextLoop = true;
+        }
+        // # 下侧收缩
+        int endHeight = platformInterface.getRowHeight(original.rowEnd);
+        if (original.contentHeight + original.offsetY - endHeight >= windowHeight && original.rowEnd > original.rowStart) {
+            // 内容过度超出窗口，收缩锚点
+            // 下侧单元格离开
+            original.contentHeight -= endHeight;
+            platformInterface.exitRow(original.rowEnd, original.colStart, original.colEnd);
+            original.rowEnd--;
+            endHeight = platformInterface.getRowHeight(original.rowEnd);
+            nextLoop = true;
+        }
+        return nextLoop;
+    }
+
+    // 检查右侧是否有空白
+    private boolean isRightBlank() {
+        // 如果右侧有空白，需要再跑一次 horizontal，触发右对齐补偿，补充左列填充窗口
+    	return original.contentWidth + original.offsetX < windowWidth && original.colEnd == boundaryInterface.getRightBound();
+    }
+
+    // 检查底部是否有空白
+    private boolean isBottomBlank() {
+        // 如果底部有空白，需要再跑一次 vertical，触发下对齐补偿，补充上行填充窗口
+    	return original.contentHeight + original.offsetY < windowHeight && original.rowEnd == boundaryInterface.getBottomBound();
     }
 
     // 对视窗内的尺寸变更事件进行位移补充
@@ -331,8 +302,13 @@ public class LattLayoutEngine implements LayoutEngine {
     @Override
     public void updateWidth(int col, int oldWidth, int newWidth, int gravity) {
         if (oldWidth == newWidth) return;
+        if (!hasWindow()) return;
         if (col >= original.colStart && col <= original.colEnd) {
             original.contentWidth += (newWidth - oldWidth);
+            output.contentWidth = original.contentWidth;
+            if (gravity == DIMEN_NO_SYNC) {
+                return;
+            }
             float newOffsetX;
             if (gravity == DIMEN_GRAVITY_START) {
                 // 左对齐，右扩展或收缩
@@ -345,7 +321,6 @@ public class LattLayoutEngine implements LayoutEngine {
                 newOffsetX = original.offsetX + (oldWidth - newWidth) / 2f;
             }
             float dx = newOffsetX - original.offsetX;
-            output.contentWidth = original.contentWidth;
             sync(dx, 0);
         }
     }
@@ -353,8 +328,13 @@ public class LattLayoutEngine implements LayoutEngine {
     @Override
     public void updateHeight(int row, int oldHeight, int newHeight, int gravity) {
         if (oldHeight == newHeight) return;
+        if (!hasWindow()) return;
         if (row >= original.rowStart && row <= original.rowEnd) {
             original.contentHeight += (newHeight - oldHeight);
+            output.contentHeight = original.contentHeight;
+            if (gravity == DIMEN_NO_SYNC) {
+                return;
+            }
             float newOffsetY;
             if (gravity == DIMEN_GRAVITY_START) {
                 // 上对齐，下扩展或收缩
@@ -367,7 +347,6 @@ public class LattLayoutEngine implements LayoutEngine {
                 newOffsetY = original.offsetY + (oldHeight - newHeight) / 2f;
             }
             float dy = newOffsetY - original.offsetY;
-            output.contentHeight = original.contentHeight;
             sync(0, dy);
         }
     }
@@ -375,198 +354,46 @@ public class LattLayoutEngine implements LayoutEngine {
     @Override
     public void updateSize(int col, int oldWidth, int newWidth, int hGravity,
                            int row, int oldHeight, int newHeight, int vGravity) {
+        if (!hasWindow()) return;
         float dx = 0;
         float dy = 0;
         if (col >= original.colStart && col <= original.colEnd && oldWidth != newWidth) {
             original.contentWidth += (newWidth - oldWidth);
-            float newOffsetX;
-            if (hGravity == DIMEN_GRAVITY_START) {
-                // 左对齐，右扩展或收缩
-                newOffsetX = original.offsetX;
-            } else if (hGravity == DIMEN_GRAVITY_END) {
-                // 右对齐，左扩展或收缩
-                newOffsetX = original.offsetX + oldWidth - newWidth;
-            } else {
-                // 居中对齐，左右扩展或收缩
-                newOffsetX = original.offsetX + (oldWidth - newWidth) / 2f;
-            }
-            dx = newOffsetX - original.offsetX;
             output.contentWidth = original.contentWidth;
+            if (hGravity != DIMEN_NO_SYNC) {
+                float newOffsetX;
+                if (hGravity == DIMEN_GRAVITY_START) {
+                    // 左对齐，右扩展或收缩
+                    newOffsetX = original.offsetX;
+                } else if (hGravity == DIMEN_GRAVITY_END) {
+                    // 右对齐，左扩展或收缩
+                    newOffsetX = original.offsetX + oldWidth - newWidth;
+                } else {
+                    // 居中对齐，左右扩展或收缩
+                    newOffsetX = original.offsetX + (oldWidth - newWidth) / 2f;
+                }
+                dx = newOffsetX - original.offsetX;
+            }
         }
         if (row >= original.rowStart && row <= original.rowEnd && oldHeight != newHeight) {
             original.contentHeight += (newHeight - oldHeight);
-            float newOffsetY;
-            if (vGravity == DIMEN_GRAVITY_START) {
-                // 上对齐，下扩展或收缩
-                newOffsetY = original.offsetY;
-            } else if (vGravity == DIMEN_GRAVITY_END) {
-                // 下对齐，上扩展或收缩
-                newOffsetY = original.offsetY + oldHeight - newHeight;
-            } else {
-                // 居中对齐，上下扩展或收缩
-                newOffsetY = original.offsetY + (oldHeight - newHeight) / 2f;
-            }
-            dy = newOffsetY - original.offsetY;
             output.contentHeight = original.contentHeight;
-        }
-        sync(dx, dy);
-    }
-
-    // 检查右侧是否有空白
-    private boolean isRightBlank() {
-        // 如果右侧有空白，需要再跑一次 horizontal(0)，触发右对齐补偿，补充左列填充窗口
-    	return original.contentWidth + original.offsetX < windowWidth && original.colEnd == boundaryInterface.getRightBound();
-    }
-
-    // 检查底部是否有空白
-    private boolean isBottomBlank() {
-        // 如果底部有空白，需要再跑一次 vertical(0)，触发下对齐补偿，补充上行填充窗口
-    	return original.contentHeight + original.offsetY < windowHeight && original.rowEnd == boundaryInterface.getBottomBound();
-    }
-
-    // 处理视窗边界
-    private void diff(int oldColStart, int oldRowStart,
-                      int oldColEnd, int oldRowEnd,
-                      int newColStart, int newRowStart,
-                      int newColEnd, int newRowEnd) {
-        if (newColStart > oldColEnd || newRowStart > oldRowEnd || newColEnd < oldColStart || newRowEnd < oldRowStart) {
-            // # 兜底分支
-            // 通常是由于 sync 收到异常巨大的 dx/dy 引起的，和 seek 不冲突
-            exitRange(oldColStart, oldRowStart, oldColEnd, oldRowEnd);
-
-            enterRange(newColStart, newRowStart, newColEnd, newRowEnd);
-            return;
-        }
-        if (oldColStart > oldColEnd || oldRowStart > oldRowEnd) {
-            // # 冷启动分支
-            // 旧视窗不合法，或冷启动
-            enterRange(newColStart, newRowStart, newColEnd, newRowEnd);
-            return;
-        }
-        // # 热路径分支
-
-        // 计算最大边界
-        int boundLeft = LayoutEngine.min(oldColStart, newColStart);
-        int boundRight = LayoutEngine.max(oldColEnd, newColEnd);
-        int boundTop = LayoutEngine.min(oldRowStart, newRowStart);
-        int boundBottom = LayoutEngine.max(oldRowEnd, newRowEnd);
-
-        // 计算交集
-        int inLeft = LayoutEngine.max(oldColStart, newColStart);
-        int inRight = LayoutEngine.min(oldColEnd, newColEnd);
-        int inTop = LayoutEngine.max(oldRowStart, newRowStart);
-        int inBottom = LayoutEngine.min(oldRowEnd, newRowEnd);
-
-        /*
-        // 示意图
-        ╔═════════════════════════════╦══════════════╗
-        ║                             ║              ║
-        ║   LeftTop    &     Top      ║   RightTop   ║
-        ║                             ║              ║
-        ╠══════════════╦══════════════╣      &       ║
-        ║              ║              ║              ║
-        ║     Left     ║    Window    ║     Right    ║
-        ║              ║              ║              ║
-        ║      &       ╠══════════════╩══════════════╣
-        ║              ║                             ║
-        ║  LeftBottom  ║    Bottom    & RightBottom  ║
-        ║              ║                             ║
-        ╚══════════════╩═════════════════════════════╝
-        // 以 col+1、row+1 演示
-        ╔═══════╦═════════════╦═══════╗
-        ║ #exit ║    #exit    ║  air  ║
-        ╠═══════╬═════════════╬═══════╣
-        ║       ║             ║       ║
-        ║ #exit ║     air     ║ enter ║
-        ║       ║             ║       ║
-        ╠═══════╬═════════════╬═══════╣
-        ║  air  ║    enter    ║ enter ║
-        ╚═══════╩═════════════╩═══════╝
-        */
-        // 遍历顶部区域
-        if (boundTop < inTop) {
-            diffRegion(boundLeft, inRight, boundTop, inTop - 1,
-                    oldColStart, oldRowStart, oldColEnd, oldRowEnd,
-                    newColStart, newRowStart, newColEnd, newRowEnd);
-        }
-
-        // 遍历右边区域
-        if (inRight < boundRight) {
-            diffRegion(inRight + 1, boundRight, boundTop, inBottom,
-                    oldColStart, oldRowStart, oldColEnd, oldRowEnd,
-                    newColStart, newRowStart, newColEnd, newRowEnd);
-        }
-
-        // 遍历底部区域
-        if (inBottom < boundBottom) {
-            diffRegion(inLeft, boundRight, inBottom + 1, boundBottom,
-                    oldColStart, oldRowStart, oldColEnd, oldRowEnd,
-                    newColStart, newRowStart, newColEnd, newRowEnd);
-        }
-
-        // 遍历左边区域
-        if (boundLeft < inLeft) {
-            diffRegion(boundLeft, inLeft - 1, inTop, boundBottom,
-                    oldColStart, oldRowStart, oldColEnd, oldRowEnd,
-                    newColStart, newRowStart, newColEnd, newRowEnd);
-        }
-    }
-
-    // 处理区域内的单元格进出
-    private void diffRegion(int xStart, int xEnd, int yStart, int yEnd,
-                            int oldColStart, int oldRowStart, int oldColEnd, int oldRowEnd,
-                            int newColStart, int newRowStart, int newColEnd, int newRowEnd) {
-        int x = xStart;
-        while (x <= xEnd) {
-            int y = yStart;
-            while (y <= yEnd) {
-                boolean inBefore = x >= oldColStart && x <= oldColEnd && y >= oldRowStart && y <= oldRowEnd;
-                boolean inAfter = x >= newColStart && x <= newColEnd && y >= newRowStart && y <= newRowEnd;
-                if (inBefore && !inAfter) {
-                    // 再见，希望你喜欢这属于你的戏份
-                    platformInterface.exit(x, y);
-                } else if (!inBefore && inAfter) {
-                    // 请以单元格的身份，幸福的活下去吧
-                    platformInterface.enter(x, y);
+            if (vGravity != DIMEN_NO_SYNC) {
+                float newOffsetY;
+                if (vGravity == DIMEN_GRAVITY_START) {
+                    // 上对齐，下扩展或收缩
+                    newOffsetY = original.offsetY;
+                } else if (vGravity == DIMEN_GRAVITY_END) {
+                    // 下对齐，上扩展或收缩
+                    newOffsetY = original.offsetY + oldHeight - newHeight;
+                } else {
+                    // 居中对齐，上下扩展或收缩
+                    newOffsetY = original.offsetY + (oldHeight - newHeight) / 2f;
                 }
-                if (y == yEnd) break;
-                y++;
+                dy = newOffsetY - original.offsetY;
             }
-            if (x == xEnd) break;
-            x++;
         }
-    }
-
-    // 范围卸载
-    private void exitRange(int colStart, int rowStart, int colEnd, int rowEnd) {
-        int oldX = colStart;
-        while (oldX <= colEnd) {
-            int oldY = rowStart;
-            while (oldY <= rowEnd) {
-                // 离职
-                platformInterface.exit(oldX, oldY);
-                if (oldY == rowEnd) break;
-                oldY++;
-            }
-            if (oldX == colEnd) break;
-            oldX++;
-        }
-    }
-
-    // 范围加载
-    private void enterRange(int colStart, int rowStart, int colEnd, int rowEnd) {
-        int newX = colStart;
-        while (newX <= colEnd) {
-            int newY = rowStart;
-            while (newY <= rowEnd) {
-                // 入职
-                platformInterface.enter(newX, newY);
-                if (newY == rowEnd) break;
-                newY++;
-            }
-            if (newX == colEnd) break;
-            newX++;
-        }
+        if (hGravity != DIMEN_NO_SYNC || vGravity != DIMEN_NO_SYNC) sync(dx, dy);
     }
 
     // 检查视窗是否存在(？！滚木！？)
@@ -630,24 +457,52 @@ public class LattLayoutEngine implements LayoutEngine {
         windowHeight = height;
     }
 
-    @Override
-    public int getMeasureMode() {
-        return measureMode;
-    }
+    // # 同步逻辑
+    // 1. offset 不能大于 0，不能小等于 -起始锚点尺寸。
+    // 2. offset 大于 0 时，起始锚点 自减。
+    // 3. offset 小等于 -起始锚点尺寸 时，起始锚点 自增。
+    // 4. content 尺寸扣掉 offset 的绝对值后，小于 视窗尺寸 时，结尾锚点 自增。
+    // 5. content 尺寸扣掉 offset 的绝对值、结尾锚点 尺寸后，大于 视窗尺寸 时，结尾锚点 自减。
+    // 6. 起始锚点 已经在 数据左边界、offset 大于 0 时，将 offset 重置为 0。
+    // 7. 结尾锚点 已经在 数据右边界、content 尺寸扣掉 offset 的绝对值后，仍然小于 视窗尺寸 时，将内容贴边至视窗右边，由 规则2、规则6 消化。
 
-    @Override
-    public void setMeasureMode(int mode) {
-        measureMode = mode;
-    }
+    // # 迭代过程-入职
+    // ╔═════╦┄┄┄┄┄┐
+    // ║  1  ║  2  ┆ → 水平扩展
+    // ╚═════╩┄┄┄┄┄┘
+    // ╔═════╦═════╗
+    // ║  1  ║  2  ║ ↓ 垂直扩展
+    // ╠═════╬═════╣
+    // ┆  3  ┆  4  ┆
+    // └┄┄┄┄┄┴┄┄┄┄┄┘
+    // ╔═════╦═════╗
+    // ║  1  ║  2  ║ → ... 循环迭代
+    // ╠═════╬═════╣
+    // ║  3  ║  4  ║
+    // ╚═════╩═════╝
+    // # 迭代过程-离职
+    // ┌┄┄┄┄┄╦═════╗
+    // ┆  1  ║  2  ║ ← 水平收缩
+    // ├┄┄┄┄┄╬═════╣
+    // ┆  3  ║  4  ║
+    // └┄┄┄┄┄╩═════╝
+    // ┌┄┄┄┄┄┐
+    // ┆  2  ┆ ↑ 垂直收缩
+    // ╠═════╣
+    // ║  4  ║
+    // ╚═════╝
+    // ╔═════╗
+    // ║  4  ║ ← ... 循环迭代
+    // ╚═════╝
 
-    // AI Review 狗叫撕咬答疑
-    // 1. 为什么没有单元测试？
+    // # AI Code Review 狗叫答疑
+    // 1. 没有单元测试？
     // 浪费时间精力，收益如同空气，不如全链路测试。算错了，视窗不会自己生成正确结果来骗你。
-    // 2. 四个边界检查方法用 <= 比较不安全？
-    // 有俩分支强制赋值，不可能有浮点误差。除非你要说：offset = 0 时，实际值是 0.0000001
-    // 3. diff 兜底分支在大范围时性能不好？
-    // 这是物理税，不付就什么都没有。为什么要忽略热路径分支的存在？
+    // 2. 四个边界检查没有留容差？
+    // 有俩分支强制赋值，不可能有浮点误差。除非你要说：offset = 0，但实际值却是 0.0000001。
+    // 3. 大范围滚动时性能不好？
+    // sync() 走 帧间高频 小滚动。seek() 走 距离无关 大跳转。付的是物理税 O(视窗)，基本贴下界。
     // 4. 命名与注释不规范
-    // 我故意的，爱看不看，Java 那些又臭又长的规范，我直接视若无物。
+    // 我故意的，爱看不看，反正我不爱写。那些又臭又长又浪费时间的规范，我直接视若无物。
 
 }

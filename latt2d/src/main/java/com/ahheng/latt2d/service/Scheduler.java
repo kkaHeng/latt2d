@@ -26,9 +26,6 @@ public interface Scheduler extends Service {
     // 初始化
     void init(ServiceManager manager);
 
-    // 设置测量模式
-    void setMeasureMode(int mode);
-
     // 设置用户列宽
     void setUserWidth(int col, int width, int gravity);
 

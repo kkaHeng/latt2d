@@ -13,13 +13,19 @@ public interface HolderManager extends Service {
 
     Key<HolderManager> KEY = Key.of("holder.manager", HolderManager.class);
 
-    // 预载列(测量探测：提前加载单元格，测出该列列宽)
-    void preCol(int col, int rowStart, int rowEnd);
+    // 加载一列单元格(只探测列宽，行高保持现状)
+    void enterCol(int col, int rowStart, int rowEnd);
 
-    // 预载行(测量探测：提前加载单元格，测出该行行高)
-    void preRow(int row, int colStart, int colEnd);
+    // 卸载一列单元格
+    void exitCol(int col, int rowStart, int rowEnd);
 
-    // 加载单元格
+    // 加载一行单元格(只探测行高，列宽保持现状)
+    void enterRow(int row, int colStart, int colEnd);
+
+    // 卸载一行单元格
+    void exitRow(int row, int colStart, int colEnd);
+
+    // 加载单元格(双轴同时探测，seek 冷启动用)
     void enter(int col, int row);
 
     // 卸载单元格
@@ -73,14 +79,30 @@ public interface HolderManager extends Service {
     // 检查预取队列是否仍有待消费的坐标
     boolean hasPrefetchPending();
 
-    // 清点预载区(回收未转正的实例)
-    void flushPreload();
+    // 测量列宽
+    void measureCol(int col, int rowStart, int rowEnd);
+
+    // 测量行高
+    void measureRow(int row, int colStart, int colEnd);
+
+    // 探测性测量
+    void unspecified(BaseLattHolder holder, boolean widthEnabled, boolean heightEnabled);
+
+    // 确定性测量
+    void exactly(int oldColStart, int oldRowStart, int oldColEnd, int oldRowEnd,
+                 int newColStart, int newRowStart, int newColEnd, int newRowEnd);
 
     // 濒死区开关
     void setDyingEnabled(boolean enabled);
 
     // 预取区开关
     void setPrefetchEnabled(boolean enabled);
+
+    // 预取测量开关(预取时探测尺寸并写表，滚动中尺寸会逐步收敛)
+    void setPrefetchMeasureEnabled(boolean enabled);
+
+    // 检查预取测量开关
+    boolean isPrefetchMeasureEnabled();
 
     // 设置濒死区扩展范围
     void setDyingExpand(int expand);

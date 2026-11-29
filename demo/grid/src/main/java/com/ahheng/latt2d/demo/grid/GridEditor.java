@@ -173,7 +173,6 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
                 root.weight(ref, 1);
                 lattLayout = ref.ref();
                 lattLayout.setAdapter(new Adapter());
-                lattLayout.setMeasureMode(LattLayout.MEASURE_MODE_WIDTH);
             });
         }).get());
         // 绑定调试面板菜单

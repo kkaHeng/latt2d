@@ -56,13 +56,23 @@ public final class BenchmarkRunner {
             }
         }, new LayoutEngine.PlatformInterface() {
             @Override
-            public void preCol(int col, int rowStart, int rowEnd) {
-                // 恒为 0,不统计
+            public void enterCol(int col, int rowStart, int rowEnd) {
+                enter += rowEnd - rowStart + 1;
             }
 
             @Override
-            public void preRow(int row, int colStart, int colEnd) {
-                // 恒为 0,不统计
+            public void exitCol(int col, int rowStart, int rowEnd) {
+                exit += rowEnd - rowStart + 1;
+            }
+
+            @Override
+            public void enterRow(int row, int colStart, int colEnd) {
+                enter += colEnd - colStart + 1;
+            }
+
+            @Override
+            public void exitRow(int row, int colStart, int colEnd) {
+                exit += colEnd - colStart + 1;
             }
 
             @Override
@@ -73,14 +83,6 @@ public final class BenchmarkRunner {
             @Override
             public void exit(int col, int row) {
                 exit++;
-            }
-
-            @Override
-            public void onPreDiff(int colStart, int rowStart, int colEnd, int rowEnd) {
-            }
-
-            @Override
-            public void onPostDiff(LayoutModel model) {
             }
 
             @Override
@@ -95,7 +97,6 @@ public final class BenchmarkRunner {
         });
         engine.setWindowWidth(env.viewWidth());
         engine.setWindowHeight(env.viewHeight());
-        engine.setMeasureMode(LayoutEngine.MEASURE_MODE_NONE);
         engine.reset();
         engine.seek(0, 0);
         return engine;
