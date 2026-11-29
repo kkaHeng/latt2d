@@ -11,15 +11,10 @@ public interface LayoutEngine extends Service {
 
     // 更新尺寸时可用的补偿方式
 
-    int DIMEN_GRAVITY_CENTER = 0; // 居中对齐
-    int DIMEN_GRAVITY_START = -1; // 左对齐
-    int DIMEN_GRAVITY_END = 1; // 右对齐
-
-    // 自动测量模式
-
-    int MEASURE_MODE_NONE = 0; // 不测量
-    int MEASURE_MODE_WIDTH = 1; // 测量宽度，高度走默认值
-    int MEASURE_MODE_HEIGHT = 2; // 测量高度，宽度走默认值
+    int DIMEN_NO_SYNC = 0; // 不同步
+    int DIMEN_GRAVITY_CENTER = 1; // 居中对齐
+    int DIMEN_GRAVITY_START = 2; // 左对齐
+    int DIMEN_GRAVITY_END = 3; // 右对齐
 
     // 同步视窗(帧间高频滚动)
     boolean sync(float dx, float dy);
@@ -29,12 +24,6 @@ public interface LayoutEngine extends Service {
 
     // 定义原点(距离无关跳转)，但是不指定初始偏移
     default boolean seek(int col, int row) { return seek(col, row, 0, 0); };
-
-    // 横向同步到 [-单元格宽度, 0]
-    void horizontal(float dx);
-
-    // 纵向同步到 [-单元格高度, 0]
-    void vertical(float dy);
 
     // 对视窗内的尺寸变更事件进行位移补充
     void updateWidth(int col, int oldWidth, int newWidth, int gravity);
@@ -68,10 +57,6 @@ public interface LayoutEngine extends Service {
 
     void setWindowHeight(int height);
 
-    int getMeasureMode();
-
-    void setMeasureMode(int mode);
-
     // 数据边界接口(闭区间)
     interface BoundaryInterface {
 
@@ -92,23 +77,23 @@ public interface LayoutEngine extends Service {
     // 平台交互接口
     interface PlatformInterface {
 
-        // 预载指定列(测量探测)，按照给定的行范围测出该列的列宽
-        void preCol(int col, int rowStart, int rowEnd);
+        // 一列单元格入职
+        void enterCol(int col, int rowStart, int rowEnd);
 
-        // 预载指定行(测量探测)，按照给定的列范围测出该行的行高
-        void preRow(int row, int colStart, int colEnd);
+        // 一列单元格离职
+        void exitCol(int col, int rowStart, int rowEnd);
 
-        // 使指定单元格加载并进入视窗
+        // 一行单元格入职
+        void enterRow(int row, int colStart, int colEnd);
+
+        // 一行单元格离职
+        void exitRow(int row, int colStart, int colEnd);
+
+        // 一个单元格入职
         void enter(int col, int row);
 
-        // 使指定单元格离开视窗
+        // 一个单元格离职
         void exit(int col, int row);
-
-        // 新视窗计算完毕
-        void onPreDiff(int colStart, int rowStart, int colEnd, int rowEnd);
-
-        // 本次同步完毕
-        void onPostDiff(LayoutModel model);
 
         // 获取指定列宽
         int getColWidth(int col);

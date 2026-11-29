@@ -67,7 +67,6 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 canvas.view(LattView.class, latt -> {
                     lattView = latt.ref();
                     LattView view = lattView;
-                    view.setMeasureMode(LattView.MEASURE_MODE_WIDTH);
                     view.setAdapter(new LattView.Adapter() {
                         @Override
                         public LattView.LattHolder onCreateLattHolder(int type) {
@@ -104,7 +103,6 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 layout.view(LattLayout.class, latt -> {
                     lattLayout = latt.ref();
                     LattLayout view = lattLayout;
-                    view.setMeasureMode(LattView.MEASURE_MODE_WIDTH);
                     view.setAdapter(new LattLayout.Adapter() {
                         @Override
                         public LattLayout.LattHolder onCreateLattHolder(int type) {

@@ -211,7 +211,6 @@ public class SizeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             .vertical();
             page.view(LattView.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
                 lattView = latt.ref();
-                lattView.setMeasureMode(LattView.MEASURE_MODE_WIDTH);
                 lattView.setAdapter(new LattViewAdapter(myContext(),
                     () -> int32MenuItem.getLeftBound(),
                     () -> int32MenuItem.getTopBound(),
@@ -230,7 +229,6 @@ public class SizeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             .vertical();
             page.layout(LattLayout.class, new LinearLayout.LayoutParams(-1, 0, 1), latt -> {
                 lattLayout = latt.ref();
-                lattLayout.setMeasureMode(LattLayout.MEASURE_MODE_WIDTH);
                 lattLayout.setAdapter(new LattLayoutAdapter(myContext(),
                     () -> int32MenuItem.getLeftBound(),
                     () -> int32MenuItem.getTopBound(),

@@ -47,35 +47,28 @@ public class LattScheduler extends BaseService implements Scheduler {
             }
         }, new LayoutEngine.PlatformInterface() {
             @Override
-            public void preCol(int col, int rowStart, int rowEnd) {
-                withService(HolderManager.KEY, h -> h.preCol(col, rowStart, rowEnd));
+            public void enterCol(int col, int rowStart, int rowEnd) {
+                withService(HolderManager.KEY, hm -> hm.enterCol(col, rowStart, rowEnd));
             }
             @Override
-            public void preRow(int row, int colStart, int colEnd) {
-                withService(HolderManager.KEY, h -> h.preRow(row, colStart, colEnd));
+            public void exitCol(int col, int rowStart, int rowEnd) {
+                withService(HolderManager.KEY, hm -> hm.exitCol(col, rowStart, rowEnd));
+            }
+            @Override
+            public void enterRow(int row, int colStart, int colEnd) {
+                withService(HolderManager.KEY, hm -> hm.enterRow(row, colStart, colEnd));
+            }
+            @Override
+            public void exitRow(int row, int colStart, int colEnd) {
+                withService(HolderManager.KEY, hm -> hm.exitRow(row, colStart, colEnd));
             }
             @Override
             public void enter(int col, int row) {
-                HolderManager h = getService(HolderManager.KEY);
-                if (h != null) h.enter(col, row);
+                withService(HolderManager.KEY, hm -> hm.enter(col, row));
             }
             @Override
             public void exit(int col, int row) {
-                HolderManager h = getService(HolderManager.KEY);
-                if (h != null) h.exit(col, row);
-            }
-            @Override
-            public void onPreDiff(int colStart, int rowStart, int colEnd, int rowEnd) {
-                // 裁剪濒死区与预取区，及时回收单元格，避免 diff 没有单元格而创建多余的
-                withService(HolderManager.KEY, h -> {
-                    h.clipDying(colStart, rowStart, colEnd, rowEnd);
-                    h.clipPrefetch(colStart, rowStart, colEnd, rowEnd);
-                });
-            }
-            @Override
-            public void onPostDiff(LayoutModel model) {
-                // 清理未转正的预载单元格
-                withService(HolderManager.KEY, HolderManager::flushPreload);
+                withService(HolderManager.KEY, hm -> hm.exit(col, row));
             }
             @Override
             public int getColWidth(int col) {
@@ -94,7 +87,17 @@ public class LattScheduler extends BaseService implements Scheduler {
     public void sync(float dx, float dy) {
         withService(Recorder.KEY, Recorder::startLayout);
         try {
+            preSync();
+            LayoutModel model = layoutEngine.getLayoutModel();
+            int oldColStart = model.colStart;
+            int oldRowStart = model.rowStart;
+            int oldColEnd = model.colEnd;
+            int oldRowEnd = model.rowEnd;
             layoutEngine.sync(dx, dy);
+            withService(HolderManager.KEY, hm -> hm.exactly(
+                oldColStart, oldRowStart, oldColEnd, oldRowEnd,
+                model.colStart, model.rowStart, model.colEnd, model.rowEnd
+            ));
         } finally {
             withService(Recorder.KEY, Recorder::endLayout);
         }
@@ -104,10 +107,33 @@ public class LattScheduler extends BaseService implements Scheduler {
     public void seek(int col, int row, float dx, float dy) {
         withService(Recorder.KEY, Recorder::startLayout);
         try {
+            preSync();
+            LayoutModel model = layoutEngine.getLayoutModel();
+            int oldColStart = model.colStart;
+            int oldRowStart = model.rowStart;
+            int oldColEnd = model.colEnd;
+            int oldRowEnd = model.rowEnd;
             layoutEngine.seek(col, row, dx, dy);
+            withService(HolderManager.KEY, hm -> hm.exactly(
+                oldColStart, oldRowStart, oldColEnd, oldRowEnd,
+                model.colStart, model.rowStart, model.colEnd, model.rowEnd
+            ));
         } finally {
             withService(Recorder.KEY, Recorder::endLayout);
         }
+    }
+
+    private void preSync() {
+    	// 裁剪濒死区与预取区，及时回收单元格，避免 diff 没有单元格而创建多余的
+        withService(HolderManager.KEY, h -> {
+            LayoutModel model = layoutEngine.getLayoutModel();
+            int colStart = model.colStart;
+            int rowStart = model.rowStart;
+            int colEnd = model.colEnd;
+            int rowEnd = model.rowEnd;
+            h.clipDying(colStart, rowStart, colEnd, rowEnd);
+            h.clipPrefetch(colStart, rowStart, colEnd, rowEnd);
+        });
     }
 
     // 将视窗吸附回数据边界内(越界时跳到最近合法锚点)
@@ -159,14 +185,6 @@ public class LattScheduler extends BaseService implements Scheduler {
         manager.register(Recorder.KEY, new LattRecorder());
         manager.register(HolderManager.KEY, new LattHolderManager());
         manager.register(SizeManager.KEY, new LattSizeManager());
-    }
-
-    @Override
-    public void setMeasureMode(int mode) {
-        layoutEngine.setMeasureMode(mode);
-        withService(SizeManager.KEY, sm -> sm.setMeasureMode(mode));
-        LayoutModel model = layoutEngine.getLayoutModel();
-        seek(model.colStart, model.rowStart, model.offsetX, model.offsetY);
     }
 
     @Override

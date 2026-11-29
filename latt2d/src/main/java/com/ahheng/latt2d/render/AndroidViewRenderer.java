@@ -31,24 +31,24 @@ public interface AndroidViewRenderer {
     // 请求布局(View 公共方法)
     void requestLayout();
 
-    // 同步布局(转发调度器)
+    // 帧间高频滚动
     default void sync(float dx, float dy) {
         Scheduler s = getScheduler();
         if (s != null) s.sync(dx, dy);
     }
 
-    // 距离无关跳转(转发调度器)
+    // 距离无关跳转
     default void seek(int col, int row, float dx, float dy) {
         Scheduler s = getScheduler();
         if (s != null) s.seek(col, row, dx, dy);
     }
 
-    // 距离无关跳转(转发调度器)
+    // 距离无关跳转
     default void seek(int col, int row) {
         seek(col, row, 0, 0);
     }
 
-    // 吸附回有效范围(转发调度器)
+    // 吸附回有效范围
     default void snap() {
         Scheduler s = getScheduler();
         if (s != null) s.snap();
@@ -59,14 +59,11 @@ public interface AndroidViewRenderer {
 
     int getPaddingTop();
 
-    // 对齐方式与测量模式(复刻自布局引擎)
+    // 对齐方式(复刻自布局引擎)
+    int DIMEN_NO_SYNC = LayoutEngine.DIMEN_NO_SYNC; // 不对齐
     int DIMEN_GRAVITY_CENTER = LayoutEngine.DIMEN_GRAVITY_CENTER; // 居中对齐
     int DIMEN_GRAVITY_START = LayoutEngine.DIMEN_GRAVITY_START; // 左/上对齐
     int DIMEN_GRAVITY_END = LayoutEngine.DIMEN_GRAVITY_END; // 右/下对齐
-
-    int MEASURE_MODE_NONE = LayoutEngine.MEASURE_MODE_NONE; // 不测量
-    int MEASURE_MODE_WIDTH = LayoutEngine.MEASURE_MODE_WIDTH; // 测量宽度，高度走默认值
-    int MEASURE_MODE_HEIGHT = LayoutEngine.MEASURE_MODE_HEIGHT; // 测量高度，宽度走默认值
 
     // 获取事件管理器
     default EventListenerManager getEventListenerManager() {
@@ -85,18 +82,6 @@ public interface AndroidViewRenderer {
         getServiceManager().withService(EventListenerManager.KEY,
             em -> em.unsubscribe(LattHolderEventListener.KEY, listener)
         );
-    }
-
-    // 测量模式
-
-    default int getMeasureMode() {
-        LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-        return le != null ? le.getMeasureMode() : MEASURE_MODE_NONE;
-    }
-
-    default void setMeasureMode(int mode) {
-        Scheduler s = getScheduler();
-        if (s != null) s.setMeasureMode(mode);
     }
 
     // 最终渲染尺寸
@@ -133,16 +118,46 @@ public interface AndroidViewRenderer {
         if (s != null) s.setDefaultHeight(height);
     }
 
-    // 最终测量模式
+    // 测量尺寸
 
-    default int getColMeasureMode(int col) {
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        return sm != null ? sm.getColMeasureMode(col) : MEASURE_MODE_NONE;
+    default void setMeasureWidthEnabled(boolean enabled) {
+        getServiceManager().withService(SizeManager.KEY, sm -> sm.setMeasureWidthEnabled(enabled));
     }
 
-    default int getRowMeasureMode(int row) {
+    default void setMeasureHeightEnabled(boolean enabled) {
+        getServiceManager().withService(SizeManager.KEY, sm -> sm.setMeasureHeightEnabled(enabled));
+    }
+
+    default boolean isMeasureWidthEnabled() {
         SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        return sm != null ? sm.getRowMeasureMode(row) : MEASURE_MODE_NONE;
+        return sm == null || sm.isMeasureWidthEnabled();
+    }
+
+    default boolean isMeasureHeightEnabled() {
+        SizeManager sm = getServiceManager().get(SizeManager.KEY);
+        return sm == null || sm.isMeasureHeightEnabled();
+    }
+
+    default void deleteColMeasure(int col) {
+        getServiceManager().withService(SizeManager.KEY, sm -> sm.deleteColMeasure(col));
+    }
+
+    default void deleteRowMeasure(int row) {
+        getServiceManager().withService(SizeManager.KEY, sm -> sm.deleteRowMeasure(row));
+    }
+
+    default void clearMeasuredDimens() {
+        updateAll();
+    }
+
+    default boolean hasMeasuredWidth(int col) {
+        SizeManager sm = getServiceManager().getServiceNotNull(SizeManager.KEY);
+        return sm != null ? sm.hasMeasuredWidth(col) : false;
+    }
+
+    default boolean hasMeasuredHeight(int row) {
+        SizeManager sm = getServiceManager().getServiceNotNull(SizeManager.KEY);
+        return sm != null ? sm.hasMeasuredHeight(row) : false;
     }
 
     // 用户尺寸
@@ -163,16 +178,6 @@ public interface AndroidViewRenderer {
 
     default void deleteUserHeight(int row, int gravity) {
         getServiceManager().withService(SizeManager.KEY, sm -> sm.deleteUserHeight(row, gravity));
-    }
-
-    // 清除指定列的列宽测量结果(不立即重新测量)
-    default void clearMeasuredWidth(int col) {
-        getServiceManager().withService(SizeManager.KEY, sm -> sm.clearMeasuredWidth(col));
-    }
-
-    // 清除指定行的行高测量结果(不立即重新测量)
-    default void clearMeasuredHeight(int row) {
-        getServiceManager().withService(SizeManager.KEY, sm -> sm.clearMeasuredHeight(row));
     }
 
     // 数据更新
@@ -205,6 +210,15 @@ public interface AndroidViewRenderer {
 
     default void setPrefetchEnabled(boolean enabled) {
         getServiceManager().withService(HolderManager.KEY, hm -> hm.setPrefetchEnabled(enabled));
+    }
+
+    default void setPrefetchMeasureEnabled(boolean enabled) {
+        getServiceManager().withService(HolderManager.KEY, hm -> hm.setPrefetchMeasureEnabled(enabled));
+    }
+
+    default boolean isPrefetchMeasureEnabled() {
+        HolderManager hm = getServiceManager().get(HolderManager.KEY);
+        return hm == null || hm.isPrefetchMeasureEnabled();
     }
 
     default void setDyingExpand(int expand) {
