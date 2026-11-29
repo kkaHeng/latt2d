@@ -146,18 +146,14 @@ public interface AndroidViewRenderer {
         getServiceManager().withService(SizeManager.KEY, sm -> sm.deleteRowMeasure(row));
     }
 
-    default void clearMeasuredDimens() {
-        updateAll();
-    }
-
     default boolean hasMeasuredWidth(int col) {
-        SizeManager sm = getServiceManager().getServiceNotNull(SizeManager.KEY);
-        return sm != null ? sm.hasMeasuredWidth(col) : false;
+        SizeManager sm = getServiceManager().get(SizeManager.KEY);
+        return sm != null && sm.hasMeasuredWidth(col);
     }
 
     default boolean hasMeasuredHeight(int row) {
-        SizeManager sm = getServiceManager().getServiceNotNull(SizeManager.KEY);
-        return sm != null ? sm.hasMeasuredHeight(row) : false;
+        SizeManager sm = getServiceManager().get(SizeManager.KEY);
+        return sm != null && sm.hasMeasuredHeight(row);
     }
 
     // 用户尺寸
