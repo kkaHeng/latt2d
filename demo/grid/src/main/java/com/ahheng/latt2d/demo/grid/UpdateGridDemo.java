@@ -367,8 +367,8 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         private int row; // 当前行
 
         CanvasHolder() {
-            tv.setTextSize(dp2px(14));
-            tv.setPadding(dp2px(8), dp2px(6));
+            tv.setTextSize(dpToPx(14));
+            tv.setPadding(dpToPx(8), dpToPx(6));
             tv.setCentered(true);
             tv.setInvalidator(() -> CanvasHolder.this.invalidate());
             bg = new CellBackground(myContext(), currentBackground(), dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));

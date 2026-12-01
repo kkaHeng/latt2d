@@ -20,8 +20,8 @@ public class FakeTextView implements Drawable.Callback {
     private float[] segmentWidth = new float[16]; // 换行段像素宽(居中换算用)
     private int segmentCount; // 换行段数
     private boolean centered; // 是否水平居中
-    private int paddingH; // 水平内边距
-    private int paddingV; // 垂直内边距
+    private float paddingH; // 水平内边距
+    private float paddingV; // 垂直内边距
     private int measuredWidth; // 测量宽
     private int measuredHeight; // 测量高
     private Drawable background; // 背景 Drawable(与 View 一致由自身代理)
@@ -41,8 +41,8 @@ public class FakeTextView implements Drawable.Callback {
         chars = this.text.toString().toCharArray();
     }
 
-    // 设置内边距(px)
-    public void setPadding(int h, int v) {
+    // 设置内边距(px，允许小数，与 HDSL 的 dp 换算保持一致)
+    public void setPadding(float h, float v) {
         paddingH = h;
         paddingV = v;
     }
@@ -135,7 +135,7 @@ public class FakeTextView implements Drawable.Callback {
     // 模拟 TextView 的测量行为:确定性采用给定值，探测性测量文本内容；全程零分配(段数组容量翻倍除外)
     public void measure(boolean hasFixedWidth, boolean hasFixedHeight, int width, int height) {
         int w = hasFixedWidth ? width : measureNaturalWidth();
-        wrapSegments(Math.max(w - paddingH * 2, 0));
+        wrapSegments(Math.max(w - (int) (paddingH * 2), 0));
         int h = hasFixedHeight ? height : (int) (segmentCount * textPaint.getFontSpacing() + paddingV * 2);
         measuredWidth = w;
         measuredHeight = h;
@@ -153,7 +153,8 @@ public class FakeTextView implements Drawable.Callback {
                 start = i + 1;
             }
         }
-        return (int) Math.ceil(max) + paddingH * 2;
+        // 自然宽度按 ceil 取整后再加内边距，与 TextView 的测量结果对齐
+        return (int) Math.ceil(max + paddingH * 2);
     }
 
     // 贪心换行:逐源行 breakText，段以(起点，长度)写入复用数组，空行保留

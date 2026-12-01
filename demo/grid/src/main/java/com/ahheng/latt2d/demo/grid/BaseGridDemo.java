@@ -171,8 +171,8 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             headerBg.setColor(color(M_COLOR_TERTIARY_CONTAINER));
             headerBg.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
             bodyBg.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
-            tv.setTextSize(dp2px(18));
-            tv.setPadding(dp2px(16), dp2px(12));
+            tv.setTextSize(dpToPx(18));
+            tv.setPadding(dpToPx(16), dpToPx(12));
             tv.setCentered(true);
         }
 

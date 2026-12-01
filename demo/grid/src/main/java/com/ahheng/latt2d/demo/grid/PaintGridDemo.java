@@ -284,8 +284,8 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         private int row; // 当前行
 
         CellCanvasHolder() {
-            tv.setTextSize(dp2px(18));
-            tv.setPadding(dp2px(16), dp2px(12));
+            tv.setTextSize(dpToPx(18));
+            tv.setPadding(dpToPx(16), dpToPx(12));
             tv.setCentered(true);
             tv.setInvalidator(() -> CellCanvasHolder.this.invalidate());
             tv.setBackground(new CellBackground(myContext(), 0, dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT)));

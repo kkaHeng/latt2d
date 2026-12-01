@@ -272,8 +272,8 @@ public class TouchGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         private int row; // 当前行
 
         CanvasHolder() {
-            tv.setTextSize(dp2px(18));
-            tv.setPadding(dp2px(16), dp2px(12));
+            tv.setTextSize(dpToPx(18));
+            tv.setPadding(dpToPx(16), dpToPx(12));
             tv.setCentered(true);
             tv.setInvalidator(() -> CanvasHolder.this.invalidate()); // 背景重绘请求接到宿主
             // 组合背景:底色 + 边框 + 系统水波纹
