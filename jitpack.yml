@@ -1,0 +1,8 @@
+# JitPack 构建配置
+# 多模块项目需指明发布 :latt2d，否则 JitPack 会尝试构建 app 与 demo 并失败
+
+jdk:
+  - openjdk17
+
+install:
+  - ./gradlew :latt2d:publishReleasePublicationToMavenLocal
