@@ -245,7 +245,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
 
     // 加载菜单
     private void showLoadMenu(View anchor) {
-        var menu = new PopupMenu(this, anchor, 0, com.google.android.material.R.attr.popupMenuStyle, 0);
+        var menu = new PopupMenu(this, anchor, 0, X_POPUP_MENU_STYLE, 0);
         menu.getMenu().add(0, 0, 0, "打开文件");
         menu.getMenu().add(0, 1, 1, "读取剪贴板");
         menu.setOnMenuItemClickListener(item -> {
@@ -261,7 +261,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
 
     // 保存菜单
     private void showSaveMenu(View anchor) {
-        var menu = new PopupMenu(this, anchor, 0, com.google.android.material.R.attr.popupMenuStyle, 0);
+        var menu = new PopupMenu(this, anchor, 0, X_POPUP_MENU_STYLE, 0);
         menu.getMenu().add(0, 0, 0, "保存文件");
         menu.getMenu().add(0, 1, 1, "写入剪贴板");
         menu.setOnMenuItemClickListener(item -> {
@@ -278,7 +278,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
     // 长按操作菜单
     private void showOperationMenu(View anchor, int col, int row) {
         var menu = new PopupMenu(this, anchor, 0,
-                com.google.android.material.R.attr.popupMenuStyle, 0);
+                X_POPUP_MENU_STYLE, 0);
         SubMenu colMenu = menu.getMenu().addSubMenu("列操作");
         MenuItem moveLeft = colMenu.add(0, 1, 1, "←列前移");
         MenuItem moveRight = colMenu.add(0, 2, 2, "列后移→");

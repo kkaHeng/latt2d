@@ -3,42 +3,42 @@ package com.ahheng.latt2d.map.longmap;
 // 长整数×对象 哈希表
 public interface LongObjectMap <T> {
 
-    // 表 → 值 ? 空
+    // 读取(未命中返回 null)
     T get(long key);
 
-    // 值 → 表
+    // 写入(键已存在则覆写)
     void put(long key, T value);
 
-    // 表 → 值×
+    // 删除
     void remove(long key);
 
-    // 获取元素个数
+    // 元素个数
     int size();
 
-    // 表 ? 值
+    // 是否包含键
     boolean has(long key);
 
-    // 表×
+    // 清空
     void clear();
 
-    // 表 → [值]
+    // 迭代(正序)
     default Iterator<T> it() {
         return it(false);
     }
 
-    // [值] ← 表
+    // 迭代(可指定方向)
     Iterator<T> it(boolean reverse);
 
     // 迭代器
     interface Iterator <T> {
 
-        // 检查是否有下一个，然后前进
+        // 前进到下一项，无下一项返回 false
         boolean next();
 
-        // 获取当前键
+        // 当前键
         long key();
 
-        // 获取当前值
+        // 当前值
         T value();
 
         // 删除当前项

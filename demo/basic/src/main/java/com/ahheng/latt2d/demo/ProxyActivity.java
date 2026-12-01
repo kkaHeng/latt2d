@@ -14,6 +14,9 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import com.ahheng.hdsl.HDSL;
 import com.ahheng.latt2d.demo.menu.MenuItem;
@@ -55,9 +58,16 @@ public class ProxyActivity extends AppCompatActivity implements HDSL {
         setSupportActionBar(toolbar);
         getSupportActionBar().setDisplayHomeAsUpEnabled(true);
         contentLayout = new LinearLayout(this);
-        return Linear(contentLayout, l -> l
+        var root = Linear(contentLayout, l -> l
                 .vertical()
                 .view(toolbar, -1, -2)).get();
+        // 系统栏内边距由 insets 回调填充，避免 Toolbar 顶进状态栏
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
+        return root;
     }
 
     public void setContent(View view) {

@@ -5,12 +5,15 @@ import com.ahheng.latt2d.map.intmap.IntIntHash;
 import com.ahheng.latt2d.map.intmap.IntIntMap;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
-import com.ahheng.latt2d.service.Recorder;
+import com.ahheng.latt2d.service.LayoutScope;
 import com.ahheng.latt2d.service.SizeManager;
 import com.ahheng.latt2d.service.impl.holder.BaseLattAdapter;
 
 // 尺寸管理器
 public class LattSizeManager extends BaseService implements SizeManager {
+
+    private static final String TAG_WIDTH = "size.width"; // 列宽变更
+    private static final String TAG_HEIGHT = "size.height"; // 行高变更
 
     // 用户表＞测量表＞默认值
     private IntIntMap userWidths; // 用户列宽表
@@ -19,8 +22,7 @@ public class LattSizeManager extends BaseService implements SizeManager {
     private IntIntMap measuredHeights; // 测量行高表
     private int defaultWidth; // 默认列宽
     private int defaultHeight; // 默认行高
-    private boolean measureWidthEnabled = true; // 是否允许测量列宽
-    private boolean measureHeightEnabled = true; // 是否允许测量行高
+    private int measureMode = LayoutEngine.MEASURE_MODE_WIDTH; // 测量模式(调度器写入，本地快速判断)
 
     public LattSizeManager() {
         userWidths = new IntIntHash();
@@ -82,7 +84,7 @@ public class LattSizeManager extends BaseService implements SizeManager {
         LayoutEngine le = getService(LayoutEngine.KEY);
         if (le == null) return;
 
-        withService(Recorder.KEY, Recorder::startLayout);
+        withService(LayoutScope.KEY, s -> s.enter(TAG_WIDTH));
         try {
             withService(HolderManager.KEY, hm -> {
                 int prefetchLeft = hm.getPrefetchLeft();
@@ -108,7 +110,7 @@ public class LattSizeManager extends BaseService implements SizeManager {
             });
             le.updateWidth(col, oldWidth, width, gravity);
         } finally {
-            withService(Recorder.KEY, Recorder::endLayout);
+            withService(LayoutScope.KEY, LayoutScope::exit);
         }
     }
 
@@ -138,7 +140,7 @@ public class LattSizeManager extends BaseService implements SizeManager {
         LayoutEngine le = getService(LayoutEngine.KEY);
         if (le == null) return;
 
-        withService(Recorder.KEY, Recorder::startLayout);
+        withService(LayoutScope.KEY, s -> s.enter(TAG_HEIGHT));
         try {
             withService(HolderManager.KEY, hm -> {
                 int prefetchLeft = hm.getPrefetchLeft();
@@ -164,7 +166,7 @@ public class LattSizeManager extends BaseService implements SizeManager {
             });
             le.updateHeight(row, oldHeight, height, gravity);
         } finally {
-            withService(Recorder.KEY, Recorder::endLayout);
+            withService(LayoutScope.KEY, LayoutScope::exit);
         }
     }
 
@@ -199,7 +201,7 @@ public class LattSizeManager extends BaseService implements SizeManager {
     }
 
     @Override
-    public void invalidateColMeasure(int col) {
+    public void rescanCol(int col) {
         if (!measuredWidths.has(col)) return;
         int oldWidth = getColWidth(col);
         measuredWidths.remove(col);
@@ -207,18 +209,18 @@ public class LattSizeManager extends BaseService implements SizeManager {
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
         if (le == null || adp == null) return;
         LayoutModel model = le.getLayoutModel();
-        if (canMeasureWidth(col) && adp.containsCol(col)) {
-            withService(HolderManager.KEY, hm -> hm.measureCol(col, model.rowStart, model.rowEnd));
+        if (getColMeasureMode(col) == LayoutEngine.MEASURE_MODE_WIDTH && adp.containsCol(col)) {
+            withService(HolderManager.KEY, hm -> hm.rescanCol(col, model.rowStart, model.rowEnd));
         }
         int newWidth = getColWidth(col);
         if (newWidth != oldWidth) {
-            // 宽度变化只影响右侧,偏移不动
+            // 宽度变化只影响右侧，偏移不动
             le.updateWidth(col, oldWidth, newWidth, LayoutEngine.DIMEN_GRAVITY_START);
         }
     }
 
     @Override
-    public void invalidateRowMeasure(int row) {
+    public void rescanRow(int row) {
         if (!measuredHeights.has(row)) return;
         int oldHeight = getRowHeight(row);
         measuredHeights.remove(row);
@@ -226,12 +228,12 @@ public class LattSizeManager extends BaseService implements SizeManager {
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
         if (le == null || adp == null) return;
         LayoutModel model = le.getLayoutModel();
-        if (canMeasureHeight(row) && adp.containsRow(row)) {
-            withService(HolderManager.KEY, hm -> hm.measureRow(row, model.colStart, model.colEnd));
+        if (getRowMeasureMode(row) == LayoutEngine.MEASURE_MODE_HEIGHT && adp.containsRow(row)) {
+            withService(HolderManager.KEY, hm -> hm.rescanRow(row, model.colStart, model.colEnd));
         }
         int newHeight = getRowHeight(row);
         if (newHeight != oldHeight) {
-            // 高度变化只影响下侧,偏移不动
+            // 高度变化只影响下侧，偏移不动
             le.updateHeight(row, oldHeight, newHeight, LayoutEngine.DIMEN_GRAVITY_START);
         }
     }
@@ -319,7 +321,7 @@ public class LattSizeManager extends BaseService implements SizeManager {
 
     @Override
     public void updateMeasuredWidth(int col, int width, boolean reflow) {
-        if (!canMeasureWidth(col)) return;
+        if (getColMeasureMode(col) != LayoutEngine.MEASURE_MODE_WIDTH) return;
         int oldWidth = getColWidth(col);
         int newWidth = Math.max(measuredWidths.get(col), width);
         if (newWidth == measuredWidths.get(col) && measuredWidths.has(col)) return;
@@ -330,7 +332,7 @@ public class LattSizeManager extends BaseService implements SizeManager {
 
     @Override
     public void updateMeasuredHeight(int row, int height, boolean reflow) {
-        if (!canMeasureHeight(row)) return;
+        if (getRowMeasureMode(row) != LayoutEngine.MEASURE_MODE_HEIGHT) return;
         int oldHeight = getRowHeight(row);
         int newHeight = Math.max(measuredHeights.get(row), height);
         if (newHeight == measuredHeights.get(row) && measuredHeights.has(row)) return;
@@ -340,33 +342,31 @@ public class LattSizeManager extends BaseService implements SizeManager {
     }
 
     @Override
-    public boolean canMeasureWidth(int col) {
-        return measureWidthEnabled && !userWidths.has(col);
+    public void setMeasureMode(int mode) {
+        measureMode = mode;
     }
 
     @Override
-    public boolean canMeasureHeight(int row) {
-        return measureHeightEnabled && !userHeights.has(row);
+    public int getMeasureMode() {
+        return measureMode;
     }
 
     @Override
-    public void setMeasureWidthEnabled(boolean enabled) {
-        measureWidthEnabled = enabled;
+    public int getColMeasureMode(int col) {
+        // 用户定了宽度的列不测量
+        if (measureMode == LayoutEngine.MEASURE_MODE_WIDTH && userWidths.has(col)) {
+            return LayoutEngine.MEASURE_MODE_NONE;
+        }
+        return measureMode;
     }
 
     @Override
-    public void setMeasureHeightEnabled(boolean enabled) {
-        measureHeightEnabled = enabled;
-    }
-
-    @Override
-    public boolean isMeasureWidthEnabled() {
-        return measureWidthEnabled;
-    }
-
-    @Override
-    public boolean isMeasureHeightEnabled() {
-        return measureHeightEnabled;
+    public int getRowMeasureMode(int row) {
+        // 用户定了高度的行不测量
+        if (measureMode == LayoutEngine.MEASURE_MODE_HEIGHT && userHeights.has(row)) {
+            return LayoutEngine.MEASURE_MODE_NONE;
+        }
+        return measureMode;
     }
 
     @Override

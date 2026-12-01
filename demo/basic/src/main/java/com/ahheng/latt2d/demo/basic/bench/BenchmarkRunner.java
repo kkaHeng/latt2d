@@ -15,6 +15,8 @@ public final class BenchmarkRunner {
     private final BenchmarkEnv env; // 测试环境
     private int enter; // 回调计数
     private int exit;
+    private int peek; // 探测列/行回调计数
+    private int diffCount; // 比对回调计数
 
     public BenchmarkRunner(BenchmarkEnv env) {
         this.env = env;
@@ -30,6 +32,14 @@ public final class BenchmarkRunner {
 
     public int exitCount() {
         return exit;
+    }
+
+    public int peekCount() {
+        return peek;
+    }
+
+    public int diffCount() {
+        return diffCount;
     }
 
     // 创建被测引擎(平台回调只计数,不渲染)
@@ -56,23 +66,13 @@ public final class BenchmarkRunner {
             }
         }, new LayoutEngine.PlatformInterface() {
             @Override
-            public void enterCol(int col, int rowStart, int rowEnd) {
-                enter += rowEnd - rowStart + 1;
+            public void loadCol(int col, int rowStart, int rowEnd) {
+                peek += rowEnd - rowStart + 1;
             }
 
             @Override
-            public void exitCol(int col, int rowStart, int rowEnd) {
-                exit += rowEnd - rowStart + 1;
-            }
-
-            @Override
-            public void enterRow(int row, int colStart, int colEnd) {
-                enter += colEnd - colStart + 1;
-            }
-
-            @Override
-            public void exitRow(int row, int colStart, int colEnd) {
-                exit += colEnd - colStart + 1;
+            public void loadRow(int row, int colStart, int colEnd) {
+                peek += colEnd - colStart + 1;
             }
 
             @Override
@@ -94,6 +94,15 @@ public final class BenchmarkRunner {
             public int getRowHeight(int row) {
                 return env.cellSize();
             }
+
+            @Override
+            public void onPreDiff(int colStart, int rowStart, int colEnd, int rowEnd) {
+                diffCount++;
+            }
+
+            @Override
+            public void onPostDiff(LayoutModel model) {
+            }
         });
         engine.setWindowWidth(env.viewWidth());
         engine.setWindowHeight(env.viewHeight());
@@ -107,6 +116,8 @@ public final class BenchmarkRunner {
         var engine = createEngine();
         enter = 0;
         exit = 0;
+        peek = 0;
+        diffCount = 0;
         var samples = new long[1];
         var start = System.nanoTime();
         engine.seek(col, row);
@@ -121,6 +132,8 @@ public final class BenchmarkRunner {
         var engine = createEngine();
         enter = 0;
         exit = 0;
+        peek = 0;
+        diffCount = 0;
         var rnd = new Random();
         var samples = new long[iterations];
         var wall = 0;
@@ -143,6 +156,8 @@ public final class BenchmarkRunner {
         var engine = createEngine();
         enter = 0;
         exit = 0;
+        peek = 0;
+        diffCount = 0;
         var rnd = new Random();
         var samples = new long[iterations];
         var wall = 0;

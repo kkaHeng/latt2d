@@ -247,8 +247,7 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 快速旅行弹出菜单(复刻 TravellerMenuItem:九个方位 + 随机传送)
     private void showTravelMenu(View anchor) {
-        var menu = new PopupMenu(this, anchor, 0,
-            com.google.android.material.R.attr.popupMenuStyle, 0);
+        var menu = new PopupMenu(this, anchor, 0, X_POPUP_MENU_STYLE, 0);
         for (var i = 0; i < TRAVEL_LABELS.length; i++) {
             menu.getMenu().add(0, i, i, TRAVEL_LABELS[i]);
         }

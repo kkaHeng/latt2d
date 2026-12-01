@@ -9,6 +9,12 @@ public interface LayoutEngine extends Service {
 
     Key<LayoutEngine> KEY = Key.of("layout.engine", LayoutEngine.class);
 
+    // 测量模式(全局只有一档，两轴互斥)
+
+    int MEASURE_MODE_NONE = 0; // 不测量
+    int MEASURE_MODE_WIDTH = 1; // 测量宽度，高度走默认值
+    int MEASURE_MODE_HEIGHT = 2; // 测量高度，宽度走默认值
+
     // 更新尺寸时可用的补偿方式
 
     int DIMEN_NO_SYNC = 0; // 不同步
@@ -57,6 +63,12 @@ public interface LayoutEngine extends Service {
 
     void setWindowHeight(int height);
 
+    // 获取测量模式
+    int getMeasureMode();
+
+    // 设置测量模式
+    void setMeasureMode(int mode);
+
     // 数据边界接口(闭区间)
     interface BoundaryInterface {
 
@@ -77,17 +89,11 @@ public interface LayoutEngine extends Service {
     // 平台交互接口
     interface PlatformInterface {
 
-        // 一列单元格入职
-        void enterCol(int col, int rowStart, int rowEnd);
+        // 预加载一列单元格
+        void loadCol(int col, int rowStart, int rowEnd);
 
-        // 一列单元格离职
-        void exitCol(int col, int rowStart, int rowEnd);
-
-        // 一行单元格入职
-        void enterRow(int row, int colStart, int colEnd);
-
-        // 一行单元格离职
-        void exitRow(int row, int colStart, int colEnd);
+        // 预加载一行单元格
+        void loadRow(int row, int colStart, int colEnd);
 
         // 一个单元格入职
         void enter(int col, int row);
@@ -100,6 +106,12 @@ public interface LayoutEngine extends Service {
 
         // 获取指定行高
         int getRowHeight(int row);
+
+        // 准备处理单元格(新视窗)
+        void onPreDiff(int colStart, int rowStart, int colEnd, int rowEnd);
+
+        // 单元格处理完毕(新模型)
+        void onPostDiff(LayoutModel model);
 
     }
 

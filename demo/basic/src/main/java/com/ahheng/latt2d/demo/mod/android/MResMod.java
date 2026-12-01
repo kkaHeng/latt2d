@@ -20,6 +20,10 @@ public interface MResMod extends ResMod {
     @AttrRes int X_COLOR_PRIMARY_DARK = androidx.appcompat.R.attr.colorPrimaryDark; // 主色调深色版
     @AttrRes int X_COLOR_SWITCH_THUMB_NORMAL = androidx.appcompat.R.attr.colorSwitchThumbNormal; // 开关滑块常态色
 
+    // AppCompat 样式(Material 1.13 起不再自持 popupMenuStyle，改回 AppCompat)
+
+    @AttrRes int X_POPUP_MENU_STYLE = androidx.appcompat.R.attr.popupMenuStyle; // 弹出菜单样式
+
     // Material 颜色（MD3 语义色）
 
     @AttrRes int M_COLOR_CONTAINER = com.google.android.material.R.attr.colorContainer; // 容器底色

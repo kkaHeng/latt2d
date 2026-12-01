@@ -207,7 +207,8 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
         lines[lineCount++] = "绘制 最近 " + alignText(ms(drawLastShown)) + " 均值 " + alignText(ms(drawAvg)) + " 峰值 " + alignText(ms(drawMaxShown));
         lines[lineCount++] = "活跃 " + num(hm.getActiveCount()) + " 濒死 " + num(hm.getDyingCount())
                 + " 预取 " + num(hm.getPrefetchCount()) + " 回收 " + num(hm.getRecycledCount());
-        lines[lineCount++] = "预取队列 峰值 " + num(hm.getPrefetchQueuePeak());
+        lines[lineCount++] = "预取队列 " + num(hm.getPrefetchQueueSize())
+                + " 峰值 " + num(hm.getPrefetchQueuePeak());
         if (model != null) {
             lines[lineCount++] = "视窗 [" + num(model.colStart) + ", " + num(model.rowStart) + "] ~ ["
                     + num(model.colEnd) + ", " + num(model.rowEnd) + "]";

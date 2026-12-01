@@ -38,6 +38,12 @@ public interface Scheduler extends Service {
     // 设置默认行高
     void setDefaultHeight(int height);
 
+    // 设置测量模式(统一改写引擎与尺寸管理器)
+    void setMeasureMode(int mode);
+
+    // 获取测量模式
+    int getMeasureMode();
+
     // 设置适配器
     void setAdapter(BaseLattAdapter adp);
 

@@ -3,42 +3,42 @@ package com.ahheng.latt2d.map.intmap;
 // 整数×整数 哈希表
 public interface IntIntMap {
 
-    // 表 → 值 ? 空
+    // 读取(未命中返回 0)
     int get(int key);
 
-    // 值 → 表
+    // 写入(键已存在则覆写)
     void put(int key, int value);
 
-    // 表 → 值×
+    // 删除
     void remove(int key);
 
-    // 获取元素个数
+    // 元素个数
     int size();
 
-    // 表 ? 值
+    // 是否包含键
     boolean has(int key);
 
-    // 表×
+    // 清空
     void clear();
 
-    // 表 → [值]
+    // 迭代(正序)
     default Iterator it() {
         return it(false);
     }
 
-    // [值] ← 表
+    // 迭代(可指定方向)
     Iterator it(boolean reverse);
 
     // 迭代器
     interface Iterator {
 
-        // 检查是否有下一个，然后前进
+        // 前进到下一项，无下一项返回 false
         boolean next();
 
-        // 获取当前键
+        // 当前键
         int key();
 
-        // 获取当前值
+        // 当前值
         int value();
 
         // 删除当前项

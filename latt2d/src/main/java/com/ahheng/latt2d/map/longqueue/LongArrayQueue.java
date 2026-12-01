@@ -28,7 +28,7 @@ public class LongArrayQueue implements LongQueue {
         count = 0;
     }
 
-    // 队列 ← 值
+    // 入队
     @Override
     public void enqueue(long value) {
         if (count == data.length) {
@@ -39,7 +39,7 @@ public class LongArrayQueue implements LongQueue {
         count++;
     }
 
-    // 值 ← 队列
+    // 出队
     @Override
     public long dequeue() {
         if (count == 0) {
@@ -51,13 +51,13 @@ public class LongArrayQueue implements LongQueue {
         return value;
     }
 
-    // 获取元素个数
+    // 元素个数
     @Override
     public int size() {
         return count;
     }
 
-    // 队列×
+    // 清空
     @Override
     public void clear() {
         head = 0;

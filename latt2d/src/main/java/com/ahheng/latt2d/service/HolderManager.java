@@ -13,23 +13,20 @@ public interface HolderManager extends Service {
 
     Key<HolderManager> KEY = Key.of("holder.manager", HolderManager.class);
 
-    // 加载一列单元格(只探测列宽，行高保持现状)
-    void enterCol(int col, int rowStart, int rowEnd);
+    // 探测一列的列宽(暂存区托管，行高钉死不动)
+    void peekCol(int col, int rowStart, int rowEnd);
 
-    // 卸载一列单元格
-    void exitCol(int col, int rowStart, int rowEnd);
+    // 探测一行的行高(暂存区托管，列宽钉死不动)
+    void peekRow(int row, int colStart, int colEnd);
 
-    // 加载一行单元格(只探测行高，列宽保持现状)
-    void enterRow(int row, int colStart, int colEnd);
-
-    // 卸载一行单元格
-    void exitRow(int row, int colStart, int colEnd);
-
-    // 加载单元格(双轴同时探测，seek 冷启动用)
+    // 单元格入职(进入视窗，双轴确定性测量)
     void enter(int col, int row);
 
-    // 卸载单元格
+    // 单元格离职(离开视窗)
     void exit(int col, int row);
+
+    // 清空暂存区
+    void flushStaging();
 
     // 同步单元格尺寸
     void resize(int col, int row, int width, int height);
@@ -79,18 +76,14 @@ public interface HolderManager extends Service {
     // 检查预取队列是否仍有待消费的坐标
     boolean hasPrefetchPending();
 
-    // 测量列宽
-    void measureCol(int col, int rowStart, int rowEnd);
+    // 按现状重探整列宽度
+    void rescanCol(int col, int rowStart, int rowEnd);
 
-    // 测量行高
-    void measureRow(int row, int colStart, int colEnd);
+    // 按现状重探整行高度
+    void rescanRow(int row, int colStart, int colEnd);
 
     // 探测性测量
-    void unspecified(BaseLattHolder holder, boolean widthEnabled, boolean heightEnabled);
-
-    // 确定性测量
-    void exactly(int oldColStart, int oldRowStart, int oldColEnd, int oldRowEnd,
-                 int newColStart, int newRowStart, int newColEnd, int newRowEnd);
+    void unspecified(BaseLattHolder holder);
 
     // 濒死区开关
     void setDyingEnabled(boolean enabled);
@@ -157,6 +150,9 @@ public interface HolderManager extends Service {
 
     // 获取回收池单元格数量
     int getRecycledCount();
+
+    // 获取预取队列当前数量
+    int getPrefetchQueueSize();
 
     // 获取预取队列历史峰值
     int getPrefetchQueuePeak();

@@ -1,7 +1,6 @@
 package com.ahheng.latt2d.app;
 
 import android.content.Context;
-import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -22,7 +21,10 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.viewpager.widget.PagerAdapter;
 import androidx.viewpager.widget.ViewPager;
 
@@ -76,14 +78,8 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // 状态栏透明，内容延伸到顶部，图标颜色随明暗自动切换
-        getWindow().setStatusBarColor(Color.TRANSPARENT);
-        getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
-        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightStatusBars(!night);
-        int statusBarRes = getResources().getIdentifier("status_bar_height", "dimen", "android");
-        int statusBarInsets = statusBarRes > 0 ? getResources().getDimensionPixelSize(statusBarRes) : dp2px(24);
+        // 内容延伸到系统栏后面，状态栏图标明暗由主题的 windowLightStatusBar 负责
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
 
         // 根容器:被模糊的背景 + 玻璃面板列
         var root = new FrameLayout(this);
@@ -97,8 +93,13 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         root.addView(blurTarget, new FrameLayout.LayoutParams(-1, -1));
         var column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
-        column.setPadding(dp2px(20), statusBarInsets + dp2px(8), dp2px(20), dp2px(12));
         root.addView(column, new FrameLayout.LayoutParams(-1, -1));
+        // 系统栏内边距由 insets 回调填充，兼容刘海/横屏/手势导航
+        ViewCompat.setOnApplyWindowInsetsListener(column, (v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            v.setPadding(dp2px(20) + bars.left, bars.top + dp2px(8), dp2px(20) + bars.right, bars.bottom + dp2px(12));
+            return insets;
+        });
         setContentView(root);
 
         // 头部玻璃面板

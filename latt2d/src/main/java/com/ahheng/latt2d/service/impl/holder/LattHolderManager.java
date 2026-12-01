@@ -8,7 +8,7 @@ import com.ahheng.latt2d.map.longqueue.LongQueue;
 import com.ahheng.latt2d.service.EventListenerManager;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
-import com.ahheng.latt2d.service.Recorder;
+import com.ahheng.latt2d.service.LayoutScope;
 import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.SizeManager;
 import com.ahheng.latt2d.service.Viewport;
@@ -20,10 +20,16 @@ import java.util.ArrayDeque;
 // 单元格管理器
 public class LattHolderManager extends BaseService implements HolderManager {
 
+    private static final String TAG_UPDATE = "update"; // 刷新单个
+    private static final String TAG_UPDATE_RANGE = "update.range"; // 刷新矩形
+    private static final String TAG_UPDATE_COL = "update.col"; // 刷新整列
+    private static final String TAG_UPDATE_ROW = "update.row"; // 刷新整行
+
     private LongObjectMap<BaseLattHolder> activeHolders; // 活跃单元格(所见即所得的)
     private LongObjectMap<BaseLattHolder> dyingHolders; // 濒死单元格(马上要呃啊~的)
-    private LongObjectMap<BaseLattHolder> prefetchHolders; // 预取单元格(我猜马上要进来的)
+    private LongObjectMap<BaseLattHolder> prefetchHolders; // 预取单元格(马上要呜哇——的)
     private LongObjectMap<ArrayDeque<BaseLattHolder>> recycledHolders; // 单元格回收池(已经鼠掉的)
+    private LongObjectMap<BaseLattHolder> stagingHolders; // 暂存单元格(马上要所见即所得的)
 
     // 濒死区
     private int dyingColStart;
@@ -54,45 +60,66 @@ public class LattHolderManager extends BaseService implements HolderManager {
         activeHolders = new LongObjHash<>();
         dyingHolders = new LongObjHash<>();
         prefetchHolders = new LongObjHash<>();
+        stagingHolders = new LongObjHash<>();
         recycledHolders = new LongObjHash<>();
         prefetchQueue = new LongArrayQueue();
     }
 
     @Override
-    public void enterCol(int col, int rowStart, int rowEnd) {
+    public void peekCol(int col, int rowStart, int rowEnd) {
+        SizeManager sm = getService(SizeManager.KEY);
+        if (sm == null || sm.getColMeasureMode(col) != LayoutEngine.MEASURE_MODE_WIDTH) return;
         int row = rowStart;
         while (row <= rowEnd) {
-            enter(col, row, true, false);
+            BaseLattHolder holder = stage(col, row);
+            if (holder != null) {
+                unspecified(holder);
+            }
             if (row == rowEnd) break;
             row++;
         }
     }
 
     @Override
-    public void exitCol(int col, int rowStart, int rowEnd) {
-        int row = rowStart;
-        while (row <= rowEnd) {
-            exit(col, row);
-            if (row == rowEnd) break;
-            row++;
-        }
-    }
-
-    @Override
-    public void enterRow(int row, int colStart, int colEnd) {
+    public void peekRow(int row, int colStart, int colEnd) {
+        SizeManager sm = getService(SizeManager.KEY);
+        if (sm == null || sm.getRowMeasureMode(row) != LayoutEngine.MEASURE_MODE_HEIGHT) return;
         int col = colStart;
         while (col <= colEnd) {
-            enter(col, row, false, true);
+            BaseLattHolder holder = stage(col, row);
+            if (holder != null) {
+                unspecified(holder);
+            }
             if (col == colEnd) break;
             col++;
         }
     }
 
     @Override
-    public void exitRow(int row, int colStart, int colEnd) {
+    public void flushStaging() {
+        for (LongObjectMap.Iterator<BaseLattHolder> it = stagingHolders.it(true); it.next();) {
+            // 面试不通过，再见
+            BaseLattHolder holder = it.value();
+            it.remove();
+            recycle(holder);
+        }
+    }
+
+    @Override
+    public void rescanCol(int col, int rowStart, int rowEnd) {
+        int row = rowStart;
+        while (row <= rowEnd) {
+            unspecified(activeHolders.get(LayoutEngine.toId(col, row)));
+            if (row == rowEnd) break;
+            row++;
+        }
+    }
+
+    @Override
+    public void rescanRow(int row, int colStart, int colEnd) {
         int col = colStart;
         while (col <= colEnd) {
-            exit(col, row);
+            unspecified(activeHolders.get(LayoutEngine.toId(col, row)));
             if (col == colEnd) break;
             col++;
         }
@@ -100,7 +127,19 @@ public class LattHolderManager extends BaseService implements HolderManager {
 
     @Override
     public void enter(int col, int row) {
-        enter(col, row, true, true);
+        BaseLattHolder holder = load(col, row);
+        if (holder != null) {
+            SizeManager sm = getService(SizeManager.KEY);
+            if (sm != null) {
+                holder.measure(true, true, sm.getColWidth(col), sm.getRowHeight(row));
+            }
+            Viewport vp = getService(Viewport.KEY);
+            if (vp != null) {
+                vp.enterHolder(holder);
+            }
+            holder.onEnter();
+            withService(EventListenerManager.KEY, em -> em.fire(LattHolderEventListener.KEY, l -> l.onEnter(holder)));
+        }
     }
 
     @Override
@@ -125,45 +164,12 @@ public class LattHolderManager extends BaseService implements HolderManager {
     }
 
     @Override
-    public void measureCol(int col, int rowStart, int rowEnd) {
-        int row = rowStart;
-        while (row <= rowEnd) {
-            unspecified(activeHolders.get(LayoutEngine.toId(col, row)), true, false);
-            if (row == rowEnd) break;
-            row++;
-        }
-    }
-
-    @Override
-    public void measureRow(int row, int colStart, int colEnd) {
-        int col = colStart;
-        while (col <= colEnd) {
-            unspecified(activeHolders.get(LayoutEngine.toId(col, row)), false, true);
-            if (col == colEnd) break;
-            col++;
-        }
-    }
-
-    // 单元格入职
-    private void enter(int col, int row, boolean widthEnabled, boolean heightEnabled) {
-        BaseLattHolder holder = load(col, row, widthEnabled, heightEnabled); // 转正进活跃区
-        if (holder != null) {
-            Viewport vp = getService(Viewport.KEY);
-            if (vp != null) {
-                vp.enterHolder(holder);
-            }
-            holder.onEnter();
-            withService(EventListenerManager.KEY, em -> em.fire(LattHolderEventListener.KEY, l -> l.onEnter(holder)));
-        }
-    }
-
-    @Override
     public BaseLattHolder getActiveHolder(int col, int row) {
         return activeHolders.get(LayoutEngine.toId(col, row));
     }
 
     // 创建/复用并加载单元格
-    private BaseLattHolder load(int col, int row, boolean widthEnabled, boolean heightEnabled) {
+    private BaseLattHolder load(int col, int row) {
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
         if (adp == null) return null;
 
@@ -175,6 +181,11 @@ public class LattHolderManager extends BaseService implements HolderManager {
         }
         holder = dyingHolders.get(id); // 尝试复活
         dyingHolders.remove(id);
+        if (holder == null) {
+            // 立刻转移农场
+            holder = stagingHolders.get(id);
+            stagingHolders.remove(id);
+        }
         if (holder == null) {
             // 立即转移园区
             holder = prefetchHolders.get(id);
@@ -193,33 +204,31 @@ public class LattHolderManager extends BaseService implements HolderManager {
             }
         }
         if (holder != null) {
-            if (!prefetchMeasureEnabled) {
-                // 预取没探过，只能自己探
-                SizeManager sm = getService(SizeManager.KEY);
-                if (sm != null && (sm.canMeasureWidth(col) || sm.canMeasureHeight(row))) {
-                    unspecified(holder, widthEnabled, heightEnabled);
-                }
-                // 美美贷款 exactly() 售后中
-            }
             activeHolders.put(id, holder);
         }
         return holder;
     }
 
-    // 探测性测量
     @Override
-    public void unspecified(BaseLattHolder holder, boolean widthEnabled, boolean heightEnabled) {
+    public void unspecified(BaseLattHolder holder) {
         SizeManager sm = getService(SizeManager.KEY);
         if (sm == null || holder == null) return;
         int col = holder.col;
         int row = holder.row;
-        // 用户表优先，用户定了的轴不探测
-        boolean canWidth = widthEnabled && sm.canMeasureWidth(col);
-        boolean canHeight = heightEnabled && sm.canMeasureHeight(row);
-        // 细节两边同时探测性测量
-        holder.measure(false, false, sm.getDefaultWidth(), sm.getDefaultHeight());
-        if (canWidth) sm.updateMeasuredWidth(col, holder.getMeasuredWidth(), false);
-        if (canHeight) sm.updateMeasuredHeight(row, holder.getMeasuredHeight(), false);
+        int wm = sm.getColMeasureMode(col);
+        int hm = sm.getRowMeasureMode(row);
+        holder.measure(
+            wm == LayoutEngine.MEASURE_MODE_WIDTH
+            ? false : true,
+            hm == LayoutEngine.MEASURE_MODE_HEIGHT
+            ? false : true,
+            wm == LayoutEngine.MEASURE_MODE_WIDTH
+            ? sm.getDefaultWidth() : sm.getColWidth(col),
+            hm == LayoutEngine.MEASURE_MODE_HEIGHT
+            ? sm.getDefaultHeight() : sm.getRowHeight(row)
+        );
+        if (wm == LayoutEngine.MEASURE_MODE_WIDTH) sm.updateMeasuredWidth(col, holder.getMeasuredWidth(), false);
+        if (hm == LayoutEngine.MEASURE_MODE_HEIGHT) sm.updateMeasuredHeight(row, holder.getMeasuredHeight(), false);
     }
 
     // 复用或创建单元格
@@ -264,109 +273,6 @@ public class LattHolderManager extends BaseService implements HolderManager {
         }
         if (holder != null) {
             holder.measure(true, true, width, height);
-        }
-    }
-
-    @Override
-    public void exactly(int oldColStart, int oldRowStart, int oldColEnd, int oldRowEnd,
-                        int newColStart, int newRowStart, int newColEnd, int newRowEnd) {
-        if (oldColStart > oldColEnd || oldRowStart > oldRowEnd) {
-            // 旧视窗不合法，可能是冷启动，直接全量测量
-            measure(newColStart, newRowStart, newColEnd, newRowEnd);
-            return;
-        }
-        if (newColStart > oldColEnd || newRowStart > oldRowEnd || newColEnd < oldColStart || newRowEnd < oldRowStart) {
-            // 视窗不相交
-            measure(newColStart, newRowStart, newColEnd, newRowEnd);
-            return;
-        }
-        // 示意图
-        // ╔═════════════╦═════════════╦═════════════╗
-        // ║   LeftTop   ║     Top     ║  RightTop   ║
-        // ╠═════════════╬═════════════╬═════════════╣
-        // ║    Left     ║   Window    ║    Right    ║
-        // ╠═════════════╬═════════════╬═════════════╣
-        // ║ LeftBottom  ║   Bottom    ║ RightBottom ║
-        // ╚═════════════╩═════════════╩═════════════╝
-        // col + 1, row + 1
-        // ╔═══════╦═══════╦═══════╗
-        // ║ exit  ║ exit  ║  air  ║
-        // ╠═══════╬═══════╬═══════╣
-        // ║ exit  ║ skip  ║ enter ║
-        // ╠═══════╬═══════╬═══════╣
-        // ║  air  ║ enter ║ enter ║
-        // ╚═══════╩═══════╩═══════╝
-
-        // 先算交集
-        int interColStart = Math.max(oldColStart, newColStart);
-        int interRowStart = Math.max(oldRowStart, newRowStart);
-        int interColEnd = Math.min(oldColEnd, newColEnd);
-        int interRowEnd = Math.min(oldRowEnd, newRowEnd);
-
-        // 再算包围盒
-        int boundColStart = Math.min(oldColStart, newColStart);
-        int boundRowStart = Math.min(oldRowStart, newRowStart);
-        int boundColEnd = Math.max(oldColEnd, newColEnd);
-        int boundRowEnd = Math.max(oldRowEnd, newRowEnd);
-
-        // 视窗扩展方向
-        boolean inLeft = newColStart < oldColStart; // 左扩展
-        boolean inRight = newColEnd > oldColEnd; // 右扩展
-        boolean inTop = newRowStart < oldRowStart; // 上扩展
-        boolean inBottom = newRowEnd > oldRowEnd; // 下扩展
-
-        if (inLeft && inTop) {
-            // 左上角测量
-            measure(boundColStart, boundRowStart, interColStart - 1, interRowStart - 1);
-        }
-        if (inTop) {
-            // 顶部测量
-            measure(interColStart, boundRowStart, interColEnd, interRowStart - 1);
-        }
-        if (inTop && inRight) {
-            // 右上角测量
-            measure(interColEnd + 1, boundRowStart, boundColEnd, interRowStart - 1);
-        }
-        if (inRight) {
-            // 右侧测量
-            measure(interColEnd + 1, interRowStart, boundColEnd, interRowEnd);
-        }
-        if (inRight && inBottom) {
-            // 右下角测量
-            measure(interColEnd + 1, interRowEnd + 1, boundColEnd, boundRowEnd);
-        }
-        if (inBottom) {
-            // 底部测量
-            measure(interColStart, interRowEnd + 1, interColEnd, boundRowEnd);
-        }
-        if (inBottom && inLeft) {
-            // 左下角测量
-            measure(boundColStart, interRowEnd + 1, interColStart - 1, boundRowEnd);
-        }
-        if (inLeft) {
-            // 左侧测量
-            measure(boundColStart, interRowStart, interColStart - 1, interRowEnd);
-        }
-    }
-
-    // 确定性测量
-    private void measure(int colStart, int rowStart, int colEnd, int rowEnd) {
-        SizeManager sm = getService(SizeManager.KEY);
-        if (sm == null) return;
-    	int col = colStart;
-        while (col <= colEnd) {
-            int width = sm.getColWidth(col);
-            int row = rowStart;
-            while (row <= rowEnd) {
-                BaseLattHolder holder = activeHolders.get(LayoutEngine.toId(col, row));
-                if (holder != null) {
-                    holder.measure(true, true, width, sm.getRowHeight(row));
-                }
-                if (row == rowEnd) break;
-                row++;
-            }
-            if (col == colEnd) break;
-            col++;
         }
     }
 
@@ -568,13 +474,18 @@ public class LattHolderManager extends BaseService implements HolderManager {
         if (vp != null) {
             vp.bindHolder(holder, col, row);
         }
-        // 预取时两轴都探测并都写表，走和设置用户尺寸相同的重绑渠道
-        // 两轴的测量都关掉时，预取测量开着也不干活
+        // 预取时按当前测量模式探目标轴并写表，走和设置用户尺寸相同的重绑渠道
         SizeManager sm = prefetchMeasureEnabled ? getService(SizeManager.KEY) : null;
-        if (sm != null && (sm.canMeasureWidth(col) || sm.canMeasureHeight(row))) {
-            holder.measure(false, false, sm.getDefaultWidth(), sm.getDefaultHeight());
-            sm.updateMeasuredWidth(col, holder.getMeasuredWidth(), true);
-            sm.updateMeasuredHeight(row, holder.getMeasuredHeight(), true);
+        LayoutEngine le = getService(LayoutEngine.KEY);
+        if (sm != null && le != null) {
+            int mode = le.getMeasureMode();
+            if (mode == LayoutEngine.MEASURE_MODE_WIDTH) {
+                holder.measure(false, true, sm.getDefaultWidth(), sm.getRowHeight(row));
+                sm.updateMeasuredWidth(col, holder.getMeasuredWidth(), true);
+            } else if (mode == LayoutEngine.MEASURE_MODE_HEIGHT) {
+                holder.measure(true, false, sm.getColWidth(col), sm.getDefaultHeight());
+                sm.updateMeasuredHeight(row, holder.getMeasuredHeight(), true);
+            }
         }
         prefetchHolders.put(id, holder);
     }
@@ -785,18 +696,18 @@ public class LattHolderManager extends BaseService implements HolderManager {
         }
     }
 
-    // 尺寸记录失效后重新探测覆盖范围
-    private void invalidateMeasures(int colStart, int rowStart, int colEnd, int rowEnd) {
+    // 按现状重探覆盖范围的尺寸
+    private void rescanRange(int colStart, int rowStart, int colEnd, int rowEnd) {
         withService(SizeManager.KEY, sm -> {
             int col = colStart;
             while (col <= colEnd) {
-                if (sm.canMeasureWidth(col)) sm.invalidateColMeasure(col);
+                if (sm.getColMeasureMode(col) != LayoutEngine.MEASURE_MODE_NONE) sm.rescanCol(col);
                 if (col == colEnd) break;
                 col++;
             }
             int row = rowStart;
             while (row <= rowEnd) {
-                if (sm.canMeasureHeight(row)) sm.invalidateRowMeasure(row);
+                if (sm.getRowMeasureMode(row) != LayoutEngine.MEASURE_MODE_NONE) sm.rescanRow(row);
                 if (row == rowEnd) break;
                 row++;
             }
@@ -804,18 +715,55 @@ public class LattHolderManager extends BaseService implements HolderManager {
     }
 
     // 更新单元格
+    // 预备区
+
+    // 把单元格借到预备区(只为测量，绑好数据但不进视窗)
+    private BaseLattHolder stage(int col, int row) {
+        long id = LayoutEngine.toId(col, row);
+        BaseLattHolder holder = activeHolders.get(id);
+        if (holder != null) {
+            return holder; // 视窗内的直接借，不动余额
+        }
+        holder = stagingHolders.get(id);
+        if (holder != null) {
+            return holder; // 已经预备过了
+        }
+        BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+        if (adp == null) return null;
+        // 濒死和预取都可以转过来用，省一次创建
+        holder = dyingHolders.get(id);
+        dyingHolders.remove(id);
+        if (holder == null) {
+            holder = prefetchHolders.get(id);
+            prefetchHolders.remove(id);
+        }
+        if (holder == null) {
+            int type = adp.getHolderType(col, row);
+            holder = obtain(type);
+            if (holder == null) return null;
+            holder.col = col;
+            holder.row = row;
+            Viewport vp = getService(Viewport.KEY);
+            if (vp != null) {
+                vp.bindHolder(holder, col, row);
+            }
+        }
+        stagingHolders.put(id, holder);
+        return holder;
+    }
+
     @Override
     public void update(int col, int row) {
         if (col < getRefreshLeft() || col > getRefreshRight()
                 || row < getRefreshTop() || row > getRefreshBottom()) {
             return;
         }
-        withService(Recorder.KEY, Recorder::startLayout);
+        withService(LayoutScope.KEY, s -> s.enter(TAG_UPDATE));
         try {
             rebuild(col, row);
-            invalidateMeasures(col, row, col, row);
+            rescanRange(col, row, col, row);
         } finally {
-            withService(Recorder.KEY, Recorder::endLayout);
+            withService(LayoutScope.KEY, LayoutScope::exit);
         }
     }
 
@@ -835,7 +783,7 @@ public class LattHolderManager extends BaseService implements HolderManager {
             withService(Scheduler.KEY, Scheduler::snap);
             return;
         }
-        withService(Recorder.KEY, Recorder::startLayout);
+        withService(LayoutScope.KEY, s -> s.enter(TAG_UPDATE_RANGE));
         try {
             int col = left;
             while (col <= right) {
@@ -848,9 +796,9 @@ public class LattHolderManager extends BaseService implements HolderManager {
                 if (col == right) break;
                 col++;
             }
-            invalidateMeasures(left, top, right, bottom);
+            rescanRange(left, top, right, bottom);
         } finally {
-            withService(Recorder.KEY, Recorder::endLayout);
+            withService(LayoutScope.KEY, LayoutScope::exit);
         }
     }
 
@@ -858,7 +806,7 @@ public class LattHolderManager extends BaseService implements HolderManager {
     @Override
     public void updateCol(int col) {
         if (col < getRefreshLeft() || col > getRefreshRight()) return;
-        withService(Recorder.KEY, Recorder::startLayout);
+        withService(LayoutScope.KEY, s -> s.enter(TAG_UPDATE_COL));
         try {
             int top = getRefreshTop();
             int bottom = getRefreshBottom();
@@ -868,12 +816,12 @@ public class LattHolderManager extends BaseService implements HolderManager {
                 if (row == bottom) break;
                 row++;
             }
-            invalidateMeasures(col, top, col, bottom);
+            rescanRange(col, top, col, bottom);
             withService(BaseLattAdapter.KEY, adp -> {
                 if (!adp.containsCol(col)) withService(Scheduler.KEY, Scheduler::snap);
             });
         } finally {
-            withService(Recorder.KEY, Recorder::endLayout);
+            withService(LayoutScope.KEY, LayoutScope::exit);
         }
     }
 
@@ -881,7 +829,7 @@ public class LattHolderManager extends BaseService implements HolderManager {
     @Override
     public void updateRow(int row) {
         if (row < getRefreshTop() || row > getRefreshBottom()) return;
-        withService(Recorder.KEY, Recorder::startLayout);
+        withService(LayoutScope.KEY, s -> s.enter(TAG_UPDATE_ROW));
         try {
             int left = getRefreshLeft();
             int right = getRefreshRight();
@@ -891,12 +839,12 @@ public class LattHolderManager extends BaseService implements HolderManager {
                 if (col == right) break;
                 col++;
             }
-            invalidateMeasures(left, row, right, row);
+            rescanRange(left, row, right, row);
             withService(BaseLattAdapter.KEY, adp -> {
                 if (!adp.containsRow(row)) withService(Scheduler.KEY, Scheduler::snap);
             });
         } finally {
-            withService(Recorder.KEY, Recorder::endLayout);
+            withService(LayoutScope.KEY, LayoutScope::exit);
         }
     }
 
@@ -933,8 +881,9 @@ public class LattHolderManager extends BaseService implements HolderManager {
         for (LongObjectMap.Iterator<BaseLattHolder> it = dyingHolders.it(); it.next();) {
             recycle(it.value());
         }
-        // 清理预取区
+        // 清理预取区与暂存区
         clearPrefetch();
+        flushStaging();
 
         // 实例已全部转入回收池
         activeHolders.clear(); // 去死吧活跃区
@@ -1024,6 +973,12 @@ public class LattHolderManager extends BaseService implements HolderManager {
         return recycledCount;
     }
 
+    // 获取预取队列当前数量
+    @Override
+    public int getPrefetchQueueSize() {
+        return prefetchQueue.size();
+    }
+
     // 获取预取队列历史峰值
     @Override
     public int getPrefetchQueuePeak() {
@@ -1043,6 +998,7 @@ public class LattHolderManager extends BaseService implements HolderManager {
         dyingRowStart = 0;
         dyingColEnd =
         dyingRowEnd = -1;
+
     }
 
 }

@@ -8,61 +8,108 @@ public class IntObjSparse <T> implements IntObjectMap<T> {
 
     private final SparseArray<T> array; // 底层稀疏数组
 
+    // 双槽访问缓存：保存最近两次命中的索引，交替访问两个键时都能命中
+    private int cache0; // 最近命中索引
+    private int cache1; // 次近命中索引
+    private int cacheKey0; // 最近命中的键
+    private int cacheKey1; // 次近命中的键
+    private boolean valid0; // 最近缓存有效
+    private boolean valid1; // 次近缓存有效
+
     public IntObjSparse() {
         array = new SparseArray<>();
+        valid0 = false;
+        valid1 = false;
     }
 
     // 指定初始容量
     public IntObjSparse(int capacity) {
         array = new SparseArray<>(capacity);
+        valid0 = false;
+        valid1 = false;
     }
 
-    // 表 → 值 ? 空(null)(未命中需配合 has() 区分)
+    // 读取(未命中返回 null)
     @Override
     public T get(int key) {
-        return array.get(key);
+        int index = findIndex(key);
+        if (index < 0) {
+            return null;
+        }
+        return array.valueAt(index);
     }
 
-    // 值 → 表
+    // 查找键所在索引，未命中返回 -1
+    private int findIndex(int key) {
+        if (valid0 && cacheKey0 == key) {
+            return cache0;
+        }
+        if (valid1 && cacheKey1 == key) {
+            cacheShift(cache1, cacheKey1);
+            return cache0;
+        }
+        int index = array.indexOfKey(key);
+        if (index >= 0) {
+            cacheShift(index, key);
+        }
+        return index;
+    }
+
+    // 更新双槽缓存
+    private void cacheShift(int index, int key) {
+        if (!valid0 || cacheKey0 != key) {
+            cache1 = cache0;
+            cacheKey1 = cacheKey0;
+            valid1 = valid0;
+            cache0 = index;
+            cacheKey0 = key;
+            valid0 = true;
+        }
+    }
+
+    // 写入(键已存在则覆写)
     @Override
     public void put(int key, T value) {
         java.util.Objects.requireNonNull(value, "值不能为空");
-        array.put(key, value);
+        array.put(key, value); // 有序数组可能搬移，缓存全部失效
+        valid0 = false;
+        valid1 = false;
     }
 
-    // 表 → 值×
+    // 删除
     @Override
     public void remove(int key) {
-        array.delete(key);
+        array.delete(key); // 有序数组可能搬移，缓存全部失效
+        valid0 = false;
+        valid1 = false;
     }
 
-    // 获取元素个数
+    // 元素个数
     @Override
     public int size() {
         return array.size();
     }
 
-    // 表 ? 值
+    // 是否包含键
     @Override
     public boolean has(int key) {
-        return array.indexOfKey(key) >= 0;
+        return findIndex(key) >= 0;
     }
 
-    // 表×
+    // 清空
     @Override
     public void clear() {
         array.clear();
+        valid0 = false;
+        valid1 = false;
     }
 
-    // [值] ← 表
-    // 正向(false): 从头到尾
-    // 逆向(true): 从尾到头，删除当前项无需搬移剩余元素，性能最佳
+    // 迭代(正序从头到尾，逆序从尾到头；逆序删除当前项无需搬移)
     @Override
     public Iterator<T> it(boolean reverse) {
         return new ArrayIterator(reverse);
     }
 
-    // 迭代器
     private class ArrayIterator implements Iterator<T> {
 
         private final boolean reverse; // 遍历方向(true 为从尾到头)
@@ -75,7 +122,7 @@ public class IntObjSparse <T> implements IntObjectMap<T> {
             valid = false;
         }
 
-        // 检查是否有下一个，然后前进
+        // 前进到下一项，无下一项返回 false
         @Override
         public boolean next() {
             if (reverse) {
@@ -95,13 +142,13 @@ public class IntObjSparse <T> implements IntObjectMap<T> {
             return true;
         }
 
-        // 获取当前键
+        // 当前键
         @Override
         public int key() {
             return array.keyAt(index);
         }
 
-        // 获取当前值
+        // 当前值
         @Override
         public T value() {
             return array.valueAt(index);

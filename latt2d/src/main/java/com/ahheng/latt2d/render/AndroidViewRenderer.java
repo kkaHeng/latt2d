@@ -59,6 +59,11 @@ public interface AndroidViewRenderer {
 
     int getPaddingTop();
 
+    // 测量模式(复刻自布局引擎)
+    int MEASURE_MODE_NONE = LayoutEngine.MEASURE_MODE_NONE; // 不测量
+    int MEASURE_MODE_WIDTH = LayoutEngine.MEASURE_MODE_WIDTH; // 测量宽度，高度走默认值
+    int MEASURE_MODE_HEIGHT = LayoutEngine.MEASURE_MODE_HEIGHT; // 测量高度，宽度走默认值
+
     // 对齐方式(复刻自布局引擎)
     int DIMEN_NO_SYNC = LayoutEngine.DIMEN_NO_SYNC; // 不对齐
     int DIMEN_GRAVITY_CENTER = LayoutEngine.DIMEN_GRAVITY_CENTER; // 居中对齐
@@ -120,37 +125,35 @@ public interface AndroidViewRenderer {
 
     // 测量尺寸
 
-    default void setMeasureWidthEnabled(boolean enabled) {
-        getServiceManager().withService(SizeManager.KEY, sm -> sm.setMeasureWidthEnabled(enabled));
+    // 设置测量模式(MEASURE_MODE_NONE / WIDTH / HEIGHT)
+    default void setMeasureMode(int mode) {
+        Scheduler s = getScheduler();
+        if (s != null) s.setMeasureMode(mode);
     }
 
-    default void setMeasureHeightEnabled(boolean enabled) {
-        getServiceManager().withService(SizeManager.KEY, sm -> sm.setMeasureHeightEnabled(enabled));
+    // 获取测量模式
+    default int getMeasureMode() {
+        Scheduler s = getScheduler();
+        return s == null ? LayoutEngine.MEASURE_MODE_NONE : s.getMeasureMode();
     }
 
-    default boolean isMeasureWidthEnabled() {
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        return sm == null || sm.isMeasureWidthEnabled();
-    }
-
-    default boolean isMeasureHeightEnabled() {
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        return sm == null || sm.isMeasureHeightEnabled();
-    }
-
+    // 丢弃指定列的测量记录并刷新
     default void deleteColMeasure(int col) {
         getServiceManager().withService(SizeManager.KEY, sm -> sm.deleteColMeasure(col));
     }
 
+    // 丢弃指定行的测量记录并刷新
     default void deleteRowMeasure(int row) {
         getServiceManager().withService(SizeManager.KEY, sm -> sm.deleteRowMeasure(row));
     }
 
+    // 检查指定列是否有测量记录
     default boolean hasMeasuredWidth(int col) {
         SizeManager sm = getServiceManager().get(SizeManager.KEY);
         return sm != null && sm.hasMeasuredWidth(col);
     }
 
+    // 检查指定行是否有测量记录
     default boolean hasMeasuredHeight(int row) {
         SizeManager sm = getServiceManager().get(SizeManager.KEY);
         return sm != null && sm.hasMeasuredHeight(row);

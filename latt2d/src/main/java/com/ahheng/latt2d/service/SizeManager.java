@@ -44,11 +44,11 @@ public interface SizeManager extends Service {
     // 更新测量高度(reflow 为 true 时整行重绑并补偿位移)
     void updateMeasuredHeight(int row, int height, boolean reflow);
 
-    // 使指定列的测量记录失效并重新探测
-    void invalidateColMeasure(int col);
+    // 丢弃指定列的测量记录，按视窗现状重探并刷新
+    void rescanCol(int col);
 
-    // 使指定行的测量记录失效并重新探测
-    void invalidateRowMeasure(int row);
+    // 丢弃指定行的测量记录，按视窗现状重探并刷新
+    void rescanRow(int row);
 
     // 删除指定列的测量记录并刷新
     void deleteColMeasure(int col);
@@ -59,23 +59,17 @@ public interface SizeManager extends Service {
     // 删除全部测量记录
     void clearMeasuredDimens();
 
-    // 是否可测量宽度
-    boolean canMeasureWidth(int col);
+    // 设置测量模式(由调度器统一写入)
+    void setMeasureMode(int mode);
 
-    // 是否可测量高度
-    boolean canMeasureHeight(int row);
+    // 获取测量模式
+    int getMeasureMode();
 
-    // 设置启用测量宽度
-    void setMeasureWidthEnabled(boolean enabled);
+    // 获取列的测量模式(用户定了宽度的列返回 NONE)
+    int getColMeasureMode(int col);
 
-    // 设置启用测量高度
-    void setMeasureHeightEnabled(boolean enabled);
-
-    // 检查启用测量宽度
-    boolean isMeasureWidthEnabled();
-
-    // 检查启用测量高度
-    boolean isMeasureHeightEnabled();
+    // 获取行的测量模式(用户定了高度的行返回 NONE)
+    int getRowMeasureMode(int row);
 
     // 检查是否包含测量宽度
     boolean hasMeasuredWidth(int col);

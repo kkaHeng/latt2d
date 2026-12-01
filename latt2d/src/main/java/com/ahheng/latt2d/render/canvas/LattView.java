@@ -16,7 +16,7 @@ import com.ahheng.latt2d.service.DebugPanel;
 import com.ahheng.latt2d.service.EventListenerManager;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
-import com.ahheng.latt2d.service.Recorder;
+import com.ahheng.latt2d.service.LayoutScope;
 import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.ServiceManager;
 import com.ahheng.latt2d.service.SizeManager;
@@ -37,7 +37,7 @@ public class LattView extends View implements AndroidViewRenderer {
     private Scheduler scheduler; // 核心调度器
     private UserInputHandler userInputHandler; // 用户输入处理器
     private LattUserInputEdgeEffect edgeEffect; // 边缘触摸效果
-    private Recorder recorder; // 布局事务记录器
+    private LayoutScope scope; // 布局作用域
     private LattDebugPanel debugPanel; // 调试面板(仅调试期间存在实例)
     private boolean debugEnabled; // 调试面板开关
     private long prepStart; // 事务计时起点
@@ -91,27 +91,23 @@ public class LattView extends View implements AndroidViewRenderer {
             return holder;
         }
         @Override
-        public void layoutHolders(LayoutModel model) {
-            layout(model);
-        }
-        @Override
         public void clearHolders() {
         }
     };
 
     // 布局阶段监听器
-    private Recorder.LayoutEventListener layoutEventListener = new Recorder.LayoutEventListener() {
+    private LayoutScope.LayoutEventListener layoutEventListener = new LayoutScope.LayoutEventListener() {
         @Override
-        public void onStartLayout(Recorder recorder) {
+        public void onEnterScope(LayoutScope scope) {
             // 最外层事务开始，记录准备耗时起点
-            if (debugPanel != null && recorder.getCurrentDepth() == 1) {
+            if (debugPanel != null && scope.getDepth() == 1) {
                 prepStart = System.nanoTime();
             }
         }
         @Override
-        public void onEndLayout(Recorder recorder) {
+        public void onExitScope(LayoutScope scope) {
             // 只在最外层事务闭合时统一处理，嵌套的内层结束一律跳过
-            if (!recorder.isFullyClosed()) {
+            if (!scope.isIdle()) {
                 return;
             }
             LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
@@ -161,7 +157,7 @@ public class LattView extends View implements AndroidViewRenderer {
     private void init(Context context) {
     	scheduler = new LattScheduler();
         scheduler.init(new ServiceManager());
-        recorder = getServiceManager().get(Recorder.KEY);
+        scope = getServiceManager().get(LayoutScope.KEY);
         getServiceManager().register(Viewport.KEY, viewport);
         getServiceManager().register(UserInputHandler.KEY, (
             userInputHandler = new LattUserInputHandler(context))
@@ -169,7 +165,7 @@ public class LattView extends View implements AndroidViewRenderer {
         getServiceManager().register(LattUserInputEdgeEffect.KEY, (
             edgeEffect = new LattUserInputEdgeEffect(context))
         );
-        getServiceManager().get(EventListenerManager.KEY).subscribe(Recorder.LayoutEventListener.KEY, layoutEventListener);
+        getServiceManager().get(EventListenerManager.KEY).subscribe(LayoutScope.LayoutEventListener.KEY, layoutEventListener);
         setClickable(true); // 画布端自行消费触摸
         getServiceManager().withService(SizeManager.KEY, sm -> {
             // 默认 80dp * 45dp
@@ -488,7 +484,7 @@ public class LattView extends View implements AndroidViewRenderer {
 
     // 设置适配器
     public void setAdapter(Adapter adapter) {
-        if (recorder != null && !recorder.isFullyClosed()) {
+        if (scope != null && !scope.isIdle()) {
             throw new IllegalStateException("不能在布局过程中修改适配器");
         }
         cancelUserInput();
@@ -527,7 +523,7 @@ public class LattView extends View implements AndroidViewRenderer {
     // 事务期间挂起布局请求，闭合后统一执行
     @Override
     public void requestLayout() {
-        if (recorder != null && recorder.getCurrentDepth() != 0) {
+        if (scope != null && scope.getDepth() != 0) {
             requestLayout = true;
             return;
         }

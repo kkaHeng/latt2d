@@ -11,6 +11,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 // 崩溃展示页：独立 :crash 进程运行，展示并复制上次崩溃堆栈
 public class CrashActivity extends AppCompatActivity {
@@ -58,6 +61,12 @@ public class CrashActivity extends AppCompatActivity {
         page.addView(root, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
 
+        // 系统栏内边距由 insets 回调填充，避免标题顶进状态栏
+        ViewCompat.setOnApplyWindowInsetsListener(page, (v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
         setContentView(page);
     }
 

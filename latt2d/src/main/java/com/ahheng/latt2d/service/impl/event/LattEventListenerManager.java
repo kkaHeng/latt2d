@@ -132,7 +132,7 @@ public class LattEventListenerManager extends BaseService implements EventListen
             try {
                 action.exec((T) listener);
             } catch (Exception e) {
-                // 这位似了，下一位
+                // 抬走，下一位
                 if (errors == null) errors = new ArrayList<>(1);
                 errors.add(e);
             }

@@ -4,32 +4,32 @@ import java.util.Arrays;
 import java.util.Objects;
 
 // 长整数×对象 开放寻址哈希表(线性探测)
-// get 未命中时返回 null，调用方需配合 has() 区分
+// 未命中时 get 返回 null，需要区分时配合 has 使用
 public class LongObjHash <T> implements LongObjectMap<T> {
 
-    private static final byte STATE_EMPTY = 0; // 槽状态: 空
-    private static final byte STATE_USED = 1; // 槽状态: 占用
-    private static final byte STATE_DEAD = 2; // 槽状态: 墓碑
+    private static final byte STATE_EMPTY = 0; // 空槽
+    private static final byte STATE_USED = 1; // 占用
+    private static final byte STATE_DEAD = 2; // 墓碑
 
     private static final float LOAD_FACTOR = 0.6f; // 扩容阈值
 
     private long[] keys; // 键表
     private Object[] values; // 值表
-    private byte[] states; // 槽状态表
-    private int mask; // 容量掩码(容量-1)
+    private byte[] states; // 槽状态
+    private int mask; // 容量掩码
     private int threshold; // 扩容阈值
     private int count; // 元素个数
     private int deadCount; // 墓碑个数
 
-    // 连续访问缓存: 记录上次命中槽，比对时直接用槽内键值
-    private int lastSlot; // 缓存槽
-    private boolean lastValid; // 缓存有效性
+    // 双槽访问缓存：保存最近两次命中的槽位，交替访问两个键时都能命中
+    private int cache0; // 最近命中槽
+    private int cache1; // 次近命中槽
 
     public LongObjHash() {
         this(16);
     }
 
-    // 指定初始容量(自动向上取 2 的幂)
+    // 指定初始容量(向上取 2 的幂)
     public LongObjHash(int capacity) {
         int size = 16;
         while (size < capacity) {
@@ -42,10 +42,10 @@ public class LongObjHash <T> implements LongObjectMap<T> {
         threshold = (int) (size * LOAD_FACTOR);
         count = 0;
         deadCount = 0;
-        lastValid = false;
+        cache0 = 0;
+        cache1 = 0;
     }
 
-    // 表 → 值 ? 空(null)(未命中需配合 has() 区分)
     @Override
     @SuppressWarnings("unchecked")
     public T get(long key) {
@@ -56,14 +56,13 @@ public class LongObjHash <T> implements LongObjectMap<T> {
         return (T) values[slot];
     }
 
-    // 值 → 表
     @Override
     public void put(long key, T value) {
         Objects.requireNonNull(value, "值不能为空");
         int slot = findInsertSlot(key);
         if (slot < 0) {
-            // 键已存在，直接覆写(缓存槽即命中槽)
-            values[lastSlot] = value;
+            // 键已存在，findInsertSlot 已把命中的槽放进 cache0
+            values[cache0] = value;
             return;
         }
         if (states[slot] == STATE_DEAD) {
@@ -73,15 +72,13 @@ public class LongObjHash <T> implements LongObjectMap<T> {
         values[slot] = value;
         states[slot] = STATE_USED;
         count++;
-        lastSlot = slot;
-        lastValid = true;
+        cacheShift(slot);
         if (count + deadCount > threshold) {
-            // 存活元素不过半:原地重排清墓碑不扩容，避免删除后的下一次 put 翻倍到极低占用率
+            // 存活元素不过半时原地重排清墓碑，避免删除后下一次写入直接翻倍
             resize(count > (keys.length >> 1) ? keys.length << 1 : keys.length);
         }
     }
 
-    // 表 → 值×
     @Override
     public void remove(long key) {
         int slot = findSlot(key);
@@ -93,69 +90,76 @@ public class LongObjHash <T> implements LongObjectMap<T> {
         values[slot] = null; // 释放引用
         count--;
         deadCount++;
-        if (lastValid && lastSlot == slot) {
-            lastValid = false; // 缓存项被删，失效
-        }
         // 表过空时收缩
         if (keys.length > 16 && count < keys.length >> 2) {
             resize(keys.length >> 1);
         }
     }
 
-    // 获取元素个数
     @Override
     public int size() {
         return count;
     }
 
-    // 表 ? 值
     @Override
     public boolean has(long key) {
         return findSlot(key) >= 0;
     }
 
-    // 表×
     @Override
     public void clear() {
         Arrays.fill(values, null);
-        Arrays.fill(states, (byte) STATE_EMPTY);
+        Arrays.fill(states, STATE_EMPTY);
         count = 0;
         deadCount = 0;
-        lastValid = false;
+        cache0 = 0;
+        cache1 = 0;
     }
 
-    // [值] ← 表
-    // 删除性能与遍历方向无关(墓碑删除零搬移)
+    // 墓碑删除零搬移，遍历方向不影响删除性能
     @Override
     public Iterator<T> it(boolean reverse) {
         return new TableIterator(reverse);
     }
 
-    // 探测键所在槽，未命中返回 -1
+    // 更新双槽缓存
+    private void cacheShift(int slot) {
+        if (slot != cache0) {
+            cache1 = cache0;
+            cache0 = slot;
+        }
+    }
+
+    // 查找键所在槽，未命中返回 -1
     private int findSlot(long key) {
-        // 缓存先行
-        if (lastValid && keys[lastSlot] == key) {
-            return lastSlot;
+        if (states[cache0] == STATE_USED && keys[cache0] == key) {
+            return cache0;
+        }
+        if (states[cache1] == STATE_USED && keys[cache1] == key) {
+            cacheShift(cache1);
+            return cache0;
         }
         int slot = hash(key);
         while (true) {
             int state = states[slot];
             if (state == STATE_EMPTY) {
-                return -1; // 撞到空槽，键必不存在
+                return -1; // 撞到空槽，键必然不存在
             }
             if (state == STATE_USED && keys[slot] == key) {
-                lastSlot = slot;
-                lastValid = true;
+                cacheShift(slot);
                 return slot;
             }
-            slot = (slot + 1) & mask; // 线性探测
+            slot = (slot + 1) & mask;
         }
     }
 
-    // 探测可插入槽(复用沿途墓碑)，键已存在时返回 -1
+    // 查找可写入槽(复用沿途首个墓碑)，键已存在时返回 -1 并把该槽放进 cache0
     private int findInsertSlot(long key) {
-        // 缓存先行
-        if (lastValid && keys[lastSlot] == key && states[lastSlot] == STATE_USED) {
+        if (states[cache0] == STATE_USED && keys[cache0] == key) {
+            return -1;
+        }
+        if (states[cache1] == STATE_USED && keys[cache1] == key) {
+            cacheShift(cache1);
             return -1;
         }
         int slot = hash(key);
@@ -163,7 +167,7 @@ public class LongObjHash <T> implements LongObjectMap<T> {
         while (true) {
             int state = states[slot];
             if (state == STATE_EMPTY) {
-                // 撞到空槽，键必不存在，用墓碑或当前槽
+                // 撞到空槽，键必然不存在，优先复用墓碑
                 return tombstone >= 0 ? tombstone : slot;
             }
             if (state == STATE_DEAD) {
@@ -171,9 +175,8 @@ public class LongObjHash <T> implements LongObjectMap<T> {
                     tombstone = slot;
                 }
             } else if (keys[slot] == key) {
-                lastSlot = slot;
-                lastValid = true;
-                return -1; // 键已存在
+                cacheShift(slot);
+                return -1;
             }
             slot = (slot + 1) & mask;
         }
@@ -192,7 +195,8 @@ public class LongObjHash <T> implements LongObjectMap<T> {
         mask = newCapacity - 1;
         threshold = (int) (newCapacity * LOAD_FACTOR);
         deadCount = 0;
-        lastValid = false;
+        cache0 = 0;
+        cache1 = 0;
 
         int moved = 0;
         for (int i = 0; i < oldLength && moved < count; i++) {
@@ -210,14 +214,13 @@ public class LongObjHash <T> implements LongObjectMap<T> {
         }
     }
 
-    // 键散列(64 位混合 + 高低位折叠)
+    // 键散列(64 位乘法散列 + 高低位折叠)
     private int hash(long key) {
         long h = key * -7046029254386353131L; // 0x9E3779B97F4A7C15
         h ^= h >>> 32;
         return (int) (h ^ (h >>> 32)) & mask;
     }
 
-    // 迭代器
     private class TableIterator implements Iterator<T> {
 
         private final boolean reverse; // 遍历方向
@@ -229,7 +232,6 @@ public class LongObjHash <T> implements LongObjectMap<T> {
             cursor = reverse ? keys.length : 0;
         }
 
-        // 检查是否有下一个，然后前进
         @Override
         public boolean next() {
             if (reverse) {
@@ -253,30 +255,24 @@ public class LongObjHash <T> implements LongObjectMap<T> {
             return false;
         }
 
-        // 获取当前键
         @Override
         public long key() {
             return keys[slot];
         }
 
-        // 获取当前值
         @Override
         @SuppressWarnings("unchecked")
         public T value() {
             return (T) values[slot];
         }
 
-        // 删除当前项
         @Override
         public void remove() {
             states[slot] = STATE_DEAD;
             keys[slot] = 0L;
-            values[slot] = null; // 释放引用
+            values[slot] = null;
             count--;
             deadCount++;
-            if (lastValid && lastSlot == slot) {
-                lastValid = false; // 缓存项被删，失效
-            }
         }
 
     }

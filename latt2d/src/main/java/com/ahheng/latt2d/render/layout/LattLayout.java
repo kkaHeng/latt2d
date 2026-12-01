@@ -24,7 +24,7 @@ import com.ahheng.latt2d.service.impl.LattDebugPanel;
 import com.ahheng.latt2d.service.impl.LattScheduler;
 import com.ahheng.latt2d.service.impl.LattUserInputEdgeEffect;
 import com.ahheng.latt2d.service.impl.LattUserInputHandler;
-import com.ahheng.latt2d.service.Recorder;
+import com.ahheng.latt2d.service.LayoutScope;
 import com.ahheng.latt2d.service.impl.holder.BaseLattAdapter;
 import com.ahheng.latt2d.service.impl.holder.BaseLattHolder;
 
@@ -36,7 +36,7 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
 
     private Scheduler scheduler; // 核心调度器
     private UserInputHandler userInputHandler; // 用户输入处理器
-    private Recorder recorder; // 布局事务记录器
+    private LayoutScope scope; // 布局作用域
     private LattDebugPanel debugPanel; // 调试面板(仅调试期间存在实例)
     private boolean debugEnabled; // 调试面板开关
     private boolean clipToPaddingSaved; // 调试面板开启前的内边距裁剪状态
@@ -89,28 +89,24 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
             return holder;
         }
         @Override
-        public void layoutHolders(LayoutModel model) {
-            layout(model);
-        }
-        @Override
         public void clearHolders() {
             removeAllViews();
         }
     };
 
     // 布局阶段监听器
-    private Recorder.LayoutEventListener layoutEventListener = new Recorder.LayoutEventListener() {
+    private LayoutScope.LayoutEventListener layoutEventListener = new LayoutScope.LayoutEventListener() {
         @Override
-        public void onStartLayout(Recorder recorder) {
+        public void onEnterScope(LayoutScope scope) {
             // 最外层事务开始，记录准备耗时起点
-            if (debugPanel != null && recorder.getCurrentDepth() == 1) {
+            if (debugPanel != null && scope.getDepth() == 1) {
                 prepStart = System.nanoTime();
             }
         }
         @Override
-        public void onEndLayout(Recorder recorder) {
+        public void onExitScope(LayoutScope scope) {
             // 只在最外层事务闭合时统一处理，嵌套的内层结束一律跳过
-            if (!recorder.isFullyClosed()) {
+            if (!scope.isIdle()) {
                 return;
             }
             if (requestLayout) {
@@ -163,14 +159,14 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
     	scheduler = new LattScheduler();
         choreographer = Choreographer.getInstance();
         scheduler.init(new ServiceManager());
-        recorder = getServiceManager().get(Recorder.KEY);
+        scope = getServiceManager().get(LayoutScope.KEY);
         getServiceManager().register(Viewport.KEY, viewport);
         userInputHandler = new LattUserInputHandler(context);
         getServiceManager().register(UserInputHandler.KEY, userInputHandler);
         getServiceManager().register(LattUserInputEdgeEffect.KEY, (
             edgeEffect = new LattUserInputEdgeEffect(context))
         );
-        getServiceManager().get(EventListenerManager.KEY).subscribe(Recorder.LayoutEventListener.KEY, layoutEventListener);
+        getServiceManager().get(EventListenerManager.KEY).subscribe(LayoutScope.LayoutEventListener.KEY, layoutEventListener);
         getServiceManager().withService(SizeManager.KEY, sm -> {
             // 默认 80dp * 45dp
             sm.setDefaultWidth((int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 80, getResources().getDisplayMetrics()));
@@ -237,7 +233,7 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
     @Override
     public void requestLayout() {
         requestLayout = true; // 无条件发放，避免存在漏掉的子孙 View
-        if (recorder != null && recorder.getCurrentDepth() != 0) {
+        if (scope != null && scope.getDepth() != 0) {
             return;
         }
         super.requestLayout();
@@ -337,7 +333,7 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
 
     // 设置适配器
     public void setAdapter(Adapter adapter) {
-        if (recorder != null && !recorder.isFullyClosed()) {
+        if (scope != null && !scope.isIdle()) {
             throw new IllegalStateException("不能在布局过程中修改适配器");
         }
         cancelUserInput();

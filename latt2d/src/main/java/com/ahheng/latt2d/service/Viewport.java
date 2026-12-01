@@ -1,7 +1,6 @@
 package com.ahheng.latt2d.service;
 
 import com.ahheng.latt2d.Key;
-import com.ahheng.latt2d.LayoutModel;
 import com.ahheng.latt2d.service.impl.holder.BaseLattHolder;
 
 // 视窗
@@ -20,9 +19,6 @@ public interface Viewport extends Service {
 
     // 创建单元格
     BaseLattHolder createHolder(int holderType);
-
-    // 进行视窗排版
-    void layoutHolders(LayoutModel model);
 
     // 一键去世
     void clearHolders();

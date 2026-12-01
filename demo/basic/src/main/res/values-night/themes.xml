@@ -3,6 +3,8 @@
     <style name="Base.AppTheme" parent="Theme.Material3.Dark.NoActionBar">
         <item name="materialAlertDialogTheme">@style/ThemeOverlay.App.MaterialAlertDialog</item>
         <item name="alertDialogTheme">@style/ThemeOverlay.App.MaterialAlertDialog</item>
+        <!-- 暗色背景配浅色状态栏图标，随明暗模式自动切换，无需代码干预 -->
+        <item name="android:windowLightStatusBar">false</item>
     </style>
 
     <style name="AppTheme" parent="Base.AppTheme" />
