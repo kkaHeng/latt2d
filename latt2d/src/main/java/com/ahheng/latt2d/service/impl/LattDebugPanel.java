@@ -55,10 +55,12 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
     private long drawAvg; // 绘制均值快照
     private long drawMaxShown; // 绘制峰值快照
 
+    private static final int MAX_SLOTS = 32; // 位宽槽位上限，当前用量 21，留余量避免加行时越界
+
     private final String[] lines = new String[7]; // 文本行缓存
     private int lineCount; // 有效行数
-    private int slot; // 当次绘制的数字槽位游标
-    private final int[] widths = new int[20]; // 数字位宽缓存(按槽位，窗口过期归零)
+    private int slot; // 当次绘制的槽位游标
+    private final int[] widths = new int[MAX_SLOTS]; // 位宽缓存(按槽位，窗口过期归零)
 
     public LattDebugPanel(Context context) {
         float density = context.getResources().getDisplayMetrics().density;
@@ -246,37 +248,29 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
 
     // 右对齐数字(窗口内缓存最大位数，短数左补空格)
     private String num(int value) {
-        String s = String.valueOf(value);
-        int len = s.length();
-        int w = widths[slot];
-        if (len > w) {
-            widths[slot] = len;
-        } else if (len < w) {
-            StringBuilder sb = new StringBuilder(w);
-            for (int i = len; i < w; i++) {
-                sb.append(' ');
-            }
-            s = sb.append(s).toString();
-        }
-        slot++;
-        return s;
+        return alignText(String.valueOf(value));
     }
 
-    // 右对齐文本(与数字同一套槽位)
+    // 右对齐文本(同一套槽位；槽位耗尽时直接返回，不再对齐)
     private String alignText(String s) {
-        int len = s.length();
-        int w = widths[slot];
-        if (len > w) {
-            widths[slot] = len;
-        } else if (len < w) {
-            StringBuilder sb = new StringBuilder(w);
-            for (int i = len; i < w; i++) {
-                sb.append(' ');
-            }
-            s = sb.append(s).toString();
+        int index = slot++;
+        if (index >= widths.length) {
+            return s;
         }
-        slot++;
-        return s;
+        int len = s.length();
+        int w = widths[index];
+        if (len > w) {
+            widths[index] = len;
+            return s;
+        }
+        if (len == w) {
+            return s;
+        }
+        StringBuilder sb = new StringBuilder(w);
+        for (int i = len; i < w; i++) {
+            sb.append(' ');
+        }
+        return sb.append(s).toString();
     }
 
     // 是否启用调试面板
