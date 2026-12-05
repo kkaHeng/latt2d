@@ -106,16 +106,11 @@ public class LattLayoutEngine implements LayoutEngine {
             // 视窗不存在，拒了
             return false;
         }
-        // 卸载旧视窗
-        if (original.colStart <= original.colEnd && original.rowStart <= original.rowEnd) {
-            exitRange(original.colStart, original.rowStart, original.colEnd, original.rowEnd);
-        }
-        // 记录旧锚点
-        int lastColStart = original.colStart;
-        int lastRowStart = original.rowStart;
-        int lastColEnd = original.colEnd;
-        int lastRowEnd = original.rowEnd;
-
+        // 记录旧视窗
+        int oldColStart = original.colStart;
+        int oldRowStart = original.rowStart;
+        int oldColEnd = original.colEnd;
+        int oldRowEnd = original.rowEnd;
         // 加载起始锚点
         original.colStart = col;
         original.rowStart = row;
@@ -142,11 +137,14 @@ public class LattLayoutEngine implements LayoutEngine {
             vertical(topBound, bottomBound);
             vertical(topBound, bottomBound); // 如果起始锚点一路奔向数据边界，就需要补刀补充上行
         }
-        diff(
-            lastColStart, lastRowStart, lastColEnd, lastRowEnd,
-            original.colStart, original.rowStart,
-            original.colEnd, original.rowEnd
-        );
+        platformInterface.onPreDiff(original.colStart, original.rowStart, original.colEnd, original.rowEnd);
+        // 卸载旧视窗
+        if (oldColStart <= oldColEnd && oldRowStart <= oldRowEnd) {
+            exitRange(oldColStart, oldRowStart, oldColEnd, oldRowEnd);
+        }
+        original.copyTo(output);
+        enterRange(original.colStart, original.rowStart, original.colEnd, original.rowEnd);
+        platformInterface.onPostDiff(output);
         return true;
     }
 
