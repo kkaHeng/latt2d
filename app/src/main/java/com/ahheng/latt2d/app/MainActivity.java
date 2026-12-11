@@ -134,6 +134,9 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         navPanel.addView(nav, new FrameLayout.LayoutParams(-1, -2));
         navigation = nav;
         column.addView(navPanel);
+
+        // 默认进入深度页
+        pager.setCurrentItem(1);
     }
 
     @Override
