@@ -6,6 +6,8 @@ import com.ahheng.latt2d.map.intmap.IntIntMap;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.LayoutScope;
+import com.ahheng.latt2d.service.PrefetchHolderManager;
+import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.SizeManager;
 import com.ahheng.latt2d.service.impl.holder.BaseLattAdapter;
 
@@ -88,21 +90,24 @@ public class LattSizeManager extends BaseService implements SizeManager {
         LayoutScope scope = getService(LayoutScope.KEY);
         if (scope != null) scope.enter(TAG_WIDTH);
         try {
-            int prefetchLeft = hm.getPrefetchLeft();
-            int prefetchRight = hm.getPrefetchRight();
-            int prefetchTop = hm.getPrefetchTop();
-            int prefetchBottom = hm.getPrefetchBottom();
+            PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
+            int prefetchLeft = phm != null ? phm.getPrefetchLeft() : 1;
+            int prefetchRight = phm != null ? phm.getPrefetchRight() : 0;
+            int prefetchTop = phm != null ? phm.getPrefetchTop() : 1;
+            int prefetchBottom = phm != null ? phm.getPrefetchBottom() : 0;
             // 刷新范围内二次检查决定丢弃还是重测
-            int left = hm.getRefreshLeft();
-            int right = hm.getRefreshRight();
-            int top = hm.getRefreshTop();
-            int bottom = hm.getRefreshBottom();
+            Scheduler s = getService(Scheduler.KEY);
+            int left = s != null ? s.getRefreshLeft() : 0;
+            int right = s != null ? s.getRefreshRight() : -1;
+            int top = s != null ? s.getRefreshTop() : 0;
+            int bottom = s != null ? s.getRefreshBottom() : -1;
             if (col >= left && col <= right) {
                 int row = top;
                 while (row <= bottom) {
+                    long id = LayoutEngine.toId(col, row);
                     if (col >= prefetchLeft && col <= prefetchRight && row >= prefetchTop && row <= prefetchBottom) {
                         // 预取范围里的直接回收，跨帧重建分摊成本
-                        hm.discardPrefetch(col, row);
+                        hm.recycle(phm.pull(id));
                     }
                     hm.resize(col, row, width, getRowHeight(row));
                     if (row == bottom) break;
@@ -145,21 +150,24 @@ public class LattSizeManager extends BaseService implements SizeManager {
         LayoutScope scope = getService(LayoutScope.KEY);
         if (scope != null) scope.enter(TAG_HEIGHT);
         try {
-            int prefetchLeft = hm.getPrefetchLeft();
-            int prefetchRight = hm.getPrefetchRight();
-            int prefetchTop = hm.getPrefetchTop();
-            int prefetchBottom = hm.getPrefetchBottom();
+            PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
+            int prefetchLeft = phm != null ? phm.getPrefetchLeft() : 1;
+            int prefetchRight = phm != null ? phm.getPrefetchRight() : 0;
+            int prefetchTop = phm != null ? phm.getPrefetchTop() : 1;
+            int prefetchBottom = phm != null ? phm.getPrefetchBottom() : 0;
             // 刷新范围内二次检查决定丢弃还是重测
-            int left = hm.getRefreshLeft();
-            int right = hm.getRefreshRight();
-            int top = hm.getRefreshTop();
-            int bottom = hm.getRefreshBottom();
+            Scheduler s = getService(Scheduler.KEY);
+            int left = s != null ? s.getRefreshLeft() : 0;
+            int right = s != null ? s.getRefreshRight() : -1;
+            int top = s != null ? s.getRefreshTop() : 0;
+            int bottom = s != null ? s.getRefreshBottom() : -1;
             if (row >= top && row <= bottom) {
                 int col = left;
                 while (col <= right) {
+                    long id = LayoutEngine.toId(col, row);
                     if (col >= prefetchLeft && col <= prefetchRight && row >= prefetchTop && row <= prefetchBottom) {
                         // 预取范围里的直接丢弃，跨帧重建分摊成本
-                        hm.discardPrefetch(col, row);
+                        hm.recycle(phm.pull(id));
                     }
                     hm.resize(col, row, getColWidth(col), height);
                     if (col == right) break;

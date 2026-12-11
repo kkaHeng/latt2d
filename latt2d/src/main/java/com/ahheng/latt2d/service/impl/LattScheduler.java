@@ -6,6 +6,7 @@ import com.ahheng.latt2d.service.EventListenerManager;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.LayoutScope;
+import com.ahheng.latt2d.service.PrefetchHolderManager;
 import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.ServiceManager;
 import com.ahheng.latt2d.service.SizeManager;
@@ -20,6 +21,10 @@ public class LattScheduler extends BaseService implements Scheduler {
 
     private static final String TAG_SYNC = "sync"; // 帧间滚动
     private static final String TAG_SEEK = "seek"; // 距离无关跳转
+    private static final String TAG_UPDATE = "update"; // 刷新单个
+    private static final String TAG_UPDATE_RANGE = "update.range"; // 刷新矩形
+    private static final String TAG_UPDATE_COL = "update.col"; // 刷新整列
+    private static final String TAG_UPDATE_ROW = "update.row"; // 刷新整行
 
     private LayoutEngine layoutEngine; // 布局引擎(软绑定)
 
@@ -99,9 +104,9 @@ public class LattScheduler extends BaseService implements Scheduler {
                         // 裁剪濒死区与预取区，及时回收单元格，避免 diff 创建多余的
                         LayoutModel model = layoutEngine.getLayoutModel();
                         DyingHolderManager dhm = getService(DyingHolderManager.KEY);
-                        if (dhm != null) dhm.clipDying(model.colStart, model.rowStart, model.colEnd, model.rowEnd);
-                        HolderManager hm = getService(HolderManager.KEY);
-                        if (hm != null) hm.clipPrefetch(model.colStart, model.rowStart, model.colEnd, model.rowEnd);
+                        if (dhm != null) dhm.clip(model.colStart, model.rowStart, model.colEnd, model.rowEnd);
+                        PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
+                        if (phm != null) phm.clip(model.colStart, model.rowStart, model.colEnd, model.rowEnd);
                     }
 
                     @Override
@@ -169,6 +174,191 @@ public class LattScheduler extends BaseService implements Scheduler {
             row = model.rowStart;
         }
         seek(col, row);
+    }
+
+    // 取刷新范围，视窗/濒死/预取的最大包围盒(濒死/预取未记录时由视窗兜底)
+
+    @Override
+    public int getRefreshLeft() {
+        LayoutModel model = layoutEngine.getLayoutModel();
+        DyingHolderManager dhm = getService(DyingHolderManager.KEY);
+        PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
+        return LayoutEngine.min(model.colStart, LayoutEngine.min(
+            dhm != null ? dhm.getDyingLeft() : model.colStart,
+            phm != null ? phm.getPrefetchLeft() : model.colStart
+        ));
+    }
+
+    @Override
+    public int getRefreshTop() {
+        LayoutModel model = layoutEngine.getLayoutModel();
+        DyingHolderManager dhm = getService(DyingHolderManager.KEY);
+        PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
+        return LayoutEngine.min(model.rowStart, LayoutEngine.min(
+            dhm != null ? dhm.getDyingTop() : model.rowStart,
+            phm != null ? phm.getPrefetchTop() : model.rowStart
+        ));
+    }
+
+    @Override
+    public int getRefreshRight() {
+        LayoutModel model = layoutEngine.getLayoutModel();
+        DyingHolderManager dhm = getService(DyingHolderManager.KEY);
+        PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
+        return LayoutEngine.max(model.colEnd, LayoutEngine.max(
+            dhm != null ? dhm.getDyingRight() : model.colEnd,
+            phm != null ? phm.getPrefetchRight() : model.colEnd
+        ));
+    }
+
+    @Override
+    public int getRefreshBottom() {
+        LayoutModel model = layoutEngine.getLayoutModel();
+        DyingHolderManager dhm = getService(DyingHolderManager.KEY);
+        PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
+        return LayoutEngine.max(model.rowEnd, LayoutEngine.max(
+            dhm != null ? dhm.getDyingBottom() : model.rowEnd,
+            phm != null ? phm.getPrefetchBottom() : model.rowEnd
+        ));
+    }
+
+    // 重建单元格，视窗内的重新进入，濒死区/预取区里的直接回收
+    private void rebuild(int col, int row) {
+        HolderManager hm = getService(HolderManager.KEY);
+        if (hm != null) hm.rebuild(col, row);
+    }
+
+    // 按现状重探覆盖范围的尺寸
+    private void rescanRange(int colStart, int rowStart, int colEnd, int rowEnd) {
+        SizeManager sm = getService(SizeManager.KEY);
+        if (sm == null) return;
+        int col = colStart;
+        while (col <= colEnd) {
+            if (sm.getColMeasureMode(col) != LayoutEngine.MEASURE_MODE_NONE) sm.rescanCol(col);
+            if (col == colEnd) break;
+            col++;
+        }
+        int row = rowStart;
+        while (row <= rowEnd) {
+            if (sm.getRowMeasureMode(row) != LayoutEngine.MEASURE_MODE_NONE) sm.rescanRow(row);
+            if (row == rowEnd) break;
+            row++;
+        }
+    }
+
+    @Override
+    public void update(int col, int row) {
+        if (col < getRefreshLeft() || col > getRefreshRight()
+                || row < getRefreshTop() || row > getRefreshBottom()) {
+            return;
+        }
+        LayoutScope scope = getService(LayoutScope.KEY);
+        if (scope != null) scope.enter(TAG_UPDATE);
+        try {
+            rebuild(col, row);
+            rescanRange(col, row, col, row);
+        } finally {
+            if (scope != null) scope.exit();
+        }
+    }
+
+    @Override
+    public void updateRange(int colStart, int rowStart, int colEnd, int rowEnd) {
+        if (colStart > colEnd || rowStart > rowEnd) return;
+        int left = LayoutEngine.max(colStart, getRefreshLeft());
+        int right = LayoutEngine.min(colEnd, getRefreshRight());
+        int top = LayoutEngine.max(rowStart, getRefreshTop());
+        int bottom = LayoutEngine.min(rowEnd, getRefreshBottom());
+        if (left > right || top > bottom) return;
+        BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+        if (adp == null) return;
+        if (!adp.contains(left, top, right, bottom)) {
+            // 一键重刷
+            snap();
+            return;
+        }
+        LayoutScope scope = getService(LayoutScope.KEY);
+        if (scope != null) scope.enter(TAG_UPDATE_RANGE);
+        try {
+            int col = left;
+            while (col <= right) {
+                int row = top;
+                while (row <= bottom) {
+                    rebuild(col, row);
+                    if (row == bottom) break;
+                    row++;
+                }
+                if (col == right) break;
+                col++;
+            }
+            rescanRange(left, top, right, bottom);
+        } finally {
+            if (scope != null) scope.exit();
+        }
+    }
+
+    @Override
+    public void updateCol(int col) {
+        if (col < getRefreshLeft() || col > getRefreshRight()) return;
+        LayoutScope scope = getService(LayoutScope.KEY);
+        if (scope != null) scope.enter(TAG_UPDATE_COL);
+        try {
+            int top = getRefreshTop();
+            int bottom = getRefreshBottom();
+            int row = top;
+            while (row <= bottom) {
+                rebuild(col, row);
+                if (row == bottom) break;
+                row++;
+            }
+            rescanRange(col, top, col, bottom);
+            BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+            if (adp != null && !adp.containsCol(col)) {
+                snap();
+            }
+        } finally {
+            if (scope != null) scope.exit();
+        }
+    }
+
+    @Override
+    public void updateRow(int row) {
+        if (row < getRefreshTop() || row > getRefreshBottom()) return;
+        LayoutScope scope = getService(LayoutScope.KEY);
+        if (scope != null) scope.enter(TAG_UPDATE_ROW);
+        try {
+            int left = getRefreshLeft();
+            int right = getRefreshRight();
+            int col = left;
+            while (col <= right) {
+                rebuild(col, row);
+                if (col == right) break;
+                col++;
+            }
+            rescanRange(left, row, right, row);
+            BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+            if (adp != null && !adp.containsRow(row)) {
+                snap();
+            }
+        } finally {
+            if (scope != null) scope.exit();
+        }
+    }
+
+    @Override
+    public void updateAll() {
+        HolderManager hm = getService(HolderManager.KEY);
+        if (hm != null) hm.recycleData();
+        // 数据换了，测量结果一并作废，重建时按用户表/默认值重新测
+        SizeManager sm = getService(SizeManager.KEY);
+        if (sm != null) sm.clearMeasuredDimens();
+        LayoutModel model = layoutEngine.getLayoutModel();
+        int col = model.colStart;
+        int row = model.rowStart;
+        float ox = model.offsetX;
+        float oy = model.offsetY;
+        layoutEngine.reset();
+        seek(col, row, ox, oy);
     }
 
     @Override

@@ -17,6 +17,7 @@ import com.ahheng.latt2d.service.EventListenerManager;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.LayoutScope;
+import com.ahheng.latt2d.service.PrefetchHolderManager;
 import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.ServiceManager;
 import com.ahheng.latt2d.service.SizeManager;
@@ -117,8 +118,8 @@ public class LattView extends View implements AndroidViewRenderer {
             } else {
                 invalidate(); // 数据与位置已就绪，重绘
             }
-            HolderManager hm = getServiceManager().get(HolderManager.KEY);
-            if (hm != null && hm.hasPrefetchPending()) {
+            PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
+            if (phm != null && phm.hasPending()) {
                 // 预取区在运行
                 postFrame();
             }
@@ -135,10 +136,10 @@ public class LattView extends View implements AndroidViewRenderer {
         @Override
         public void doFrame(long frameTimeNanos) {
             frameScheduled = false;
-            HolderManager hm = getServiceManager().get(HolderManager.KEY);
-            if (hm != null) {
-                hm.drainPrefetch();
-                if (hm.hasPrefetchPending()) {
+            PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
+            if (phm != null) {
+                phm.drain();
+                if (phm.hasPending()) {
                     postFrame();
                 }
             }
@@ -619,8 +620,8 @@ public class LattView extends View implements AndroidViewRenderer {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        if (hm != null && hm.hasPrefetchPending()) {
+        PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
+        if (phm != null && phm.hasPending()) {
             // 预取区在运行
             postFrame();
         }

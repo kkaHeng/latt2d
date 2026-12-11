@@ -8,6 +8,7 @@ import com.ahheng.latt2d.service.DyingHolderManager;
 import com.ahheng.latt2d.service.EventListenerManager;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
+import com.ahheng.latt2d.service.PrefetchHolderManager;
 import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.ServiceManager;
 import com.ahheng.latt2d.service.SizeManager;
@@ -185,28 +186,28 @@ public interface AndroidViewRenderer {
     // 数据更新
 
     default void update(int col, int row) {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        if (hm != null) hm.update(col, row);
+        Scheduler s = getScheduler();
+        if (s != null) s.update(col, row);
     }
 
     default void updateRange(int colStart, int rowStart, int colEnd, int rowEnd) {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        if (hm != null) hm.updateRange(colStart, rowStart, colEnd, rowEnd);
+        Scheduler s = getScheduler();
+        if (s != null) s.updateRange(colStart, rowStart, colEnd, rowEnd);
     }
 
     default void updateCol(int col) {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        if (hm != null) hm.updateCol(col);
+        Scheduler s = getScheduler();
+        if (s != null) s.updateCol(col);
     }
 
     default void updateRow(int row) {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        if (hm != null) hm.updateRow(row);
+        Scheduler s = getScheduler();
+        if (s != null) s.updateRow(row);
     }
 
     default void updateAll() {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        if (hm != null) hm.updateAll();
+        Scheduler s = getScheduler();
+        if (s != null) s.updateAll();
     }
 
     // 濒死区与预取区
@@ -222,64 +223,44 @@ public interface AndroidViewRenderer {
     }
 
     default void setPrefetchEnabled(boolean enabled) {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        if (hm != null) hm.setPrefetchEnabled(enabled);
+        PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
+        if (phm != null) phm.setEnabled(enabled);
+    }
+
+    default boolean isPrefetchEnabled() {
+        PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
+        return phm != null && phm.isEnabled();
     }
 
     default void setPrefetchExpand(int expand) {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        if (hm != null) hm.setPrefetchExpand(expand);
+        PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
+        if (phm != null) phm.setPrefetchExpand(expand);
     }
 
-    default void setPrefetchPerFrame(int count) {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        if (hm != null) hm.setPrefetchPerFrame(count);
-    }
-
-    default int getPrefetchLeft() {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm != null ? hm.getPrefetchLeft() : 0;
-    }
-
-    default int getPrefetchTop() {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm != null ? hm.getPrefetchTop() : 0;
-    }
-
-    default int getPrefetchRight() {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm != null ? hm.getPrefetchRight() : 0;
-    }
-
-    default int getPrefetchBottom() {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm != null ? hm.getPrefetchBottom() : 0;
-    }
-
-    default boolean hasPrefetchPending() {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm != null && hm.hasPrefetchPending();
+    default void setPrefetchCount(int count) {
+        PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
+        if (phm != null) phm.setPrefetchCount(count);
     }
 
     // 获取刷新范围(视窗/濒死/预取的最大包围盒)
     default int getRefreshLeft() {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm != null ? hm.getRefreshLeft() : 0;
+        Scheduler s = getScheduler();
+        return s != null ? s.getRefreshLeft() : 0;
     }
 
     default int getRefreshTop() {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm != null ? hm.getRefreshTop() : 0;
+        Scheduler s = getScheduler();
+        return s != null ? s.getRefreshTop() : 0;
     }
 
     default int getRefreshRight() {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm != null ? hm.getRefreshRight() : -1;
+        Scheduler s = getScheduler();
+        return s != null ? s.getRefreshRight() : -1;
     }
 
     default int getRefreshBottom() {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm != null ? hm.getRefreshBottom() : -1;
+        Scheduler s = getScheduler();
+        return s != null ? s.getRefreshBottom() : -1;
     }
 
     // 获取指定可见单元格
@@ -294,22 +275,10 @@ public interface AndroidViewRenderer {
         return hm != null ? hm.getActiveCount() : 0;
     }
 
-    // 获取预取区里的单元格数量
-    default int getPrefetchCount() {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm != null ? hm.getPrefetchCount() : 0;
-    }
-
     // 获取已回收的单元格数量
     default int getRecycledCount() {
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
         return hm != null ? hm.getRecycledCount() : 0;
-    }
-
-    // 获取预取队列的峰值
-    default int getPrefetchQueuePeak() {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm != null ? hm.getPrefetchQueuePeak() : 0;
     }
 
     // 像素级边界检查
@@ -575,13 +544,13 @@ public interface AndroidViewRenderer {
     }
 
     default void setPrefetchHolders(LongObjectMap<BaseLattHolder> map) {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        if (hm != null) hm.setPrefetchHolders(map);
+        PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
+        if (phm != null) phm.setPrefetchHolders(map);
     }
 
     default void setPrefetchQueue(LongQueue queue) {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        if (hm != null) hm.setPrefetchQueue(queue);
+        PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
+        if (phm != null) phm.setPrefetchQueue(queue);
     }
 
     default void setRecycledHolders(LongObjectMap<ArrayDeque<BaseLattHolder>> map) {

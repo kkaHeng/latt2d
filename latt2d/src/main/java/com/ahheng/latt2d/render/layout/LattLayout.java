@@ -15,6 +15,7 @@ import com.ahheng.latt2d.service.DebugPanel;
 import com.ahheng.latt2d.service.EventListenerManager;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
+import com.ahheng.latt2d.service.PrefetchHolderManager;
 import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.ServiceManager;
 import com.ahheng.latt2d.service.SizeManager;
@@ -117,8 +118,8 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
                 LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
                 if (le != null) layout(le.getLayoutModel()); // 立即排版
             }
-            HolderManager hm = getServiceManager().get(HolderManager.KEY);
-            if (hm != null && hm.hasPrefetchPending()) {
+            PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
+            if (phm != null && phm.hasPending()) {
                 // 预取区在运作
                 postFrame();
             }
@@ -135,10 +136,10 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         @Override
         public void doFrame(long frameTimeNanos) {
             frameScheduled = false;
-            HolderManager hm = getServiceManager().get(HolderManager.KEY);
-            if (hm != null) {
-                hm.drainPrefetch();
-                if (hm.hasPrefetchPending()) {
+            PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
+            if (phm != null) {
+                phm.drain();
+                if (phm.hasPending()) {
                     // 续杯
                     postFrame();
                 }
@@ -458,8 +459,8 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        if (hm != null && hm.hasPrefetchPending()) {
+        PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
+        if (phm != null && phm.hasPending()) {
             // 预取区在运行
             postFrame();
         }

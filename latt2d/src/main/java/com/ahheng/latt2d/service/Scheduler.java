@@ -20,6 +20,30 @@ public interface Scheduler extends Service {
     // 将视窗吸附回数据边界内(越界时跳到最近合法锚点)
     void snap();
 
+    // 获取刷新范围:视窗/濒死/预取的最大包围盒(濒死/预取未记录时由视窗兜底)
+    int getRefreshLeft();
+
+    int getRefreshTop();
+
+    int getRefreshRight();
+
+    int getRefreshBottom();
+
+    // 更新单元格(数据变化)
+    void update(int col, int row);
+
+    // 更新矩形范围(闭区间，数据变化)
+    void updateRange(int colStart, int rowStart, int colEnd, int rowEnd);
+
+    // 更新整列(数据变化)
+    void updateCol(int col);
+
+    // 更新整行(数据变化)
+    void updateRow(int row);
+
+    // 一键重刷
+    void updateAll();
+
     // 获取服务管理器
     ServiceManager getServiceManager();
 

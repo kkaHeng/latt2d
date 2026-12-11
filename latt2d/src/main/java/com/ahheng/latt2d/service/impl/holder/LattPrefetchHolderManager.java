@@ -1,0 +1,308 @@
+package com.ahheng.latt2d.service.impl.holder;
+
+import com.ahheng.latt2d.map.longmap.LongObjHash;
+import com.ahheng.latt2d.map.longmap.LongObjectMap;
+import com.ahheng.latt2d.map.longqueue.LongArrayQueue;
+import com.ahheng.latt2d.map.longqueue.LongQueue;
+import com.ahheng.latt2d.service.DyingHolderManager;
+import com.ahheng.latt2d.service.HolderManager;
+import com.ahheng.latt2d.service.LayoutEngine;
+import com.ahheng.latt2d.service.PrefetchHolderManager;
+import com.ahheng.latt2d.service.Viewport;
+import com.ahheng.latt2d.service.impl.BaseService;
+import com.ahheng.latt2d.util.RangeUtils;
+
+// 预取区单元格管理器
+public class LattPrefetchHolderManager extends BaseService implements PrefetchHolderManager {
+
+    private boolean enabled = true;
+    private LongObjectMap<BaseLattHolder> prefetchHolders; // 预取单元格(马上要呜哇——的)
+    private LongQueue prefetchQueue; // 预取队列
+
+    // 预取区范围
+    private int prefetchColStart;
+    private int prefetchColEnd = -1;
+    private int prefetchRowStart;
+    private int prefetchRowEnd = -1;
+    private int prefetchDirX; // 水平运动方向： -1 左， 0 无， 1 右
+    private int prefetchDirY; // 垂直运动方向： -1 上， 0 无， 1 下
+
+    private int prefetchExpand = 1; // 预取区域扩展范围
+    private int prefetchCount = 8; // 每帧预取数量上限
+    private int prefetchQueuePeak; // 预取队列历史峰值
+
+    public LattPrefetchHolderManager() {
+        prefetchHolders = new LongObjHash<>();
+        prefetchQueue = new LongArrayQueue();
+    }
+
+    @Override
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+        if (!enabled) clear();
+    }
+
+    @Override
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    @Override
+    public void setPrefetchExpand(int expand) {
+        if (expand <= 0) return;
+        prefetchExpand = expand;
+    }
+
+    @Override
+    public void setPrefetchCount(int count) {
+        if (count <= 0) return;
+        prefetchCount = count;
+    }
+
+    @Override
+    public void setPrefetchHolders(LongObjectMap<BaseLattHolder> map) {
+        if (map == null || map == prefetchHolders) return;
+        map.clear();
+        for (LongObjectMap.Iterator<BaseLattHolder> it = prefetchHolders.it(); it.next(); ) {
+            map.put(it.key(), it.value());
+        }
+        prefetchHolders.clear();
+        prefetchHolders = map;
+    }
+
+    @Override
+    public void setPrefetchQueue(LongQueue queue) {
+        if (queue == null || queue == prefetchQueue) return;
+        queue.clear();
+        while (prefetchQueue.size() > 0) {
+            queue.enqueue(prefetchQueue.dequeue());
+        }
+        prefetchQueue = queue;
+    }
+
+    @Override
+    public int getPrefetchCount() {
+        return prefetchHolders.size();
+    }
+
+    @Override
+    public int getPrefetchQueueSize() {
+        return prefetchQueue.size();
+    }
+
+    @Override
+    public int getPrefetchQueuePeak() {
+        return prefetchQueuePeak;
+    }
+
+    @Override
+    public int getPrefetchLeft() {
+        return enabled && prefetchDirX < 0
+               ? RangeUtils.expand(prefetchColStart, prefetchExpand, getLeftBound(), -1)
+               : prefetchColStart;
+    }
+
+    @Override
+    public int getPrefetchTop() {
+        return enabled && prefetchDirY < 0
+               ? RangeUtils.expand(prefetchRowStart, prefetchExpand, getTopBound(), -1)
+               : prefetchRowStart;
+    }
+
+    @Override
+    public int getPrefetchRight() {
+        return enabled && prefetchDirX > 0
+               ? RangeUtils.expand(prefetchColEnd, prefetchExpand, getRightBound(), 1)
+               : prefetchColEnd;
+    }
+
+    @Override
+    public int getPrefetchBottom() {
+        return enabled && prefetchDirY > 0
+               ? RangeUtils.expand(prefetchRowEnd, prefetchExpand, getBottomBound(), 1)
+               : prefetchRowEnd;
+    }
+
+    @Override
+    public BaseLattHolder pull(long id) {
+        return prefetchHolders.remove(id);
+    }
+
+    @Override
+    public BaseLattHolder peek(long id) {
+        return prefetchHolders.get(id);
+    }
+
+    @Override
+    public boolean has(long id) {
+        return prefetchHolders.has(id);
+    }
+
+    @Override
+    public void clip(int colStart, int rowStart, int colEnd, int rowEnd) {
+        if (!enabled) return;
+
+        // 相对上次视窗的位移方向(或者冷启动时什么都不知道)
+        int dirX = 0;
+        int dirY = 0;
+        boolean sameWindow = false;
+        if (prefetchColStart <= prefetchColEnd && prefetchRowStart <= prefetchRowEnd) {
+            // 有上次记录
+            dirX = compareInt(colStart, prefetchColStart);
+            dirY = compareInt(rowStart, prefetchRowStart);
+            sameWindow = prefetchColStart == colStart && prefetchColEnd == colEnd
+                    && prefetchRowStart == rowStart && prefetchRowEnd == rowEnd;
+        }
+
+        // 记录一下视窗(预取区基准参考)
+        prefetchColStart = colStart;
+        prefetchColEnd = colEnd;
+        prefetchRowStart = rowStart;
+        prefetchRowEnd = rowEnd;
+        prefetchDirX = dirX;
+        prefetchDirY = dirY;
+
+        // 视窗没动，保留已预取的前方单元格
+        if (sameWindow) return;
+
+        // 这才是真正的预取区
+        int pl = getPrefetchLeft();
+        int pt = getPrefetchTop();
+        int pr = getPrefetchRight();
+        int pb = getPrefetchBottom();
+        HolderManager hm = getService(HolderManager.KEY);
+        for (LongObjectMap.Iterator<BaseLattHolder> it = prefetchHolders.it(true); it.next(); ) {
+            long id = it.key();
+            int col = LayoutEngine.col(id);
+            int row = LayoutEngine.row(id);
+            if (col < pl || col > pr || row < pt || row > pb) {
+                // 直接流产
+                BaseLattHolder holder = it.value();
+                it.remove();
+                if (hm != null) hm.recycle(holder);
+            }
+        }
+
+        // 只把运动方向前方条带(预取矩形 - 视窗矩形)内未持有的坐标入队
+        prefetchQueue.clear();
+        if (pt < rowStart) {
+            enqueueRegion(pl, pr, pt, rowStart - 1);
+        }
+        if (rowEnd < pb) {
+            enqueueRegion(pl, pr, rowEnd + 1, pb);
+        }
+        if (pl < colStart) {
+            enqueueRegion(pl, colStart - 1, rowStart, rowEnd);
+        }
+        if (colEnd < pr) {
+            enqueueRegion(colEnd + 1, pr, rowStart, rowEnd);
+        }
+        // 记录一下峰值
+        prefetchQueuePeak = Math.max(prefetchQueuePeak, prefetchQueue.size());
+    }
+
+    @Override
+    public void drain() {
+        if (!enabled) return;
+        HolderManager hm = getService(HolderManager.KEY);
+        int count = 0;
+        while (prefetchQueue.size() > 0 && count < prefetchCount) {
+            // 准备怀上了
+            long id = prefetchQueue.dequeue();
+            prefetchOne(hm, LayoutEngine.col(id), LayoutEngine.row(id));
+            count++;
+        }
+    }
+
+    @Override
+    public boolean hasPending() {
+        return prefetchQueue.size() > 0;
+    }
+
+    // 预取指定单元格
+    private void prefetchOne(HolderManager hm, int col, int row) {
+        long id = LayoutEngine.toId(col, row);
+        DyingHolderManager dhm = getService(DyingHolderManager.KEY);
+        if ((hm != null && hm.getActiveHolder(col, row) != null) ||
+            (dhm != null && dhm.has(id)) ||
+            prefetchHolders.has(id)) {
+            return; // 早就出生了，跳过
+        }
+        BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+        if (adp == null) return;
+        int type = adp.getHolderType(col, row);
+        BaseLattHolder holder = hm != null ? hm.obtain(type) : null;
+        if (holder == null) return; // 稀疏坐标，跳过
+        holder.col = col;
+        holder.row = row;
+        Viewport vp = getService(Viewport.KEY);
+        if (vp != null) {
+            vp.bindHolder(holder, col, row);
+        }
+        prefetchHolders.put(id, holder);
+    }
+
+    // 遍历闭区间矩形，把四池均未持有的坐标入队
+    private void enqueueRegion(int cStart, int cEnd, int rStart, int rEnd) {
+        HolderManager hm = getService(HolderManager.KEY);
+        DyingHolderManager dhm = getService(DyingHolderManager.KEY);
+        int c = cStart;
+        while (c <= cEnd) {
+            int r = rStart;
+            while (r <= rEnd) {
+                long id = LayoutEngine.toId(c, r);
+                if ((hm == null || hm.getActiveHolder(c, r) == null) &&
+                    (dhm == null || !dhm.has(id)) &&
+                    !prefetchHolders.has(id)) {
+                    prefetchQueue.enqueue(id);
+                }
+                if (r == rEnd) break;
+                r++;
+            }
+            if (c == cEnd) break;
+            c++;
+        }
+    }
+
+    // 三值比较
+    private static int compareInt(int a, int b) {
+        return a < b ? -1 : (a > b ? 1 : 0);
+    }
+
+    // 数据边界
+    private int getLeftBound() {
+        BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+        return adp != null ? adp.getLeftBound() : 0;
+    }
+
+    private int getTopBound() {
+        BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+        return adp != null ? adp.getTopBound() : 0;
+    }
+
+    private int getRightBound() {
+        BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+        return adp != null ? adp.getRightBound() : -1;
+    }
+
+    private int getBottomBound() {
+        BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+        return adp != null ? adp.getBottomBound() : -1;
+    }
+
+    @Override
+    public void clear() {
+        HolderManager hm = getService(HolderManager.KEY);
+        for (LongObjectMap.Iterator<BaseLattHolder> it = prefetchHolders.it(true); it.next(); ) {
+            BaseLattHolder holder = it.value();
+            it.remove();
+            if (hm != null) hm.recycle(holder);
+        }
+        prefetchQueue.clear();
+        prefetchQueuePeak = 0;
+        prefetchColStart = prefetchRowStart = 0;
+        prefetchColEnd = prefetchRowEnd = -1;
+        prefetchDirX = prefetchDirY = 0;
+    }
+
+}

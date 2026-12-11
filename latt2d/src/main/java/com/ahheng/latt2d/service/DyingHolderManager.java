@@ -38,7 +38,7 @@ public interface DyingHolderManager extends Service {
     int getDyingBottom();
 
     // 裁剪濒死区
-    void clipDying(int colStart, int rowStart, int colEnd, int rowEnd);
+    void clip(int colStart, int rowStart, int colEnd, int rowEnd);
 
     // 将单元格放入濒死区
     void push(BaseLattHolder holder);

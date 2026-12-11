@@ -97,7 +97,7 @@ public class LattDyingHolderManager extends BaseService implements DyingHolderMa
     }
 
     @Override
-    public void clipDying(int colStart, int rowStart, int colEnd, int rowEnd) {
+    public void clip(int colStart, int rowStart, int colEnd, int rowEnd) {
         if (dyingColStart == colStart && dyingColEnd == colEnd
                 && dyingRowStart == rowStart && dyingRowEnd == rowEnd) {
             return; // 视窗没变，直接当看不见

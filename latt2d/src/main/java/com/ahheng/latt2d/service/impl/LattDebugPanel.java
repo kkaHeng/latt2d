@@ -11,6 +11,7 @@ import com.ahheng.latt2d.service.DebugPanel;
 import com.ahheng.latt2d.service.DyingHolderManager;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
+import com.ahheng.latt2d.service.PrefetchHolderManager;
 import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.impl.BaseService;
 
@@ -194,6 +195,7 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
     private void drawPanel(Canvas canvas) {
         HolderManager hm = getService(HolderManager.KEY);
         DyingHolderManager dhm = getService(DyingHolderManager.KEY);
+        PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
         LayoutEngine le = getService(LayoutEngine.KEY);
         Scheduler scheduler = getService(Scheduler.KEY);
         if (hm == null || scheduler == null) return;
@@ -210,9 +212,9 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
         lines[lineCount++] = "准备 最近 " + alignText(ms(prepLastShown)) + " 均值 " + alignText(ms(prepAvg)) + " 峰值 " + alignText(ms(prepMaxShown));
         lines[lineCount++] = "绘制 最近 " + alignText(ms(drawLastShown)) + " 均值 " + alignText(ms(drawAvg)) + " 峰值 " + alignText(ms(drawMaxShown));
         lines[lineCount++] = "活跃 " + num(hm.getActiveCount()) + " 濒死 " + num(dhm != null ? dhm.getDyingCount() : 0)
-                + " 预取 " + num(hm.getPrefetchCount()) + " 回收 " + num(hm.getRecycledCount());
-        lines[lineCount++] = "预取队列 " + num(hm.getPrefetchQueueSize())
-                + " 峰值 " + num(hm.getPrefetchQueuePeak());
+                + " 预取 " + num(phm != null ? phm.getPrefetchCount() : 0) + " 回收 " + num(hm.getRecycledCount());
+        lines[lineCount++] = "预取队列 " + num(phm != null ? phm.getPrefetchQueueSize() : 0)
+                + " 峰值 " + num(phm != null ? phm.getPrefetchQueuePeak() : 0);
         if (model != null) {
             lines[lineCount++] = "视窗 [" + num(model.colStart) + ", " + num(model.rowStart) + "] ~ ["
                     + num(model.colEnd) + ", " + num(model.rowEnd) + "]";
