@@ -138,7 +138,8 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
             if (dy > 0 && le.isAtTopBound()) oy = dy;
             else if (dy < 0 && le.isAtBottomBound()) oy = dy;
         }
-    	withService(Scheduler.KEY, s -> s.sync(dx, dy));
+        Scheduler s = getService(Scheduler.KEY);
+        if (s != null) s.sync(dx, dy);
         if (ox != 0 || oy != 0) {
             UserInputEdgeEffect edge = edgeEffect();
             if (edge != null) edge.pull(ox, oy);

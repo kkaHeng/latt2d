@@ -83,20 +83,21 @@ public class LattSizeManager extends BaseService implements SizeManager {
         if (width == oldWidth) return;
         LayoutEngine le = getService(LayoutEngine.KEY);
         if (le == null) return;
-
-        withService(LayoutScope.KEY, s -> s.enter(TAG_WIDTH));
+        HolderManager hm = getService(HolderManager.KEY);
+        if (hm == null) return;
+        LayoutScope scope = getService(LayoutScope.KEY);
+        if (scope != null) scope.enter(TAG_WIDTH);
         try {
-            withService(HolderManager.KEY, hm -> {
-                int prefetchLeft = hm.getPrefetchLeft();
-                int prefetchRight = hm.getPrefetchRight();
-                int prefetchTop = hm.getPrefetchTop();
-                int prefetchBottom = hm.getPrefetchBottom();
-                // 刷新范围内二次检查决定丢弃还是重测
-                int left = hm.getRefreshLeft();
-                int right = hm.getRefreshRight();
-                int top = hm.getRefreshTop();
-                int bottom = hm.getRefreshBottom();
-                if (col < left || col > right) return;
+            int prefetchLeft = hm.getPrefetchLeft();
+            int prefetchRight = hm.getPrefetchRight();
+            int prefetchTop = hm.getPrefetchTop();
+            int prefetchBottom = hm.getPrefetchBottom();
+            // 刷新范围内二次检查决定丢弃还是重测
+            int left = hm.getRefreshLeft();
+            int right = hm.getRefreshRight();
+            int top = hm.getRefreshTop();
+            int bottom = hm.getRefreshBottom();
+            if (col >= left && col <= right) {
                 int row = top;
                 while (row <= bottom) {
                     if (col >= prefetchLeft && col <= prefetchRight && row >= prefetchTop && row <= prefetchBottom) {
@@ -107,10 +108,10 @@ public class LattSizeManager extends BaseService implements SizeManager {
                     if (row == bottom) break;
                     row++;
                 }
-            });
+            }
             le.updateWidth(col, oldWidth, width, gravity);
         } finally {
-            withService(LayoutScope.KEY, LayoutScope::exit);
+            if (scope != null) scope.exit();
         }
     }
 
@@ -139,20 +140,21 @@ public class LattSizeManager extends BaseService implements SizeManager {
         if (height == oldHeight) return;
         LayoutEngine le = getService(LayoutEngine.KEY);
         if (le == null) return;
-
-        withService(LayoutScope.KEY, s -> s.enter(TAG_HEIGHT));
+        HolderManager hm = getService(HolderManager.KEY);
+        if (hm == null) return;
+        LayoutScope scope = getService(LayoutScope.KEY);
+        if (scope != null) scope.enter(TAG_HEIGHT);
         try {
-            withService(HolderManager.KEY, hm -> {
-                int prefetchLeft = hm.getPrefetchLeft();
-                int prefetchRight = hm.getPrefetchRight();
-                int prefetchTop = hm.getPrefetchTop();
-                int prefetchBottom = hm.getPrefetchBottom();
-                // 刷新范围内二次检查决定丢弃还是重测
-                int left = hm.getRefreshLeft();
-                int right = hm.getRefreshRight();
-                int top = hm.getRefreshTop();
-                int bottom = hm.getRefreshBottom();
-                if (row < top || row > bottom) return;
+            int prefetchLeft = hm.getPrefetchLeft();
+            int prefetchRight = hm.getPrefetchRight();
+            int prefetchTop = hm.getPrefetchTop();
+            int prefetchBottom = hm.getPrefetchBottom();
+            // 刷新范围内二次检查决定丢弃还是重测
+            int left = hm.getRefreshLeft();
+            int right = hm.getRefreshRight();
+            int top = hm.getRefreshTop();
+            int bottom = hm.getRefreshBottom();
+            if (row >= top && row <= bottom) {
                 int col = left;
                 while (col <= right) {
                     if (col >= prefetchLeft && col <= prefetchRight && row >= prefetchTop && row <= prefetchBottom) {
@@ -163,10 +165,10 @@ public class LattSizeManager extends BaseService implements SizeManager {
                     if (col == right) break;
                     col++;
                 }
-            });
+            }
             le.updateHeight(row, oldHeight, height, gravity);
         } finally {
-            withService(LayoutScope.KEY, LayoutScope::exit);
+            if (scope != null) scope.exit();
         }
     }
 
@@ -210,7 +212,8 @@ public class LattSizeManager extends BaseService implements SizeManager {
         if (le == null || adp == null) return;
         LayoutModel model = le.getLayoutModel();
         if (getColMeasureMode(col) == LayoutEngine.MEASURE_MODE_WIDTH && adp.containsCol(col)) {
-            withService(HolderManager.KEY, hm -> hm.rescanCol(col, model.rowStart, model.rowEnd));
+            HolderManager hm = getService(HolderManager.KEY);
+            if (hm != null) hm.rescanCol(col, model.rowStart, model.rowEnd);
         }
         int newWidth = getColWidth(col);
         if (newWidth != oldWidth) {
@@ -229,7 +232,8 @@ public class LattSizeManager extends BaseService implements SizeManager {
         if (le == null || adp == null) return;
         LayoutModel model = le.getLayoutModel();
         if (getRowMeasureMode(row) == LayoutEngine.MEASURE_MODE_HEIGHT && adp.containsRow(row)) {
-            withService(HolderManager.KEY, hm -> hm.rescanRow(row, model.colStart, model.colEnd));
+            HolderManager hm = getService(HolderManager.KEY);
+            if (hm != null) hm.rescanRow(row, model.colStart, model.colEnd);
         }
         int newHeight = getRowHeight(row);
         if (newHeight != oldHeight) {

@@ -75,12 +75,18 @@ public class IntIntSparse implements IntIntMap {
         valid1 = false;
     }
 
-    // 删除
+    // 删除并返回值(未命中返回 0)
     @Override
-    public void remove(int key) {
-        array.delete(key); // 有序数组可能搬移，缓存全部失效
+    public int remove(int key) {
+        int index = findIndex(key);
+        if (index < 0) {
+            return 0;
+        }
+        int value = array.valueAt(index);
+        array.removeAt(index); // 有序数组可能搬移，缓存全部失效
         valid0 = false;
         valid1 = false;
+        return value;
     }
 
     // 元素个数

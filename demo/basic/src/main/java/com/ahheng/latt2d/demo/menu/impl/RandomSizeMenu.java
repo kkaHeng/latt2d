@@ -167,13 +167,10 @@ public class RandomSizeMenu extends BaseMenuItem {
 
     // 读取当前列宽/行高
     private int sizeOf(Target t, int index) {
-        int[] out = new int[1];
         AndroidViewRenderer r = t.getRenderer();
-        if (r != null) {
-            r.getServiceManager().withService(SizeManager.KEY,
-                    sm -> out[0] = width ? sm.getColWidth(index) : sm.getRowHeight(index));
-        }
-        return out[0];
+        if (r == null) return 0;
+        SizeManager sm = r.getServiceManager().get(SizeManager.KEY);
+        return sm != null ? (width ? sm.getColWidth(index) : sm.getRowHeight(index)) : 0;
     }
 
     // 设置列宽/行高

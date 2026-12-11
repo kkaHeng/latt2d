@@ -9,8 +9,8 @@ public interface LongObjectMap <T> {
     // 写入(键已存在则覆写)
     void put(long key, T value);
 
-    // 删除
-    void remove(long key);
+    // 删除并返回值(未命中返回 null)
+    T remove(long key);
 
     // 元素个数
     int size();

@@ -75,11 +75,12 @@ public class IntIntHash implements IntIntMap {
     }
 
     @Override
-    public void remove(int key) {
+    public int remove(int key) {
         int slot = findSlot(key);
         if (slot < 0) {
-            return;
+            return 0;
         }
+        int value = values[slot];
         states[slot] = STATE_DEAD;
         count--;
         deadCount++;
@@ -87,6 +88,7 @@ public class IntIntHash implements IntIntMap {
         if (keys.length > 16 && count < keys.length >> 2) {
             resize(keys.length >> 1);
         }
+        return value;
     }
 
     @Override

@@ -3,7 +3,6 @@ package com.ahheng.latt2d.service.impl;
 import com.ahheng.latt2d.Key;
 import com.ahheng.latt2d.service.Service;
 import com.ahheng.latt2d.service.ServiceManager;
-import com.ahheng.latt2d.util.Action;
 
 import java.util.Objects;
 
@@ -27,12 +26,6 @@ public abstract class BaseService implements Service {
     public <T extends Service> T getServiceNotNull(Key<T> key) {
     	if (serviceManager == null) throw new IllegalStateException("未挂载到服务管理器");
         return serviceManager.getServiceNotNull(key);
-    }
-
-    // 安全调用服务
-    public <T extends Service> void withService(Key<T> key, Action<T> action) {
-    	if (serviceManager == null) throw new IllegalStateException("未挂载到服务管理器");
-        serviceManager.withService(key, action);
     }
 
     @Override

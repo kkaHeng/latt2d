@@ -9,8 +9,8 @@ public interface IntIntMap {
     // 写入(键已存在则覆写)
     void put(int key, int value);
 
-    // 删除
-    void remove(int key);
+    // 删除并返回值(未命中返回 0)
+    int remove(int key);
 
     // 元素个数
     int size();

@@ -8,6 +8,7 @@ import android.view.Choreographer;
 
 import com.ahheng.latt2d.LayoutModel;
 import com.ahheng.latt2d.service.DebugPanel;
+import com.ahheng.latt2d.service.DyingHolderManager;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.Scheduler;
@@ -192,6 +193,7 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
     // 绘制面板
     private void drawPanel(Canvas canvas) {
         HolderManager hm = getService(HolderManager.KEY);
+        DyingHolderManager dhm = getService(DyingHolderManager.KEY);
         LayoutEngine le = getService(LayoutEngine.KEY);
         Scheduler scheduler = getService(Scheduler.KEY);
         if (hm == null || scheduler == null) return;
@@ -207,7 +209,7 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
         String title = "帧率 " + num(fps) + " Hz";
         lines[lineCount++] = "准备 最近 " + alignText(ms(prepLastShown)) + " 均值 " + alignText(ms(prepAvg)) + " 峰值 " + alignText(ms(prepMaxShown));
         lines[lineCount++] = "绘制 最近 " + alignText(ms(drawLastShown)) + " 均值 " + alignText(ms(drawAvg)) + " 峰值 " + alignText(ms(drawMaxShown));
-        lines[lineCount++] = "活跃 " + num(hm.getActiveCount()) + " 濒死 " + num(hm.getDyingCount())
+        lines[lineCount++] = "活跃 " + num(hm.getActiveCount()) + " 濒死 " + num(dhm != null ? dhm.getDyingCount() : 0)
                 + " 预取 " + num(hm.getPrefetchCount()) + " 回收 " + num(hm.getRecycledCount());
         lines[lineCount++] = "预取队列 " + num(hm.getPrefetchQueueSize())
                 + " 峰值 " + num(hm.getPrefetchQueuePeak());

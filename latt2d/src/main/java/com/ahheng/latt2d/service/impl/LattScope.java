@@ -16,7 +16,8 @@ public class LattScope extends BaseService implements LayoutScope {
     public void enter(String tag) {
         depth++;
         tags.push(tag);
-        withService(EventListenerManager.KEY, em -> em.fire(LayoutEventListener.KEY, l -> l.onEnterScope(this)));
+        EventListenerManager em = getService(EventListenerManager.KEY);
+        if (em != null) em.fire(LayoutEventListener.KEY, l -> l.onEnterScope(this));
     }
 
     @Override
@@ -24,7 +25,8 @@ public class LattScope extends BaseService implements LayoutScope {
         if (depth == 0) throw new IllegalStateException("遇到不成对的 enter() / exit() 调用，试图退出未进入的作用域");
         depth--;
         tags.pop();
-        withService(EventListenerManager.KEY, em -> em.fire(LayoutEventListener.KEY, l -> l.onExitScope(this)));
+        EventListenerManager em = getService(EventListenerManager.KEY);
+        if (em != null) em.fire(LayoutEventListener.KEY, l -> l.onExitScope(this));
     }
 
     @Override

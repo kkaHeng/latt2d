@@ -4,6 +4,7 @@ import com.ahheng.latt2d.LayoutModel;
 import com.ahheng.latt2d.map.intmap.IntIntMap;
 import com.ahheng.latt2d.map.longmap.LongObjectMap;
 import com.ahheng.latt2d.map.longqueue.LongQueue;
+import com.ahheng.latt2d.service.DyingHolderManager;
 import com.ahheng.latt2d.service.EventListenerManager;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
@@ -77,16 +78,14 @@ public interface AndroidViewRenderer {
 
     // 添加单元格事件监听器
     default void addLattHolderEventListener(LattHolderEventListener listener) {
-        getServiceManager().withService(EventListenerManager.KEY,
-            em -> em.subscribe(LattHolderEventListener.KEY, listener)
-        );
+        EventListenerManager em = getServiceManager().get(EventListenerManager.KEY);
+        if (em != null) em.subscribe(LattHolderEventListener.KEY, listener);
     }
 
     // 移除单元格事件监听器
     default void removeLattHolderEventListener(LattHolderEventListener listener) {
-        getServiceManager().withService(EventListenerManager.KEY,
-            em -> em.unsubscribe(LattHolderEventListener.KEY, listener)
-        );
+        EventListenerManager em = getServiceManager().get(EventListenerManager.KEY);
+        if (em != null) em.unsubscribe(LattHolderEventListener.KEY, listener);
     }
 
     // 最终渲染尺寸
@@ -139,12 +138,14 @@ public interface AndroidViewRenderer {
 
     // 丢弃指定列的测量记录并刷新
     default void deleteColMeasure(int col) {
-        getServiceManager().withService(SizeManager.KEY, sm -> sm.deleteColMeasure(col));
+        SizeManager sm = getServiceManager().get(SizeManager.KEY);
+        if (sm != null) sm.deleteColMeasure(col);
     }
 
     // 丢弃指定行的测量记录并刷新
     default void deleteRowMeasure(int row) {
-        getServiceManager().withService(SizeManager.KEY, sm -> sm.deleteRowMeasure(row));
+        SizeManager sm = getServiceManager().get(SizeManager.KEY);
+        if (sm != null) sm.deleteRowMeasure(row);
     }
 
     // 检查指定列是否有测量记录
@@ -172,84 +173,67 @@ public interface AndroidViewRenderer {
     }
 
     default void deleteUserWidth(int col, int gravity) {
-        getServiceManager().withService(SizeManager.KEY, sm -> sm.deleteUserWidth(col, gravity));
+        SizeManager sm = getServiceManager().get(SizeManager.KEY);
+        if (sm != null) sm.deleteUserWidth(col, gravity);
     }
 
     default void deleteUserHeight(int row, int gravity) {
-        getServiceManager().withService(SizeManager.KEY, sm -> sm.deleteUserHeight(row, gravity));
+        SizeManager sm = getServiceManager().get(SizeManager.KEY);
+        if (sm != null) sm.deleteUserHeight(row, gravity);
     }
 
     // 数据更新
 
     default void update(int col, int row) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.update(col, row));
+        HolderManager hm = getServiceManager().get(HolderManager.KEY);
+        if (hm != null) hm.update(col, row);
     }
 
     default void updateRange(int colStart, int rowStart, int colEnd, int rowEnd) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.updateRange(colStart, rowStart, colEnd, rowEnd));
+        HolderManager hm = getServiceManager().get(HolderManager.KEY);
+        if (hm != null) hm.updateRange(colStart, rowStart, colEnd, rowEnd);
     }
 
     default void updateCol(int col) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.updateCol(col));
+        HolderManager hm = getServiceManager().get(HolderManager.KEY);
+        if (hm != null) hm.updateCol(col);
     }
 
     default void updateRow(int row) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.updateRow(row));
+        HolderManager hm = getServiceManager().get(HolderManager.KEY);
+        if (hm != null) hm.updateRow(row);
     }
 
     default void updateAll() {
-        getServiceManager().withService(HolderManager.KEY, HolderManager::updateAll);
+        HolderManager hm = getServiceManager().get(HolderManager.KEY);
+        if (hm != null) hm.updateAll();
     }
 
     // 濒死区与预取区
 
     default void setDyingEnabled(boolean enabled) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.setDyingEnabled(enabled));
+        DyingHolderManager dhm = getServiceManager().get(DyingHolderManager.KEY);
+        if (dhm != null) dhm.setEnabled(enabled);
+    }
+
+    default boolean isDyingEnabled() {
+        DyingHolderManager dhm = getServiceManager().get(DyingHolderManager.KEY);
+        return dhm != null && dhm.isEnabled();
     }
 
     default void setPrefetchEnabled(boolean enabled) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.setPrefetchEnabled(enabled));
-    }
-
-    default void setPrefetchMeasureEnabled(boolean enabled) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.setPrefetchMeasureEnabled(enabled));
-    }
-
-    default boolean isPrefetchMeasureEnabled() {
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm == null || hm.isPrefetchMeasureEnabled();
-    }
-
-    default void setDyingExpand(int expand) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.setDyingExpand(expand));
+        if (hm != null) hm.setPrefetchEnabled(enabled);
     }
 
     default void setPrefetchExpand(int expand) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.setPrefetchExpand(expand));
+        HolderManager hm = getServiceManager().get(HolderManager.KEY);
+        if (hm != null) hm.setPrefetchExpand(expand);
     }
 
     default void setPrefetchPerFrame(int count) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.setPrefetchPerFrame(count));
-    }
-
-    default int getDyingLeft() {
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm != null ? hm.getDyingLeft() : 0;
-    }
-
-    default int getDyingTop() {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm != null ? hm.getDyingTop() : 0;
-    }
-
-    default int getDyingRight() {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm != null ? hm.getDyingRight() : 0;
-    }
-
-    default int getDyingBottom() {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm != null ? hm.getDyingBottom() : 0;
+        if (hm != null) hm.setPrefetchPerFrame(count);
     }
 
     default int getPrefetchLeft() {
@@ -290,12 +274,12 @@ public interface AndroidViewRenderer {
 
     default int getRefreshRight() {
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm != null ? hm.getRefreshRight() : 0;
+        return hm != null ? hm.getRefreshRight() : -1;
     }
 
     default int getRefreshBottom() {
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm != null ? hm.getRefreshBottom() : 0;
+        return hm != null ? hm.getRefreshBottom() : -1;
     }
 
     // 获取指定可见单元格
@@ -308,12 +292,6 @@ public interface AndroidViewRenderer {
     default int getActiveCount() {
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
         return hm != null ? hm.getActiveCount() : 0;
-    }
-
-    // 获取濒死区里的单元格数量
-    default int getDyingCount() {
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        return hm != null ? hm.getDyingCount() : 0;
     }
 
     // 获取预取区里的单元格数量
@@ -359,13 +337,13 @@ public interface AndroidViewRenderer {
     // 滚动开关
 
     default void setHorizontalScrollEnabled(boolean enabled) {
-        getServiceManager().withService(UserInputHandler.KEY,
-                h -> h.setHorizontalScrollEnabled(enabled));
+        UserInputHandler h = getServiceManager().get(UserInputHandler.KEY);
+        if (h != null) h.setHorizontalScrollEnabled(enabled);
     }
 
     default void setVerticalScrollEnabled(boolean enabled) {
-        getServiceManager().withService(UserInputHandler.KEY,
-                h -> h.setVerticalScrollEnabled(enabled));
+        UserInputHandler h = getServiceManager().get(UserInputHandler.KEY);
+        if (h != null) h.setVerticalScrollEnabled(enabled);
     }
 
     default boolean isHorizontalScrollEnabled() {
@@ -592,49 +570,55 @@ public interface AndroidViewRenderer {
     // 容器替换
 
     default void setActiveHolders(LongObjectMap<BaseLattHolder> map) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.setActiveHolders(map));
-    }
-
-    default void setDyingHolders(LongObjectMap<BaseLattHolder> map) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.setDyingHolders(map));
+        HolderManager hm = getServiceManager().get(HolderManager.KEY);
+        if (hm != null) hm.setActiveHolders(map);
     }
 
     default void setPrefetchHolders(LongObjectMap<BaseLattHolder> map) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.setPrefetchHolders(map));
+        HolderManager hm = getServiceManager().get(HolderManager.KEY);
+        if (hm != null) hm.setPrefetchHolders(map);
     }
 
     default void setPrefetchQueue(LongQueue queue) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.setPrefetchQueue(queue));
+        HolderManager hm = getServiceManager().get(HolderManager.KEY);
+        if (hm != null) hm.setPrefetchQueue(queue);
     }
 
     default void setRecycledHolders(LongObjectMap<ArrayDeque<BaseLattHolder>> map) {
-        getServiceManager().withService(HolderManager.KEY, hm -> hm.setRecycledHolders(map));
+        HolderManager hm = getServiceManager().get(HolderManager.KEY);
+        if (hm != null) hm.setRecycledHolders(map);
     }
 
     default void setUserWidths(IntIntMap map) {
-        getServiceManager().withService(SizeManager.KEY, sm -> sm.setUserWidths(map));
+        SizeManager sm = getServiceManager().get(SizeManager.KEY);
+        if (sm != null) sm.setUserWidths(map);
     }
 
     default void setUserHeights(IntIntMap map) {
-        getServiceManager().withService(SizeManager.KEY, sm -> sm.setUserHeights(map));
+        SizeManager sm = getServiceManager().get(SizeManager.KEY);
+        if (sm != null) sm.setUserHeights(map);
     }
 
     default void setMeasuredWidths(IntIntMap map) {
-        getServiceManager().withService(SizeManager.KEY, sm -> sm.setMeasuredWidths(map));
+        SizeManager sm = getServiceManager().get(SizeManager.KEY);
+        if (sm != null) sm.setMeasuredWidths(map);
     }
 
     default void setMeasuredHeights(IntIntMap map) {
-        getServiceManager().withService(SizeManager.KEY, sm -> sm.setMeasuredHeights(map));
+        SizeManager sm = getServiceManager().get(SizeManager.KEY);
+        if (sm != null) sm.setMeasuredHeights(map);
     }
 
     // 杂项
 
     default void cancelAnimator() {
-        getServiceManager().withService(UserInputHandler.KEY, UserInputHandler::cancelAnimator);
+        UserInputHandler uh = getServiceManager().get(UserInputHandler.KEY);
+        if (uh != null) uh.cancelAnimator();
     }
 
     default void cancelUserInput() {
-        getServiceManager().withService(UserInputHandler.KEY, UserInputHandler::cancel);
+        UserInputHandler uh = getServiceManager().get(UserInputHandler.KEY);
+        if (uh != null) uh.cancel();
     }
 
     default boolean isInteracting() {

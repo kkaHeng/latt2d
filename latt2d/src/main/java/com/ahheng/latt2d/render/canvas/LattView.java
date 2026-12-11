@@ -73,9 +73,8 @@ public class LattView extends View implements AndroidViewRenderer {
         @Override
         public void bindHolder(BaseLattHolder holder, int col, int row) {
             ((LattHolder) holder).bind(LattView.this);
-            getServiceManager().withService(Adapter.KEY, adp -> {
-                adp.onBindLattHolder(holder, col, row);
-            });
+            BaseLattAdapter adp = getServiceManager().get(Adapter.KEY);
+            if (adp != null) adp.onBindLattHolder(holder, col, row);
         }
         @Override
         public BaseLattHolder createHolder(int holderType) {
@@ -167,11 +166,12 @@ public class LattView extends View implements AndroidViewRenderer {
         );
         getServiceManager().get(EventListenerManager.KEY).subscribe(LayoutScope.LayoutEventListener.KEY, layoutEventListener);
         setClickable(true); // 画布端自行消费触摸
-        getServiceManager().withService(SizeManager.KEY, sm -> {
+        SizeManager sm = getServiceManager().get(SizeManager.KEY);
+        if (sm != null) {
             // 默认 80dp * 45dp
             sm.setDefaultWidth((int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 80, getResources().getDisplayMetrics()));
             sm.setDefaultHeight((int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 45, getResources().getDisplayMetrics()));
-        });
+        }
     }
 
     @Override

@@ -80,11 +80,13 @@ public class IntObjHash <T> implements IntObjectMap<T> {
     }
 
     @Override
-    public void remove(int key) {
+    @SuppressWarnings("unchecked")
+    public T remove(int key) {
         int slot = findSlot(key);
         if (slot < 0) {
-            return;
+            return null;
         }
+        T value = (T) values[slot];
         states[slot] = STATE_DEAD;
         keys[slot] = 0;
         values[slot] = null; // 释放引用
@@ -94,6 +96,7 @@ public class IntObjHash <T> implements IntObjectMap<T> {
         if (keys.length > 16 && count < keys.length >> 2) {
             resize(keys.length >> 1);
         }
+        return value;
     }
 
     @Override

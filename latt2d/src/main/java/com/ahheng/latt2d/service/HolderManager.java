@@ -25,6 +25,9 @@ public interface HolderManager extends Service {
     // 单元格离职(离开视窗)
     void exit(int col, int row);
 
+    // 回收指定单元格
+    void recycle(BaseLattHolder holder);
+
     // 清空暂存区
     void flushStaging();
 
@@ -34,9 +37,6 @@ public interface HolderManager extends Service {
     // 获取活跃单元格
     BaseLattHolder getActiveHolder(int col, int row);
 
-    // 裁剪濒死区(淘汰保留范围外的实例)
-    void clipDying(int colStart, int rowStart, int colEnd, int rowEnd);
-
     // 获取刷新范围:视窗/濒死/预取的最大包围盒(濒死/预取未记录时由视窗兜底)
     int getRefreshLeft();
 
@@ -45,15 +45,6 @@ public interface HolderManager extends Service {
     int getRefreshRight();
 
     int getRefreshBottom();
-
-    // 濒死区保留范围(关闭时退化为视窗边界)
-    int getDyingLeft();
-
-    int getDyingTop();
-
-    int getDyingRight();
-
-    int getDyingBottom();
 
     // 预取区范围(未启用或方向未知时退化为视窗边界)
     int getPrefetchLeft();
@@ -85,20 +76,8 @@ public interface HolderManager extends Service {
     // 探测性测量
     void unspecified(BaseLattHolder holder);
 
-    // 濒死区开关
-    void setDyingEnabled(boolean enabled);
-
     // 预取区开关
     void setPrefetchEnabled(boolean enabled);
-
-    // 预取测量开关(预取时探测尺寸并写表，滚动中尺寸会逐步收敛)
-    void setPrefetchMeasureEnabled(boolean enabled);
-
-    // 检查预取测量开关
-    boolean isPrefetchMeasureEnabled();
-
-    // 设置濒死区扩展范围
-    void setDyingExpand(int expand);
 
     // 设置预取区扩展范围
     void setPrefetchExpand(int expand);
@@ -127,9 +106,6 @@ public interface HolderManager extends Service {
     // 替换活跃单元格容器(数据迁移到新容器)
     void setActiveHolders(LongObjectMap<BaseLattHolder> map);
 
-    // 替换濒死单元格容器(数据迁移到新容器)
-    void setDyingHolders(LongObjectMap<BaseLattHolder> map);
-
     // 替换预取单元格容器(数据迁移到新容器)
     void setPrefetchHolders(LongObjectMap<BaseLattHolder> map);
 
@@ -141,9 +117,6 @@ public interface HolderManager extends Service {
 
     // 获取活跃单元格数量
     int getActiveCount();
-
-    // 获取濒死单元格数量
-    int getDyingCount();
 
     // 获取预取单元格数量
     int getPrefetchCount();

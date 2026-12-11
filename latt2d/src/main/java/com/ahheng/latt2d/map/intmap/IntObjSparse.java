@@ -76,12 +76,18 @@ public class IntObjSparse <T> implements IntObjectMap<T> {
         valid1 = false;
     }
 
-    // 删除
+    // 删除并返回值(未命中返回 null)
     @Override
-    public void remove(int key) {
-        array.delete(key); // 有序数组可能搬移，缓存全部失效
+    public T remove(int key) {
+        int index = findIndex(key);
+        if (index < 0) {
+            return null;
+        }
+        T value = array.valueAt(index);
+        array.removeAt(index); // 有序数组可能搬移，缓存全部失效
         valid0 = false;
         valid1 = false;
+        return value;
     }
 
     // 元素个数

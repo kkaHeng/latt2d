@@ -9,8 +9,8 @@ public interface IntObjectMap <T> {
     // 写入(键已存在则覆写)
     void put(int key, T value);
 
-    // 删除
-    void remove(int key);
+    // 删除并返回值(未命中返回 null)
+    T remove(int key);
 
     // 元素个数
     int size();

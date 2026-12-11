@@ -1,7 +1,6 @@
 package com.ahheng.latt2d.service;
 
 import com.ahheng.latt2d.Key;
-import com.ahheng.latt2d.util.Action;
 
 import java.util.HashMap;
 import java.util.Objects;
@@ -47,14 +46,6 @@ public class ServiceManager {
     // 安全获取服务
     public <T extends Service> T getServiceNotNull(Key<T> key) {
         return Objects.requireNonNull(get(key), "找不到服务：" + key.name);
-    }
-
-    // 安全调用服务
-    public <T extends Service> void withService(Key<T> key, Action<T> action) {
-        T service = get(key);
-        if (service != null) {
-            action.exec(service);
-        }
     }
 
     // 注册服务
