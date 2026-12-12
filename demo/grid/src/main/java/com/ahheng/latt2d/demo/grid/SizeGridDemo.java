@@ -15,6 +15,7 @@ import com.ahheng.latt2d.demo.grid.widget.NoSwipeViewPager;
 import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.Int32MenuItem;
+import com.ahheng.latt2d.demo.menu.impl.MeasureModeMenu;
 import com.ahheng.latt2d.demo.menu.impl.RandomSizeMenu;
 import com.ahheng.latt2d.demo.menu.impl.TravellerMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
@@ -37,6 +38,7 @@ public class SizeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private final RandomSizeMenu widthMenu = new RandomSizeMenu(true); // 随机宽度菜单
     private final RandomSizeMenu heightMenu = new RandomSizeMenu(false); // 随机高度菜单
     private final BaseMenuItem sizeMenuItem = new BaseMenuItem("随机调整尺寸", false, null); // 随机尺寸菜单
+    private final MeasureModeMenu measureModeMenu = new MeasureModeMenu(); // 测量模式菜单
 
     // 快速旅行
     private final TravellerMenuItem travellerMenuItem = new TravellerMenuItem(new TravellerMenuItem.Target() {
@@ -148,6 +150,9 @@ public class SizeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         sizeMenuItem.addItem(widthMenu);
         sizeMenuItem.addItem(heightMenu);
         addMenuItem(sizeMenuItem);
+        addMenuItem(measureModeMenu);
+        measureModeMenu.addTarget(() -> lattView);
+        measureModeMenu.addTarget(() -> lattLayout);
         addMenuItem(travellerMenuItem);
         widthMenu.addTarget(canvasSizeTarget);
         widthMenu.addTarget(layoutSizeTarget);

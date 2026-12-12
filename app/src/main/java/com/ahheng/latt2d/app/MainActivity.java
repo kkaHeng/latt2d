@@ -66,7 +66,7 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         new DemoInfo("触摸事件", "验证单元格的触摸反馈：水波纹、单击与长按", "广度", TouchGridDemo.class),
         new DemoInfo("多类型单元格", "柏林噪声分布：空单元格与 N 种不同背景色的单元格", "广度", MultiTypeGridDemo.class),
         new DemoInfo("绘画白板", "原点白板按下即请求不拦截事件并绘图，旧笔迹逐次淡出", "广度", PaintGridDemo.class),
-        new DemoInfo("数据更新", "定时器每秒换色，仅更新目标单元格/列/行/范围可见，其余为 null", "广度", UpdateGridDemo.class),
+        new DemoInfo("数据更新", "定时器每秒换色并驱动单元格/列/行/3×3范围局部更新，绑定实时取最新颜色", "广度", UpdateGridDemo.class),
         new DemoInfo("基准测试", "与渲染无关的纯引擎测试：吞吐、索引与数据一致性的性能/正确性基准", "广度", BenchmarkDemo.class)
     );
 

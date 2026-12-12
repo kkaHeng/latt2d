@@ -7,6 +7,7 @@ public class Key <T> {
 
     public final String name;
     public final Class<T> clazz;
+    public final int hash; // 预计算的非负哈希(缓存定槽用)
 
     // 通过 of 方法创建
     private Key(String name, Class<T> clazz) {
@@ -18,6 +19,7 @@ public class Key <T> {
         }
         this.name = name;
         this.clazz = clazz;
+        this.hash = name.hashCode() & 0x7fffffff;
     }
 
     @Override

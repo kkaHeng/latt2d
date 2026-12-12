@@ -11,6 +11,7 @@ public class BaseMenuItem implements MenuItem {
     private boolean checkMode;
     private MenuAction action;
     private boolean checked;
+    private OnCheckedChangeListener listener; // 勾选状态监听(页面同步系统菜单)
     private final List<MenuItem> items = new ArrayList<>(); // 子项
 
     public BaseMenuItem() {
@@ -58,9 +59,27 @@ public class BaseMenuItem implements MenuItem {
 
     @Override
     public void setChecked(boolean checked) {
-    	this.checked = checked;
-        onRun();
-        if (action != null) action.run();
+        setChecked(checked, true);
+    }
+
+    // 设置选中(notify=false 时只翻状态不触发回调，但勾选状态监听始终触发)
+    public void setChecked(boolean checked, boolean notify) {
+        if (this.checked == checked) {
+            return;
+        }
+        this.checked = checked;
+        if (listener != null) {
+            listener.onCheckedChanged(this, checked); // 静默取消也要同步系统菜单显示
+        }
+        if (notify) {
+            onRun();
+            if (action != null) action.run();
+        }
+    }
+
+    @Override
+    public void setOnCheckedChangeListener(OnCheckedChangeListener listener) {
+        this.listener = listener;
     }
 
     @Override
@@ -71,7 +90,8 @@ public class BaseMenuItem implements MenuItem {
     @Override
     public void run() {
         if (checkMode) {
-            checked = !checked;
+            setChecked(!checked, true); // 状态翻转与监听统一走 setChecked
+            return;
         }
         onRun();
         if (action != null) action.run();

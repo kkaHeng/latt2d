@@ -8,25 +8,27 @@ import java.util.Objects;
 // 服务管理器
 public class ServiceManager {
 
-    private final HashMap<Key, Service> services; // 服务表
+    private static final int SLOT_MIN = 16; // 初始槽数(2的幂，与运算定槽)
+    private static final int SLOT_MAX = 256; // 槽数上限(防极端业务无限翻倍)
 
-    private Key<?> cacheKeyA; // 访问缓存键A
-    private Service cacheServiceA; // 访问缓存服务A
-    private Key<?> cacheKeyB; // 访问缓存键B
-    private Service cacheServiceB; // 访问缓存服务B
+    private final HashMap<Key, Service> services; // 服务表(权威存储)
+
+    private Key<?>[] slotKeys; // 缓存槽键
+    private Service[] slotServices; // 缓存槽值
+    private int slotMask; // 槽下标掩码(槽数-1)
+    private int slotLimit; // 扩容水位(槽数×3/4，高水位不回缩)
 
     public ServiceManager() {
         services = new HashMap<>();
+        rebuildSlots(SLOT_MIN);
     }
 
-    // 获取服务
+    // 获取服务(直接映射缓存:键哈希定槽，命中直接读，未命中查表回填，不搬移其他槽)
     public <T extends Service> T get(Key<T> key) {
         Objects.requireNonNull(key, "键不能为空");
-        if (key == cacheKeyA) {
-            return (T) cacheServiceA;
-        }
-        if (key == cacheKeyB) {
-            return (T) cacheServiceB;
+        int slot = key.hash & slotMask;
+        if (key.equals(slotKeys[slot])) {
+            return (T) slotServices[slot];
         }
         Service service = services.get(key);
         if (service == null) {
@@ -36,10 +38,8 @@ public class ServiceManager {
             // 动态一致性验证不通过
             throw new IllegalArgumentException("服务类型错误，期望 " + key.clazz.getName() + "，实际为 " + service.getClass().getName());
         }
-        cacheKeyB = cacheKeyA;
-        cacheServiceB = cacheServiceA;
-        cacheKeyA = key;
-        cacheServiceA = service;
+        slotKeys[slot] = key;
+        slotServices[slot] = service;
         return (T) service;
     }
 
@@ -56,16 +56,19 @@ public class ServiceManager {
             // 动态一致性验证不通过
             throw new IllegalArgumentException("服务类型错误，期望 " + key.clazz.getName() + "，实际为 " + service.getClass().getName());
         }
-        invalidateCache(key);
+        invalidateSlot(key);
         unregister(key); // 取消注册可能存在的旧实例
         services.put(key, service);
         service.onRegisted(this);
+        if (services.size() > slotLimit) {
+            growSlots(); // 注册数量超水位，翻倍扩容
+        }
     }
 
     // 取消注册服务
     public void unregister(Key<? extends Service> key) {
     	Objects.requireNonNull(key, "键不能为空");
-        invalidateCache(key);
+        invalidateSlot(key);
         Service service = services.get(key);
         if (service == null) {
             return; // 服务不存在
@@ -84,27 +87,32 @@ public class ServiceManager {
             entry.getValue().onUnregisted(this);
         }
         services.clear();
-        clearCache();
+        rebuildSlots(slotKeys.length); // 清槽重建，保留高水位防抖动
     }
 
-    // 使指定键的缓存失效
-    private void invalidateCache(Key<?> key) {
-        if (key == cacheKeyA) {
-            cacheKeyA = null;
-            cacheServiceA = null;
-        }
-        if (key == cacheKeyB) {
-            cacheKeyB = null;
-            cacheServiceB = null;
+    // 翻倍扩容(直接丢旧数组，新槽全空，等后续取用自然回填)
+    private void growSlots() {
+        int next = slotKeys.length << 1;
+        if (next <= SLOT_MAX) {
+            rebuildSlots(next);
         }
     }
 
-    // 清空缓存
-    private void clearCache() {
-        cacheKeyA = null;
-        cacheServiceA = null;
-        cacheKeyB = null;
-        cacheServiceB = null;
+    // 重建缓存槽
+    private void rebuildSlots(int count) {
+        slotKeys = new Key<?>[count];
+        slotServices = new Service[count];
+        slotMask = count - 1;
+        slotLimit = count - (count >> 2); // 3/4 水位
+    }
+
+    // 使指定键的缓存槽失效(值语义匹配，等值键同样生效)
+    private void invalidateSlot(Key<?> key) {
+        int slot = key.hash & slotMask;
+        if (key.equals(slotKeys[slot])) {
+            slotKeys[slot] = null;
+            slotServices[slot] = null;
+        }
     }
 
 }

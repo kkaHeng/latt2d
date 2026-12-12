@@ -24,6 +24,20 @@ public interface MenuItem {
     // 设置选中
     void setChecked(boolean checked);
 
+    // 设置选中(notify=false 时只翻状态不触发回调，但勾选状态监听始终触发)
+    void setChecked(boolean checked, boolean notify);
+
+    // 勾选状态监听(页面用它同步系统菜单项的勾选显示)
+    interface OnCheckedChangeListener {
+
+        // 勾选状态变化
+        void onCheckedChanged(MenuItem item, boolean checked);
+
+    }
+
+    // 设置勾选状态监听
+    void setOnCheckedChangeListener(OnCheckedChangeListener listener);
+
     // 菜单动作
     interface MenuAction {
 

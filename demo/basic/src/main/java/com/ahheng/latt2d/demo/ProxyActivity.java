@@ -176,6 +176,8 @@ public class ProxyActivity extends AppCompatActivity implements HDSL {
                 if (item.isCheckMode()) {
                     view.setCheckable(true);
                     view.setChecked(item.isChecked()); // 同步菜单项的既有状态
+                    // 勾选状态变化时同步系统菜单项(含单选互斥静默取消的兄弟项)
+                    item.setOnCheckedChangeListener((mi, checked) -> view.setChecked(checked));
                 }
                 menus.put(view.getItemId(), item);
             }
@@ -191,8 +193,7 @@ public class ProxyActivity extends AppCompatActivity implements HDSL {
         }
         MenuItem menuItem = menus.get(item.getItemId());
         if (menuItem != null) {
-            menuItem.run();                            // 菜单内部翻转自身状态并执行动作
-            item.setChecked(menuItem.isChecked());     // 同步 Android 勾选显示
+            menuItem.run(); // 菜单内部翻转自身状态并执行动作，勾选显示由状态监听同步
             return true;
         }
         return super.onOptionsItemSelected(item);

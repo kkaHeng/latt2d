@@ -22,6 +22,7 @@ import com.ahheng.latt2d.demo.grid.widget.NoSwipeViewPager;
 import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.Int32MenuItem;
+import com.ahheng.latt2d.demo.menu.impl.MeasureModeMenu;
 import com.ahheng.latt2d.demo.menu.impl.RandomSizeMenu;
 import com.ahheng.latt2d.demo.menu.impl.TravellerMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
@@ -36,33 +37,37 @@ import com.google.android.material.bottomnavigation.BottomNavigationView;
 public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     private static final int INTERVAL = 1000; // 定时器间隔(毫秒)
-    private static final int TYPE_CELL = 0; // 普通单元格(更新目标)
-    private static final int TYPE_NULL = 1; // 空单元格(更新范围之外)
     private static final int SINGLE_COL = 1; // 单元格更新目标
     private static final int SINGLE_ROW = 1;
     private static final int COLUMN = 3; // 列更新目标
     private static final int ROW = 6; // 行更新目标
-    private static final int RANGE_LEFT_COL = 4; // 范围更新目标
+    private static final int RANGE_LEFT_COL = 5; // 范围更新目标(3×3，与列/行更新各隔一格)
     private static final int RANGE_TOP_ROW = 8;
-    private static final int RANGE_RIGHT_COL = 5;
-    private static final int RANGE_BOTTOM_ROW = 9;
+    private static final int RANGE_RIGHT_COL = 7;
+    private static final int RANGE_BOTTOM_ROW = 10;
 
-    // 背景色档位(更新时按索引轮换)
+    // 背景色档位(硬编码高对比色，更新时按索引轮换)
     private static final int[] BACKGROUNDS = {
-            M_COLOR_PRIMARY_CONTAINER,
-            M_COLOR_SECONDARY_CONTAINER,
-            M_COLOR_TERTIARY_CONTAINER,
-            M_COLOR_SURFACE_CONTAINER_HIGH,
-            M_COLOR_SURFACE_CONTAINER_HIGHEST
+            0xFFE53935, // 红
+            0xFFFB8C00, // 橙
+            0xFFFDD835, // 黄
+            0xFF43A047, // 绿
+            0xFF00ACC1, // 青
+            0xFF1E88E5, // 蓝
+            0xFF8E24AA, // 紫
+            0xFFE91E63, // 粉
     };
 
-    // 对应前景色
+    // 对应前景色(深底白字，黄底黑字)
     private static final int[] FOREGROUNDS = {
-            M_COLOR_ON_PRIMARY_CONTAINER,
-            M_COLOR_ON_SECONDARY_CONTAINER,
-            M_COLOR_ON_TERTIARY_CONTAINER,
-            M_COLOR_ON_SURFACE,
-            M_COLOR_ON_SURFACE
+            0xFFFFFFFF, // 红底白字
+            0xFFFFFFFF, // 橙底白字
+            0xFF212121, // 黄底黑字
+            0xFFFFFFFF, // 绿底白字
+            0xFFFFFFFF, // 青底白字
+            0xFFFFFFFF, // 蓝底白字
+            0xFFFFFFFF, // 紫底白字
+            0xFFFFFFFF, // 粉底白字
     };
 
     private LattView lattView; // 单元格画布
@@ -75,6 +80,7 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private final RandomSizeMenu widthMenu = new RandomSizeMenu(true); // 随机宽度菜单
     private final RandomSizeMenu heightMenu = new RandomSizeMenu(false); // 随机高度菜单
     private final BaseMenuItem sizeMenuItem = new BaseMenuItem("随机调整尺寸", false, null); // 随机尺寸菜单
+    private final MeasureModeMenu measureModeMenu = new MeasureModeMenu(); // 测量模式菜单
     private int colorIndex; // 当前颜色索引
     private final Handler timer = new Handler(Looper.getMainLooper()); // 更新定时器
 
@@ -199,6 +205,9 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         sizeMenuItem.addItem(widthMenu);
         sizeMenuItem.addItem(heightMenu);
         addMenuItem(sizeMenuItem);
+        addMenuItem(measureModeMenu);
+        measureModeMenu.addTarget(() -> lattView);
+        measureModeMenu.addTarget(() -> lattLayout);
         addMenuItem(travellerMenuItem);
         widthMenu.addTarget(canvasSizeTarget);
         widthMenu.addTarget(layoutSizeTarget);
@@ -257,24 +266,6 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         super.onDestroy();
     }
 
-    // 单元格类型(只有更新目标存在，其余全部为 null)
-    private static int typeOf(int col, int row) {
-        if (col == SINGLE_COL && row == SINGLE_ROW) {
-            return TYPE_CELL;
-        }
-        if (col == COLUMN) {
-            return TYPE_CELL;
-        }
-        if (row == ROW) {
-            return TYPE_CELL;
-        }
-        if (col >= RANGE_LEFT_COL && col <= RANGE_RIGHT_COL
-                && row >= RANGE_TOP_ROW && row <= RANGE_BOTTOM_ROW) {
-            return TYPE_CELL;
-        }
-        return TYPE_NULL;
-    }
-
     // 驱动全部局部更新 API(不含全屏刷新)
     private void updateTargets(AndroidViewRenderer renderer) {
         if (renderer == null) {
@@ -286,14 +277,14 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         renderer.updateRange(RANGE_LEFT_COL, RANGE_TOP_ROW, RANGE_RIGHT_COL, RANGE_BOTTOM_ROW); // 范围
     }
 
-    // 当前背景色
+    // 当前背景色(硬编码色不走 ResUtils，避免被当资源 ID 解析)
     private int currentBackground() {
-        return color(BACKGROUNDS[colorIndex % BACKGROUNDS.length]);
+        return BACKGROUNDS[colorIndex % BACKGROUNDS.length];
     }
 
     // 当前前景色
     private int currentForeground() {
-        return color(FOREGROUNDS[colorIndex % FOREGROUNDS.length]);
+        return FOREGROUNDS[colorIndex % FOREGROUNDS.length];
     }
 
     // 画布端页面
@@ -310,16 +301,12 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                     () -> int32MenuItem.getBottomBound()
                 ) {
                     @Override
-                    public int getHolderType(int col, int row) {
-                        return typeOf(col, row);
-                    }
-                    @Override
                     public LattView.LattHolder onCreateLattHolder(int type) {
-                        return type == TYPE_CELL ? new CanvasHolder() : null; // 空单元格:框架跳过绑定与绘制
+                        return new CanvasHolder();
                     }
                     @Override
                     public void onBindLattHolder(LattView.LattHolder holder, int col, int row) {
-                        ((CanvasHolder) holder).bind(col, row);
+                        ((CanvasHolder) holder).bind(col, row); // 绑定实时取当前颜色，屏幕外进来的格子直接是新色
                     }
                 });
                 lattView.seek(0, 0);
@@ -341,16 +328,12 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                     () -> int32MenuItem.getBottomBound()
                 ) {
                     @Override
-                    public int getHolderType(int col, int row) {
-                        return typeOf(col, row);
-                    }
-                    @Override
                     public LattLayout.LattHolder onCreateLattHolder(int type) {
-                        return type == TYPE_CELL ? new LayoutHolder() : null; // 空单元格:框架跳过绑定与绘制
+                        return new LayoutHolder();
                     }
                     @Override
                     public void onBindLattHolder(LattLayout.LattHolder holder, int col, int row) {
-                        ((LayoutHolder) holder).bind(col, row);
+                        ((LayoutHolder) holder).bind(col, row); // 绑定实时取当前颜色，屏幕外进来的格子直接是新色
                     }
                 });
                 lattLayout.seek(0, 0);
