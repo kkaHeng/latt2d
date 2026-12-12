@@ -9,14 +9,64 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.ahheng.latt2d.demo.menu.MenuItem;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 
 // UI 页面基类
 public abstract class UiPage extends ContextThemeWrapper {
 
+    // 子页:实例由页面持有复用，内容首次进入时创建；返回键或 Toolbar 关闭出栈
+    public abstract static class SubUiPage {
+        private View contentView; // 首次进入时创建并保存
+
+        protected abstract View onCreateContentView(); // 首次进入时创建内容
+        public abstract CharSequence getTitle(); // 进入时的标题
+
+        // 生命周期转发(与页面同调，栈内全部子页都收到；子页间切换不触发)
+        protected void onStart() {
+        }
+
+        protected void onResume() {
+        }
+
+        protected void onPause() {
+        }
+
+        protected void onStop() {
+        }
+
+        protected void onDestroy() {
+        }
+
+        protected void onSaveInstanceState(Bundle outState) {
+        }
+
+        protected void onRestoreInstanceState(Bundle savedInstanceState) {
+        }
+
+        // 出栈时回调(返回键/程序性关闭共用)
+        protected void onExit() {
+        }
+
+        // 内容整体重建后换引用(实例复用，视图可替换)
+        public final void setContentView(View view) {
+            contentView = view;
+        }
+
+        final View requireContentView() {
+            if (contentView == null) {
+                contentView = onCreateContentView();
+            }
+            return contentView;
+        }
+    }
+
     private ProxyActivity activity; // 代理宿主
     private final List<MenuItem> menuItems = new ArrayList<>(); // 页面菜单(页面开头注册一次)
+    private View content; // 页面本体内容(子页全部出栈后恢复)
+    private final ArrayDeque<SubUiPage> screens = new ArrayDeque<>(); // 子页栈
+    private CharSequence baseTitle; // 页面标题(进入首个子页前记录)
 
     // 挂载上下文
 
@@ -25,32 +75,54 @@ public abstract class UiPage extends ContextThemeWrapper {
         attachBaseContext(activity);
     }
 
-    // 生命周期
+    // 生命周期(转发给栈内全部子页)
 
     protected void onCreate(Bundle savedInstanceState) {
     }
 
     protected void onStart() {
+        for (SubUiPage s : screens) {
+            s.onStart();
+        }
     }
 
     protected void onResume() {
+        for (SubUiPage s : screens) {
+            s.onResume();
+        }
     }
 
     protected void onPause() {
+        for (SubUiPage s : screens) {
+            s.onPause();
+        }
     }
 
     protected void onStop() {
+        for (SubUiPage s : screens) {
+            s.onStop();
+        }
     }
 
     protected void onDestroy() {
+        for (SubUiPage s : screens) {
+            s.onDestroy();
+        }
+        screens.clear();
     }
 
-    // 保存页面状态(配置变更前调用)
+    // 保存页面状态(配置变更前调用，转发给子页)
     protected void onSaveInstanceState(Bundle outState) {
+        for (SubUiPage s : screens) {
+            s.onSaveInstanceState(outState);
+        }
     }
 
-    // 恢复页面状态(配置变更后调用)
+    // 恢复页面状态(配置变更后调用，转发给子页)
     protected void onRestoreInstanceState(Bundle savedInstanceState) {
+        for (SubUiPage s : screens) {
+            s.onRestoreInstanceState(savedInstanceState);
+        }
     }
 
     // 注册页面菜单(在页面开头调用，宿主每次开菜单读取缓存)
@@ -68,6 +140,56 @@ public abstract class UiPage extends ContextThemeWrapper {
         return false;
     }
 
+    // 返回事件分发:子页栈优先出栈，其次页面自身处理，最后关页面
+    final boolean dispatchBack() {
+        if (!screens.isEmpty()) {
+            popScreen();
+            return true;
+        }
+        return onBack();
+    }
+
+    // 进入子页(标题随界面换，返回键/Toolbar 出栈回上一层)
+    protected void enterSubscreen(SubUiPage screen) {
+        if (screens.isEmpty()) {
+            baseTitle = activity.getTitle();
+        }
+        screens.push(screen);
+        activity.setContent(screen.requireContentView());
+        activity.setTitle(screen.getTitle());
+    }
+
+    // 关闭当前子页(等价按返回)
+    protected void exitSubscreen() {
+        popScreen();
+    }
+
+    // 是否停在某个子页上
+    protected boolean inSubscreen() {
+        return !screens.isEmpty();
+    }
+
+    // 当前子页内容重建后回显(配合子页 setContentView 换引用)
+    protected void refreshSubscreen() {
+        if (!screens.isEmpty()) {
+            activity.setContent(screens.peek().requireContentView());
+        }
+    }
+
+    // 出栈并恢复上一层子页或页面本体
+    private void popScreen() {
+        SubUiPage top = screens.pop();
+        top.onExit(); // 退出钩子(返回键/程序性关闭共用)
+        SubUiPage below = screens.peek();
+        if (below == null) {
+            activity.setContent(content);
+            activity.setTitle(baseTitle);
+        } else {
+            activity.setContent(below.requireContentView());
+            activity.setTitle(below.getTitle());
+        }
+    }
+
     // 获取代理宿主
     protected AppCompatActivity getActivity() {
         return activity;
@@ -78,8 +200,9 @@ public abstract class UiPage extends ContextThemeWrapper {
         activity.setTitle(title);
     }
 
-    // 设置页面内容
+    // 设置页面内容(记录本体，供子页出栈恢复)
     protected void setContentView(View view) {
+        content = view;
         activity.setContent(view);
     }
 

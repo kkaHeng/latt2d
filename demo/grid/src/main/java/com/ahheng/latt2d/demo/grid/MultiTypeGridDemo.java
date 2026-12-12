@@ -280,6 +280,7 @@ public class MultiTypeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                         ((CanvasColorHolder) holder).bind(col, row);
                     }
                 });
+                lattView.setMeasureMode(AndroidViewRenderer.MEASURE_MODE_WIDTH);
                 lattView.seek(0, 0);
             });
         }).get();
@@ -311,6 +312,7 @@ public class MultiTypeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                         ((LayoutColorHolder) holder).bind(col, row);
                     }
                 });
+                lattLayout.setMeasureMode(AndroidViewRenderer.MEASURE_MODE_WIDTH);
                 lattLayout.seek(0, 0);
             });
         }).get();

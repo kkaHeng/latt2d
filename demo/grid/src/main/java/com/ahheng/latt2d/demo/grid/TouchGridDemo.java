@@ -237,6 +237,7 @@ public class TouchGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                         ((CanvasHolder) holder).bind(col, row);
                     }
                 });
+                lattView.setMeasureMode(AndroidViewRenderer.MEASURE_MODE_WIDTH);
                 lattView.seek(0, 0);
             });
         }).get();
@@ -264,6 +265,7 @@ public class TouchGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                         ((LayoutHolder) holder).bind(col, row);
                     }
                 });
+                lattLayout.setMeasureMode(AndroidViewRenderer.MEASURE_MODE_WIDTH);
                 lattLayout.seek(0, 0);
             });
         }).get();

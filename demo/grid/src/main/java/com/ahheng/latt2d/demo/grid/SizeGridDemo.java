@@ -222,6 +222,7 @@ public class SizeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                     () -> int32MenuItem.getRightBound(),
                     () -> int32MenuItem.getBottomBound()
                 ));
+                lattView.setMeasureMode(AndroidViewRenderer.MEASURE_MODE_WIDTH);
                 lattView.seek(0, 0);
             });
         }).get();
@@ -240,6 +241,7 @@ public class SizeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                     () -> int32MenuItem.getRightBound(),
                     () -> int32MenuItem.getBottomBound()
                 ));
+                lattLayout.setMeasureMode(AndroidViewRenderer.MEASURE_MODE_WIDTH);
                 lattLayout.seek(0, 0);
             });
         }).get();

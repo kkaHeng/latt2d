@@ -210,10 +210,21 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
     private FloatingActionButton confirmButton; // 确定
 
     // 页面
-    private View homePage; // 游戏主页
-    private View gamePage; // 游戏布局
+    private View homePage; // 游戏主页(页面本体)
     private MaterialButton aButton; // 玩家 A 放板开关
     private MaterialButton bButton; // 玩家 B 放板开关
+
+    // 游戏子页:实例复用，内容首次进入时创建；返回键/Toolbar 出栈
+    private final UiPage.SubUiPage gameScreen = new UiPage.SubUiPage() {
+        @Override protected View onCreateContentView() { return buildGamePage(); }
+        @Override public CharSequence getTitle() { return "对局"; }
+        @Override protected void onExit() {
+            // 对局未结束时记下,下次开始游戏重开
+            stopAiMatch();
+            exitPlacement();
+            if (!gameOver) restartPending = true;
+        }
+    };
 
     // 截图
     private Bitmap pendingShot; // 待保存的截图
@@ -232,13 +243,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         initPlayers();
         initPictures();
         homePage = buildHomePage();
-        gamePage = buildGamePage();
-        setContentView(Frame(root -> {
-            root.size(-1, -1);
-            root.view(homePage, -1, -1);
-            root.view(gamePage, -1, -1);
-            gamePage.setVisibility(View.GONE); // 游戏布局默认隐藏
-        }).get());
+        setContentView(homePage); // 主页是本体，对局进子页栈
         initAiController();
     }
 
@@ -352,7 +357,6 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         }
         overlay = null;
         homePage = null;
-        gamePage = null;
         aButton = null;
         bButton = null;
         buttonBar = null;
@@ -380,7 +384,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
             var root = new JSONObject();
             root.put("turn", currentPlayer);
             root.put("over", gameOver);
-            root.put("started", gamePage != null && gamePage.getVisibility() == View.VISIBLE);
+            root.put("started", inSubscreen()); // 对局子页在栈上即视为已开局
             root.put("restart", restartPending);
             root.put("placing", placing);
             root.put("a", playerJson(playerA));
@@ -621,9 +625,8 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
 
     // 开始 AI 对决
     private void startAiMatch(AiMatchMode mode, Map<String, String> values) {
-        // 在主页启动时先切到游戏界面,避免"界面在主页但对局已开始"
-        if (homePage != null) homePage.setVisibility(View.GONE);
-        if (gamePage != null) gamePage.setVisibility(View.VISIBLE);
+        // 在主页启动时先切到对局子页,避免"界面在主页但对局已开始"
+        if (!inSubscreen()) enterSubscreen(gameScreen);
         // 已分胜负、或上次从没打完的主页返回,都重开一局
         if (gameOver || restartPending) resetMatch();
         var level = values.getOrDefault("level", "普通");
@@ -1198,14 +1201,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         return Linear(pageLayout -> {
             pageLayout.size(-1, -1)
             .vertical();
-            // 顶部:返回游戏主页(描边样式)
-            pageLayout.add(Button(MaterialButton.class, null,
-                com.google.android.material.R.attr.materialButtonOutlinedStyle, btn -> {
-                btn.text("返回主页");
-                btn.marginDp(8);
-                btn.onClick(v -> backToHome());
-            }), -1, -2);
-            // 顶部:玩家 B 放板开关
+            // 顶部:玩家 B 放板开关(返回走 Toolbar/系统返回键)
             pageLayout.add(Button(MaterialButton.class, btn -> {
                 bButton = btn.ref();
                 btn.text("玩家 B 放板(" + playerB.boardCount + ")");
@@ -1285,8 +1281,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
     // 开始游戏(已分胜负、或上次是从没打完的主页返回,都重开一局)
     private void startGame() {
         if (gameOver || restartPending) resetMatch();
-        if (homePage != null) homePage.setVisibility(View.GONE);
-        if (gamePage != null) gamePage.setVisibility(View.VISIBLE);
+        if (!inSubscreen()) enterSubscreen(gameScreen);
         refreshTurn();
     }
 
@@ -1302,15 +1297,6 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         gameOver = false;
         restartPending = false;
         refreshTurn();
-    }
-
-    // 返回游戏主页:对局未结束时记下,下次开始游戏重开
-    private void backToHome() {
-        stopAiMatch();
-        exitPlacement();
-        if (!gameOver) restartPending = true;
-        if (gamePage != null) gamePage.setVisibility(View.GONE);
-        if (homePage != null) homePage.setVisibility(View.VISIBLE);
     }
 
     // ===== 截图 =====

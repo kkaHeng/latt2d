@@ -309,6 +309,7 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                         ((CanvasHolder) holder).bind(col, row); // 绑定实时取当前颜色，屏幕外进来的格子直接是新色
                     }
                 });
+                lattView.setMeasureMode(AndroidViewRenderer.MEASURE_MODE_WIDTH);
                 lattView.seek(0, 0);
             });
         }).get();
@@ -336,6 +337,7 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                         ((LayoutHolder) holder).bind(col, row); // 绑定实时取当前颜色，屏幕外进来的格子直接是新色
                     }
                 });
+                lattLayout.setMeasureMode(AndroidViewRenderer.MEASURE_MODE_WIDTH);
                 lattLayout.seek(0, 0);
             });
         }).get();

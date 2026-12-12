@@ -26,7 +26,7 @@ public class LattLayoutEngine implements LayoutEngine {
     // 视窗尺寸
     private int windowWidth;
     private int windowHeight;
-    private int measureMode = MEASURE_MODE_WIDTH; // 测量模式
+    private int measureMode = MEASURE_MODE_NONE; // 测量模式
 
     public LattLayoutEngine(BoundaryInterface b, PlatformInterface p) {
         boundaryInterface = b;

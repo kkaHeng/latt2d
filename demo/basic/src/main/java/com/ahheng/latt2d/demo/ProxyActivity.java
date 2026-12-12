@@ -10,6 +10,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -46,6 +47,16 @@ public class ProxyActivity extends AppCompatActivity implements HDSL {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(buildToolbarLayout());
+        // 系统返回走分发器(高版本目标 SDK 的预测性返回不调用 onBackPressed 重写)
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (page != null && page.dispatchBack()) return; // 子页出栈或页面消费
+                setEnabled(false); // 都不消费:交还默认行为(关页面)
+                getOnBackPressedDispatcher().onBackPressed();
+                setEnabled(true);
+            }
+        });
 
         page = createPage();
         page.attachActivity(this);
@@ -144,12 +155,6 @@ public class ProxyActivity extends AppCompatActivity implements HDSL {
         if (page != null) page.onRestoreInstanceState(savedInstanceState);
     }
 
-    @Override
-    public void onBackPressed() {
-        if (page != null && page.onBack()) return;
-        super.onBackPressed();
-    }
-
     // ========== 菜单转发 ==========
 
     @Override
@@ -186,9 +191,9 @@ public class ProxyActivity extends AppCompatActivity implements HDSL {
 
     @Override
     public boolean onOptionsItemSelected(@NonNull android.view.MenuItem item) {
-        // 左上角关闭按钮
+        // 左上角关闭按钮:走分发器，与系统返回同一条路
         if (item.getItemId() == android.R.id.home) {
-            onBackPressed();
+            getOnBackPressedDispatcher().onBackPressed();
             return true;
         }
         MenuItem menuItem = menus.get(item.getItemId());

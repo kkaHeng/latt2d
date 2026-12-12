@@ -30,6 +30,7 @@ import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.ahheng.latt2d.LayoutModel;
+import com.ahheng.latt2d.render.AndroidViewRenderer;
 import com.ahheng.latt2d.render.layout.LattLayout;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
@@ -173,6 +174,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
                 root.weight(ref, 1);
                 lattLayout = ref.ref();
                 lattLayout.setAdapter(new Adapter());
+                lattLayout.setMeasureMode(AndroidViewRenderer.MEASURE_MODE_WIDTH); // 列宽跟随内容
             });
         }).get());
         // 绑定调试面板菜单
@@ -702,7 +704,6 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
         TextInputEditText editor = createEditor(cell(row, col));
         editorDialog = createSheet(editor, col, row);
         editorDialog.show();
-        showKeyboard(editor);
     }
 
     // 创建多行输入框
@@ -753,10 +754,14 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
         dialog.setOnShowListener(d -> {
             stripTopInset(dialog);
             if (dialog.getWindow() != null) {
-                // 输入法弹出时把面板顶起来
+                // 输入法弹出时把面板顶起来，窗口一显示就拉起输入法
                 dialog.getWindow().setSoftInputMode(
-                        WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+                        WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                        | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
             }
+            // 面板完成显示后再抢焦点拉输入法，窗口没就绪时 IMM 会静默忽略
+            editor.requestFocus();
+            editor.post(() -> imm.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT));
         });
         return dialog;
     }
@@ -768,12 +773,6 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
             sheet.setPadding(sheet.getPaddingLeft(), 0,
                     sheet.getPaddingRight(), sheet.getPaddingBottom());
         }
-    }
-
-    // 弹出输入法
-    private void showKeyboard(TextInputEditText editor) {
-        editor.requestFocus();
-        editor.post(() -> imm.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT));
     }
 
     // ===== 工具 =====
