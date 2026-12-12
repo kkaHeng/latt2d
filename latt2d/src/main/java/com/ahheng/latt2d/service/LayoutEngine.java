@@ -107,7 +107,7 @@ public interface LayoutEngine extends Service {
         // 获取指定行高
         int getRowHeight(int row);
 
-        // 准备处理单元格(新视窗)
+        // 准备处理单元格(新视窗，此时轴迭代已完成、output 尚未更新，裁濒死用参数别自取)
         void onPreDiff(int colStart, int rowStart, int colEnd, int rowEnd);
 
         // 单元格处理完毕(新模型)

@@ -224,10 +224,13 @@ public class LattHolderManager extends BaseService implements HolderManager {
         DyingHolderManager dhm = getService(DyingHolderManager.KEY);
         BaseLattHolder holder = dhm != null ? dhm.pull(id) : null;
         if (holder == null) {
-            // 不在濒死区就是在预取区
+            // 不在濒死区就是在预取区(与 resize 同款:丢弃后重入队，预取意图还在)
             PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
             holder = phm != null ? phm.pull(id) : null;
             if (holder == null) return;
+            recycle(holder);
+            if (phm.isEnabled()) phm.add(id);
+            return;
         }
         recycle(holder);
     }

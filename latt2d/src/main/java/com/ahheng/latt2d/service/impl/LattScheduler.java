@@ -104,17 +104,17 @@ public class LattScheduler extends BaseService implements Scheduler {
                     }
 
                     @Override
-                    public void onPreDiff(int oldColStart, int oldRowStart, int oldColEnd, int oldRowEnd) {
-                        // 裁剪濒死区与预取区，及时回收单元格，避免 diff 创建多余的
-                        LayoutModel model = layoutEngine.getLayoutModel();
+                    public void onPreDiff(int colStart, int rowStart, int colEnd, int rowEnd) {
+                        // 这里如果不提前裁剪，回收池可能没有能用的单元格，diff 就会去新建，导致多出来一部分幽灵
                         DyingHolderManager dhm = getService(DyingHolderManager.KEY);
-                        if (dhm != null) dhm.clip(model.colStart, model.rowStart, model.colEnd, model.rowEnd);
-                        PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
-                        if (phm != null) phm.clip(model.colStart, model.rowStart, model.colEnd, model.rowEnd);
+                        if (dhm != null) dhm.clip(colStart, rowStart, colEnd, rowEnd);
                     }
 
                     @Override
                     public void onPostDiff(LayoutModel model) {
+                        // 做点简单的，顺序无关的善后操作，比如预言下一步、打扫一下幽灵
+                        PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
+                        if (phm != null) phm.clip(model.colStart, model.rowStart, model.colEnd, model.rowEnd);
                         // 清理未转正的暂存实例
                         MeasureManager mm = getService(MeasureManager.KEY);
                         if (mm != null) mm.unstageAll();
