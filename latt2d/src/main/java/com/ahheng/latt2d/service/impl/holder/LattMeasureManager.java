@@ -1,0 +1,246 @@
+package com.ahheng.latt2d.service.impl.holder;
+
+import com.ahheng.latt2d.map.intmap.IntIntHash;
+import com.ahheng.latt2d.map.intmap.IntIntMap;
+import com.ahheng.latt2d.map.longmap.LongObjHash;
+import com.ahheng.latt2d.map.longmap.LongObjectMap;
+import com.ahheng.latt2d.service.DyingHolderManager;
+import com.ahheng.latt2d.service.HolderManager;
+import com.ahheng.latt2d.service.LayoutEngine;
+import com.ahheng.latt2d.service.MeasureManager;
+import com.ahheng.latt2d.service.PrefetchHolderManager;
+import com.ahheng.latt2d.service.Scheduler;
+import com.ahheng.latt2d.service.SizeManager;
+import com.ahheng.latt2d.service.Viewport;
+import com.ahheng.latt2d.service.impl.BaseService;
+
+public class LattMeasureManager extends BaseService implements MeasureManager {
+
+    private LongObjectMap<BaseLattHolder> stagingHolders; // 暂存单元格(马上要面试的)
+    private IntIntMap measuredWidths; // 测量列宽表
+    private IntIntMap measuredHeights; // 测量行高表
+
+    public LattMeasureManager() {
+        stagingHolders = new LongObjHash<>();
+        measuredWidths = new IntIntHash();
+        measuredHeights = new IntIntHash();
+    }
+
+    @Override
+    public void measureCol(int col, int rowStart, int rowEnd) {
+        if (getColMeasureMode(col) != LayoutEngine.MEASURE_MODE_WIDTH) return;
+        int row = rowStart;
+        while (row <= rowEnd) {
+            BaseLattHolder holder = stage(col, row);
+            if (holder != null) {
+                unspecified(holder);
+            }
+            if (row == rowEnd) break;
+            row++;
+        }
+    }
+
+    @Override
+    public void measureRow(int row, int colStart, int colEnd) {
+        if (getRowMeasureMode(row) != LayoutEngine.MEASURE_MODE_HEIGHT) return;
+        int col = colStart;
+        while (col <= colEnd) {
+            BaseLattHolder holder = stage(col, row);
+            if (holder != null) {
+                unspecified(holder);
+            }
+            if (col == colEnd) break;
+            col++;
+        }
+    }
+
+    @Override
+    public int getColWidth(int col) {
+        return measuredWidths.get(col);
+    }
+
+    @Override
+    public int getRowHeight(int row) {
+        return measuredHeights.get(row);
+    }
+
+    @Override
+    public boolean hasColWidth(int col) {
+        return measuredWidths.size() > 0 && measuredWidths.has(col);
+    }
+
+    @Override
+    public boolean hasRowHeight(int row) {
+        return measuredHeights.size() > 0 && measuredHeights.has(row);
+    }
+
+    @Override
+    public void remeasureCol(int col) {
+        if (getColMeasureMode(col) != LayoutEngine.MEASURE_MODE_WIDTH) return;
+        SizeManager sm = getService(SizeManager.KEY);
+        Scheduler sc = getService(Scheduler.KEY);
+        if (sm == null || sc == null) return;
+        int oldWidth = sm.getColWidth(col);
+        measuredWidths.remove(col);
+        measureCol(col, sc.getRefreshTop(), sc.getRefreshBottom());
+        int width = sm.getColWidth(col);
+        HolderManager hm = getService(HolderManager.KEY);
+        if (hm != null) hm.updateColWidth(col, width);
+        LayoutEngine le = getService(LayoutEngine.KEY);
+        if (le != null) le.updateWidth(col, oldWidth, width, LayoutEngine.DIMEN_GRAVITY_START);
+    }
+
+    @Override
+    public void remeasureRow(int row) {
+        if (getRowMeasureMode(row) != LayoutEngine.MEASURE_MODE_HEIGHT) return;
+        SizeManager sm = getService(SizeManager.KEY);
+        Scheduler sc = getService(Scheduler.KEY);
+        if (sm == null || sc == null) return;
+        int oldHeight = sm.getRowHeight(row);
+        measuredHeights.remove(row);
+        measureRow(row, sc.getRefreshLeft(), sc.getRefreshRight());
+        int height = sm.getRowHeight(row);
+        HolderManager hm = getService(HolderManager.KEY);
+        if (hm != null) hm.updateRowHeight(row, height);
+        LayoutEngine le = getService(LayoutEngine.KEY);
+        if (le != null) le.updateHeight(row, oldHeight, height, LayoutEngine.DIMEN_GRAVITY_START);
+    }
+
+    @Override
+    public BaseLattHolder pull(long id) {
+        return stagingHolders.remove(id);
+    }
+
+    private void unspecified(BaseLattHolder holder) {
+        SizeManager sm = getService(SizeManager.KEY);
+        if (sm == null || holder == null) return;
+        int col = holder.col;
+        int row = holder.row;
+        int wm = getColMeasureMode(col);
+        int hm = getRowMeasureMode(row);
+        holder.measure(
+            wm == LayoutEngine.MEASURE_MODE_WIDTH
+            ? false : true,
+            hm == LayoutEngine.MEASURE_MODE_HEIGHT
+            ? false : true,
+            wm == LayoutEngine.MEASURE_MODE_WIDTH
+            ? sm.getDefaultWidth() : sm.getColWidth(col),
+            hm == LayoutEngine.MEASURE_MODE_HEIGHT
+            ? sm.getDefaultHeight() : sm.getRowHeight(row)
+        );
+        if (wm == LayoutEngine.MEASURE_MODE_WIDTH) {
+            int width = holder.getMeasuredWidth();
+            if (width > measuredWidths.get(col)) {
+                measuredWidths.put(col, width);
+            }
+        }
+        if (hm == LayoutEngine.MEASURE_MODE_HEIGHT) {
+            int height = holder.getMeasuredHeight();
+            if (height > measuredHeights.get(row)) {
+                measuredHeights.put(row, height);
+            }
+        }
+    }
+
+    private BaseLattHolder stage(int col, int row) {
+        HolderManager hm = getService(HolderManager.KEY);
+        BaseLattHolder holder = null;
+        if (hm != null) holder = hm.getActiveHolder(col, row);
+        if (holder != null) {
+            return holder; // 视窗内的直接拿
+        }
+        long id = LayoutEngine.toId(col, row);
+        holder = stagingHolders.get(id);
+        if (holder != null) {
+            return holder; // 已经暂存过了
+        }
+        BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+        if (adp == null) return null;
+        // 濒死和预取都可以转过来用，省一次创建
+        DyingHolderManager dhm = getService(DyingHolderManager.KEY);
+        if (dhm != null) holder = dhm.pull(id);
+        if (holder == null) {
+            PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
+            if (phm != null) holder = phm.pull(id);
+        }
+        if (holder == null && hm != null) {
+            int type = adp.getHolderType(col, row);
+            holder = hm.obtain(type);
+            if (holder == null) return null;
+            holder.col = col;
+            holder.row = row;
+            Viewport vp = getService(Viewport.KEY);
+            if (vp != null) {
+                vp.bindHolder(holder, col, row);
+            }
+        }
+        stagingHolders.put(id, holder);
+        return holder;
+    }
+
+    private int getColMeasureMode(int col) {
+        // 用户定了宽度的列不测量
+        LayoutEngine le = getService(LayoutEngine.KEY);
+        if (le == null) return LayoutEngine.MEASURE_MODE_NONE;
+        SizeManager sm = getService(SizeManager.KEY);
+        if (le.getMeasureMode() == LayoutEngine.MEASURE_MODE_WIDTH && sm != null && sm.hasUserWidth(col)) {
+            return LayoutEngine.MEASURE_MODE_NONE;
+        }
+        return le.getMeasureMode();
+    }
+
+    private int getRowMeasureMode(int row) {
+        // 用户定了高度的行不测量
+        LayoutEngine le = getService(LayoutEngine.KEY);
+        if (le == null) return LayoutEngine.MEASURE_MODE_NONE;
+        SizeManager sm = getService(SizeManager.KEY);
+        if (le.getMeasureMode() == LayoutEngine.MEASURE_MODE_HEIGHT && sm != null && sm.hasUserHeight(row)) {
+            return LayoutEngine.MEASURE_MODE_NONE;
+        }
+        return le.getMeasureMode();
+    }
+
+    @Override
+    public void unstageAll() {
+        HolderManager hm = getService(HolderManager.KEY);
+        if (hm != null) {
+            for (LongObjectMap.Iterator<BaseLattHolder> it = stagingHolders.it(true); it.next();) {
+                // 面试不通过，再见
+                hm.recycle(it.value());
+            }
+        }
+        stagingHolders.clear();
+    }
+
+    @Override
+    public void clear() {
+        unstageAll();
+        measuredWidths.clear();
+        measuredHeights.clear();
+    }
+
+    @Override
+    public boolean setMeasuredWidths(IntIntMap map) {
+        if (map == null || map == measuredWidths) return false;
+        map.clear();
+        for (IntIntMap.Iterator it = measuredWidths.it(); it.next(); ) {
+            map.put(it.key(), it.value());
+        }
+        measuredWidths.clear();
+        measuredWidths = map;
+        return true;
+    }
+
+    @Override
+    public boolean setMeasuredHeights(IntIntMap map) {
+        if (map == null || map == measuredHeights) return false;
+        map.clear();
+        for (IntIntMap.Iterator it = measuredHeights.it(); it.next(); ) {
+            map.put(it.key(), it.value());
+        }
+        measuredHeights.clear();
+        measuredHeights = map;
+        return true;
+    }
+
+}

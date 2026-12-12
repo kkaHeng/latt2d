@@ -7,8 +7,9 @@ import com.ahheng.latt2d.service.DyingHolderManager;
 import com.ahheng.latt2d.service.EventListenerManager;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
+import com.ahheng.latt2d.service.MeasureManager;
 import com.ahheng.latt2d.service.PrefetchHolderManager;
-import com.ahheng.latt2d.service.ServiceManager;
+import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.SizeManager;
 import com.ahheng.latt2d.service.Viewport;
 import com.ahheng.latt2d.service.impl.BaseService;
@@ -21,75 +22,13 @@ public class LattHolderManager extends BaseService implements HolderManager {
 
     private LongObjectMap<BaseLattHolder> activeHolders; // 活跃单元格(所见即所得的)
     private LongObjectMap<ArrayDeque<BaseLattHolder>> recycledHolders; // 单元格回收池(已经鼠掉的)
-    private LongObjectMap<BaseLattHolder> stagingHolders; // 暂存单元格(马上要所见即所得的)
 
     // 调试变量
     private int recycledCount; // 回收池单元格数量
 
     public LattHolderManager() {
         activeHolders = new LongObjHash<>();
-        stagingHolders = new LongObjHash<>();
         recycledHolders = new LongObjHash<>();
-    }
-
-    @Override
-    public void peekCol(int col, int rowStart, int rowEnd) {
-        SizeManager sm = getService(SizeManager.KEY);
-        if (sm == null || sm.getColMeasureMode(col) != LayoutEngine.MEASURE_MODE_WIDTH) return;
-        int row = rowStart;
-        while (row <= rowEnd) {
-            BaseLattHolder holder = stage(col, row);
-            if (holder != null) {
-                unspecified(holder);
-            }
-            if (row == rowEnd) break;
-            row++;
-        }
-    }
-
-    @Override
-    public void peekRow(int row, int colStart, int colEnd) {
-        SizeManager sm = getService(SizeManager.KEY);
-        if (sm == null || sm.getRowMeasureMode(row) != LayoutEngine.MEASURE_MODE_HEIGHT) return;
-        int col = colStart;
-        while (col <= colEnd) {
-            BaseLattHolder holder = stage(col, row);
-            if (holder != null) {
-                unspecified(holder);
-            }
-            if (col == colEnd) break;
-            col++;
-        }
-    }
-
-    @Override
-    public void flushStaging() {
-        for (LongObjectMap.Iterator<BaseLattHolder> it = stagingHolders.it(true); it.next();) {
-            // 面试不通过，再见
-            BaseLattHolder holder = it.value();
-            it.remove();
-            recycle(holder);
-        }
-    }
-
-    @Override
-    public void rescanCol(int col, int rowStart, int rowEnd) {
-        int row = rowStart;
-        while (row <= rowEnd) {
-            unspecified(activeHolders.get(LayoutEngine.toId(col, row)));
-            if (row == rowEnd) break;
-            row++;
-        }
-    }
-
-    @Override
-    public void rescanRow(int row, int colStart, int colEnd) {
-        int col = colStart;
-        while (col <= colEnd) {
-            unspecified(activeHolders.get(LayoutEngine.toId(col, row)));
-            if (col == colEnd) break;
-            col++;
-        }
     }
 
     @Override
@@ -154,7 +93,8 @@ public class LattHolderManager extends BaseService implements HolderManager {
         if (dhm != null) holder = dhm.pull(id); // 尝试复活
         if (holder == null) {
             // 立刻转移农场
-            holder = stagingHolders.remove(id);
+            MeasureManager mm = getService(MeasureManager.KEY);
+            if (mm != null) holder = mm.pull(id);
         }
         if (holder == null) {
             // 立即转移园区
@@ -177,28 +117,6 @@ public class LattHolderManager extends BaseService implements HolderManager {
             activeHolders.put(id, holder);
         }
         return holder;
-    }
-
-    @Override
-    public void unspecified(BaseLattHolder holder) {
-        SizeManager sm = getService(SizeManager.KEY);
-        if (sm == null || holder == null) return;
-        int col = holder.col;
-        int row = holder.row;
-        int wm = sm.getColMeasureMode(col);
-        int hm = sm.getRowMeasureMode(row);
-        holder.measure(
-            wm == LayoutEngine.MEASURE_MODE_WIDTH
-            ? false : true,
-            hm == LayoutEngine.MEASURE_MODE_HEIGHT
-            ? false : true,
-            wm == LayoutEngine.MEASURE_MODE_WIDTH
-            ? sm.getDefaultWidth() : sm.getColWidth(col),
-            hm == LayoutEngine.MEASURE_MODE_HEIGHT
-            ? sm.getDefaultHeight() : sm.getRowHeight(row)
-        );
-        if (wm == LayoutEngine.MEASURE_MODE_WIDTH) sm.updateMeasuredWidth(col, holder.getMeasuredWidth(), false);
-        if (hm == LayoutEngine.MEASURE_MODE_HEIGHT) sm.updateMeasuredHeight(row, holder.getMeasuredHeight(), false);
     }
 
     @Override
@@ -231,15 +149,51 @@ public class LattHolderManager extends BaseService implements HolderManager {
     }
 
     @Override
-    public void resize(int col, int row, int width, int height) {
+    public void updateColWidth(int col, int newWidth) {
+        Scheduler sc = getService(Scheduler.KEY);
+        SizeManager sm = getService(SizeManager.KEY);
+        if (sc == null) return;
+        int row = sc.getRefreshTop();
+        int end = sc.getRefreshBottom();
+        while (row <= end) {
+            resize(col, row, newWidth, sm.getRowHeight(row));
+            if (row == end) break;
+            row++;
+        }
+    }
+
+    @Override
+    public void updateRowHeight(int row, int newHeight) {
+        Scheduler sc = getService(Scheduler.KEY);
+        SizeManager sm = getService(SizeManager.KEY);
+        if (sc == null) return;
+        int col = sc.getRefreshLeft();
+        int end = sc.getRefreshRight();
+        while (col <= end) {
+            resize(col, row, sm.getColWidth(col), newHeight);
+            if (col == end) break;
+            col++;
+        }
+    }
+
+    private void resize(int col, int row, int width, int height) {
         long id = LayoutEngine.toId(col, row);
         BaseLattHolder holder = activeHolders.get(id);
         if (holder == null) {
             DyingHolderManager dhm = getService(DyingHolderManager.KEY);
-            if (dhm != null) holder = dhm.peek(id);
+            if (dhm != null && dhm.isEnabled()) holder = dhm.peek(id);
         }
         if (holder != null) {
             holder.measure(true, true, width, height);
+        }
+        if (holder == null) {
+            // 有可能在预取区里，直接丢弃
+            // 大概率下一帧又会重新创建
+            PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
+            if (phm != null && phm.isEnabled()) {
+                recycle(phm.pull(id));
+                phm.add(id);
+            }
         }
     }
 
@@ -278,41 +232,6 @@ public class LattHolderManager extends BaseService implements HolderManager {
         recycle(holder);
     }
 
-    // 暂存区
-    private BaseLattHolder stage(int col, int row) {
-        long id = LayoutEngine.toId(col, row);
-        BaseLattHolder holder = activeHolders.get(id);
-        if (holder != null) {
-            return holder; // 视窗内的直接拿
-        }
-        holder = stagingHolders.get(id);
-        if (holder != null) {
-            return holder; // 已经暂存过了
-        }
-        BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-        if (adp == null) return null;
-        // 濒死和预取都可以转过来用，省一次创建
-        DyingHolderManager dhm = getService(DyingHolderManager.KEY);
-        if (dhm != null) holder = dhm.pull(id);
-        if (holder == null) {
-            PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
-            if (phm != null) holder = phm.pull(id);
-        }
-        if (holder == null) {
-            int type = adp.getHolderType(col, row);
-            holder = obtain(type);
-            if (holder == null) return null;
-            holder.col = col;
-            holder.row = row;
-            Viewport vp = getService(Viewport.KEY);
-            if (vp != null) {
-                vp.bindHolder(holder, col, row);
-            }
-        }
-        stagingHolders.put(id, holder);
-        return holder;
-    }
-
     // 回收全部数据池实例(活跃/濒死/预取/预载，全部转入回收池保留利用价值)
 
     @Override
@@ -333,31 +252,34 @@ public class LattHolderManager extends BaseService implements HolderManager {
         if (phm != null) phm.clear(); // 转生失败
         DyingHolderManager dhm = getService(DyingHolderManager.KEY);
         if (dhm != null) dhm.clear(); // 复活失败
-        flushStaging(); // 暂漏鱼
+        MeasureManager mm = getService(MeasureManager.KEY);
+        if (mm != null) mm.unstageAll(); // 面试失败
         activeHolders.clear(); // 希望你们喜欢这属于你们的戏份
     }
 
     @Override
-    public void setActiveHolders(LongObjectMap<BaseLattHolder> map) {
-        if (map == null || map == activeHolders) return;
+    public boolean setActiveHolders(LongObjectMap<BaseLattHolder> map) {
+        if (map == null || map == activeHolders) return false;
         map.clear();
         for (LongObjectMap.Iterator<BaseLattHolder> it = activeHolders.it(); it.next(); ) {
             map.put(it.key(), it.value());
         }
         activeHolders.clear();
         activeHolders = map;
+        return true;
     }
 
     // 替换单元格回收池(迁移已回收实例)
     @Override
-    public void setRecycledHolders(LongObjectMap<ArrayDeque<BaseLattHolder>> map) {
-        if (map == null || map == recycledHolders) return;
+    public boolean setRecycledHolders(LongObjectMap<ArrayDeque<BaseLattHolder>> map) {
+        if (map == null || map == recycledHolders) return false;
         map.clear();
         for (LongObjectMap.Iterator<ArrayDeque<BaseLattHolder>> it = recycledHolders.it(); it.next(); ) {
             map.put(it.key(), it.value());
         }
         recycledHolders.clear();
         recycledHolders = map;
+        return true;
     }
 
     // 获取活跃单元格数量
@@ -375,22 +297,10 @@ public class LattHolderManager extends BaseService implements HolderManager {
     @Override
     public void clear() {
         recycleData();
+        MeasureManager mm = getService(MeasureManager.KEY);
+        if (mm != null) mm.clear(); // 清理测量结果
         recycledHolders.clear(); // 彻底拜拜
         recycledCount = 0;
-    }
-
-    @Override
-    public void onRegisted(ServiceManager manager) {
-        super.onRegisted(manager);
-        manager.register(DyingHolderManager.KEY, new LattDyingHolderManager());
-        manager.register(PrefetchHolderManager.KEY, new LattPrefetchHolderManager());
-    }
-
-    @Override
-    public void onUnregisted(ServiceManager manager) {
-        manager.unregister(PrefetchHolderManager.KEY);
-        manager.unregister(DyingHolderManager.KEY);
-        super.onUnregisted(manager);
     }
 
 }

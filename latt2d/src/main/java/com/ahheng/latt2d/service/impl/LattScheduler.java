@@ -6,13 +6,17 @@ import com.ahheng.latt2d.service.EventListenerManager;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.LayoutScope;
+import com.ahheng.latt2d.service.MeasureManager;
 import com.ahheng.latt2d.service.PrefetchHolderManager;
 import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.ServiceManager;
 import com.ahheng.latt2d.service.SizeManager;
 import com.ahheng.latt2d.service.impl.event.LattEventListenerManager;
 import com.ahheng.latt2d.service.impl.holder.BaseLattAdapter;
+import com.ahheng.latt2d.service.impl.holder.LattDyingHolderManager;
 import com.ahheng.latt2d.service.impl.holder.LattHolderManager;
+import com.ahheng.latt2d.service.impl.holder.LattMeasureManager;
+import com.ahheng.latt2d.service.impl.holder.LattPrefetchHolderManager;
 
 // 核心调度器
 // 谷歌会把所有摸多线程的人打飞
@@ -65,14 +69,14 @@ public class LattScheduler extends BaseService implements Scheduler {
                 new LayoutEngine.PlatformInterface() {
                     @Override
                     public void loadCol(int col, int rowStart, int rowEnd) {
-                        HolderManager hm = getService(HolderManager.KEY);
-                        if (hm != null) hm.peekCol(col, rowStart, rowEnd);
+                        MeasureManager mm = getService(MeasureManager.KEY);
+                        if (mm != null) mm.measureCol(col, rowStart, rowEnd);
                     }
 
                     @Override
                     public void loadRow(int row, int colStart, int colEnd) {
-                        HolderManager hm = getService(HolderManager.KEY);
-                        if (hm != null) hm.peekRow(row, colStart, colEnd);
+                        MeasureManager mm = getService(MeasureManager.KEY);
+                        if (mm != null) mm.measureRow(row, colStart, colEnd);
                     }
 
                     @Override
@@ -112,8 +116,8 @@ public class LattScheduler extends BaseService implements Scheduler {
                     @Override
                     public void onPostDiff(LayoutModel model) {
                         // 清理未转正的暂存实例
-                        HolderManager hm = getService(HolderManager.KEY);
-                        if (hm != null) hm.flushStaging();
+                        MeasureManager mm = getService(MeasureManager.KEY);
+                        if (mm != null) mm.unstageAll();
                     }
                 });
     }
@@ -222,28 +226,30 @@ public class LattScheduler extends BaseService implements Scheduler {
         ));
     }
 
-    // 重建单元格，视窗内的重新进入，濒死区/预取区里的直接回收
-    private void rebuild(int col, int row) {
-        HolderManager hm = getService(HolderManager.KEY);
-        if (hm != null) hm.rebuild(col, row);
+    // 设置测量模式(全屏尺寸已不可信，直接冷启动重测)
+    @Override
+    public void setMeasureMode(int mode) {
+        layoutEngine.setMeasureMode(mode);
+        updateAll();
     }
 
     // 按现状重探覆盖范围的尺寸
-    private void rescanRange(int colStart, int rowStart, int colEnd, int rowEnd) {
-        SizeManager sm = getService(SizeManager.KEY);
-        if (sm == null) return;
+    private void remeasureRange(int colStart, int rowStart, int colEnd, int rowEnd) {
+        MeasureManager mm = getService(MeasureManager.KEY);
+        if (mm == null) return;
         int col = colStart;
         while (col <= colEnd) {
-            if (sm.getColMeasureMode(col) != LayoutEngine.MEASURE_MODE_NONE) sm.rescanCol(col);
+            mm.remeasureCol(col);
             if (col == colEnd) break;
             col++;
         }
         int row = rowStart;
         while (row <= rowEnd) {
-            if (sm.getRowMeasureMode(row) != LayoutEngine.MEASURE_MODE_NONE) sm.rescanRow(row);
+            mm.remeasureRow(row);
             if (row == rowEnd) break;
             row++;
         }
+        mm.unstageAll(); // 更新收尾，不留暂存实例
     }
 
     @Override
@@ -255,8 +261,9 @@ public class LattScheduler extends BaseService implements Scheduler {
         LayoutScope scope = getService(LayoutScope.KEY);
         if (scope != null) scope.enter(TAG_UPDATE);
         try {
-            rebuild(col, row);
-            rescanRange(col, row, col, row);
+            HolderManager hm = getService(HolderManager.KEY);
+            if (hm != null) hm.rebuild(col, row);
+            remeasureRange(col, row, col, row);
         } finally {
             if (scope != null) scope.exit();
         }
@@ -280,18 +287,19 @@ public class LattScheduler extends BaseService implements Scheduler {
         LayoutScope scope = getService(LayoutScope.KEY);
         if (scope != null) scope.enter(TAG_UPDATE_RANGE);
         try {
+            HolderManager hm = getService(HolderManager.KEY);
             int col = left;
             while (col <= right) {
                 int row = top;
                 while (row <= bottom) {
-                    rebuild(col, row);
+                    if (hm != null) hm.rebuild(col, row);
                     if (row == bottom) break;
                     row++;
                 }
                 if (col == right) break;
                 col++;
             }
-            rescanRange(left, top, right, bottom);
+            remeasureRange(left, top, right, bottom);
         } finally {
             if (scope != null) scope.exit();
         }
@@ -303,15 +311,16 @@ public class LattScheduler extends BaseService implements Scheduler {
         LayoutScope scope = getService(LayoutScope.KEY);
         if (scope != null) scope.enter(TAG_UPDATE_COL);
         try {
+            HolderManager hm = getService(HolderManager.KEY);
             int top = getRefreshTop();
             int bottom = getRefreshBottom();
             int row = top;
             while (row <= bottom) {
-                rebuild(col, row);
+                if (hm != null) hm.rebuild(col, row);
                 if (row == bottom) break;
                 row++;
             }
-            rescanRange(col, top, col, bottom);
+            remeasureRange(col, top, col, bottom);
             BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
             if (adp != null && !adp.containsCol(col)) {
                 snap();
@@ -327,15 +336,16 @@ public class LattScheduler extends BaseService implements Scheduler {
         LayoutScope scope = getService(LayoutScope.KEY);
         if (scope != null) scope.enter(TAG_UPDATE_ROW);
         try {
+            HolderManager hm = getService(HolderManager.KEY);
             int left = getRefreshLeft();
             int right = getRefreshRight();
             int col = left;
             while (col <= right) {
-                rebuild(col, row);
+                if (hm != null) hm.rebuild(col, row);
                 if (col == right) break;
                 col++;
             }
-            rescanRange(left, row, right, row);
+            remeasureRange(left, row, right, row);
             BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
             if (adp != null && !adp.containsRow(row)) {
                 snap();
@@ -350,8 +360,8 @@ public class LattScheduler extends BaseService implements Scheduler {
         HolderManager hm = getService(HolderManager.KEY);
         if (hm != null) hm.recycleData();
         // 数据换了，测量结果一并作废，重建时按用户表/默认值重新测
-        SizeManager sm = getService(SizeManager.KEY);
-        if (sm != null) sm.clearMeasuredDimens();
+        MeasureManager mm = getService(MeasureManager.KEY);
+        if (mm != null) mm.clear();
         LayoutModel model = layoutEngine.getLayoutModel();
         int col = model.colStart;
         int row = model.rowStart;
@@ -375,45 +385,10 @@ public class LattScheduler extends BaseService implements Scheduler {
         manager.register(EventListenerManager.KEY, new LattEventListenerManager());
         manager.register(LayoutScope.KEY, new LattScope());
         manager.register(HolderManager.KEY, new LattHolderManager());
+        manager.register(DyingHolderManager.KEY, new LattDyingHolderManager());
+        manager.register(PrefetchHolderManager.KEY, new LattPrefetchHolderManager());
+        manager.register(MeasureManager.KEY, new LattMeasureManager());
         manager.register(SizeManager.KEY, new LattSizeManager());
-    }
-
-    @Override
-    public void setUserWidth(int col, int width, int gravity) {
-        SizeManager sm = getService(SizeManager.KEY);
-        if (sm != null) sm.setUserWidth(col, width, gravity);
-    }
-
-    @Override
-    public void setUserHeight(int row, int height, int gravity) {
-        SizeManager sm = getService(SizeManager.KEY);
-        if (sm != null) sm.setUserHeight(row, height, gravity);
-    }
-
-    @Override
-    public void setDefaultWidth(int width) {
-        SizeManager sm = getService(SizeManager.KEY);
-        if (sm != null) sm.setDefaultWidth(width);
-    }
-
-    @Override
-    public void setDefaultHeight(int height) {
-        SizeManager sm = getService(SizeManager.KEY);
-        if (sm != null) sm.setDefaultHeight(height);
-    }
-
-    // 设置测量模式(引擎与尺寸管理器同步写入，调度器是唯一入口)
-    @Override
-    public void setMeasureMode(int mode) {
-        layoutEngine.setMeasureMode(mode);
-        SizeManager sm = getService(SizeManager.KEY);
-        if (sm != null) sm.setMeasureMode(mode);
-    }
-
-    // 获取测量模式
-    @Override
-    public int getMeasureMode() {
-        return layoutEngine.getMeasureMode();
     }
 
     // 设置适配器

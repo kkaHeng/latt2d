@@ -20,6 +20,9 @@ public interface Scheduler extends Service {
     // 将视窗吸附回数据边界内(越界时跳到最近合法锚点)
     void snap();
 
+    // 设置测量模式(MEASURE_MODE_NONE / WIDTH / HEIGHT)，切换后旧测量结果作废
+    void setMeasureMode(int mode);
+
     // 获取刷新范围:视窗/濒死/预取的最大包围盒(濒死/预取未记录时由视窗兜底)
     int getRefreshLeft();
 
@@ -49,24 +52,6 @@ public interface Scheduler extends Service {
 
     // 初始化
     void init(ServiceManager manager);
-
-    // 设置用户列宽
-    void setUserWidth(int col, int width, int gravity);
-
-    // 设置用户行高
-    void setUserHeight(int row, int height, int gravity);
-
-    // 设置默认列宽
-    void setDefaultWidth(int width);
-
-    // 设置默认行高
-    void setDefaultHeight(int height);
-
-    // 设置测量模式(统一改写引擎与尺寸管理器)
-    void setMeasureMode(int mode);
-
-    // 获取测量模式
-    int getMeasureMode();
 
     // 设置适配器
     void setAdapter(BaseLattAdapter adp);

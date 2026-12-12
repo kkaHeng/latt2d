@@ -1483,7 +1483,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         }
 
         @Override
-        public void draw(Canvas canvas) {
+        public void onDraw(Canvas canvas) {
             canvas.drawPicture(blankPicture); // 空白单元格(边框)
             // 可走格:虚线选择框(截图时不画)
             if (!screenshotMode && moveTargets[getCol()][getRow()]) {

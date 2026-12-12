@@ -39,8 +39,7 @@ public class CanvasTextHolder extends LattView.LattHolder implements UiMod, MRes
     }
 
     @Override
-    public void draw(Canvas canvas) {
-        super.draw(canvas);
+    public void onDraw(Canvas canvas) {
         tv.draw(canvas, getWidth(), getHeight());
     }
 

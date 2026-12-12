@@ -303,7 +303,7 @@ public class TouchGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
 
         @Override
-        public void draw(Canvas canvas) {
+        public void onDraw(Canvas canvas) {
             tv.draw(canvas, getWidth(), getHeight());
         }
 

@@ -23,10 +23,10 @@ public interface PrefetchHolderManager extends Service {
     void setPrefetchCount(int count);
 
     // 替换预取单元格容器
-    void setPrefetchHolders(LongObjectMap<BaseLattHolder> map);
+    boolean setPrefetchHolders(LongObjectMap<BaseLattHolder> map);
 
     // 替换预取队列(迁移未消费坐标)
-    void setPrefetchQueue(LongQueue queue);
+    boolean setPrefetchQueue(LongQueue queue);
 
     // 获取预取单元格数量
     int getPrefetchCount();
@@ -37,7 +37,7 @@ public interface PrefetchHolderManager extends Service {
     // 获取预取队列历史峰值
     int getPrefetchQueuePeak();
 
-    // 预取区范围(未启用或方向未知时退化为视窗边界)
+    // 获取预取区范围
 
     int getPrefetchLeft();
 
@@ -64,6 +64,9 @@ public interface PrefetchHolderManager extends Service {
 
     // 检查预取队列是否仍有待消费的坐标
     boolean hasPending();
+
+    // 直接加入预取区队列
+    void add(long id);
 
     // 清理预取区
     void clear();

@@ -8,6 +8,7 @@ import com.ahheng.latt2d.service.DyingHolderManager;
 import com.ahheng.latt2d.service.EventListenerManager;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
+import com.ahheng.latt2d.service.MeasureManager;
 import com.ahheng.latt2d.service.PrefetchHolderManager;
 import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.ServiceManager;
@@ -114,13 +115,13 @@ public interface AndroidViewRenderer {
     }
 
     default void setDefaultWidth(int width) {
-        Scheduler s = getScheduler();
-        if (s != null) s.setDefaultWidth(width);
+        SizeManager sm = getServiceManager().get(SizeManager.KEY);
+        if (sm != null) sm.setDefaultWidth(width);
     }
 
     default void setDefaultHeight(int height) {
-        Scheduler s = getScheduler();
-        if (s != null) s.setDefaultHeight(height);
+        SizeManager sm = getServiceManager().get(SizeManager.KEY);
+        if (sm != null) sm.setDefaultHeight(height);
     }
 
     // 测量尺寸
@@ -133,44 +134,20 @@ public interface AndroidViewRenderer {
 
     // 获取测量模式
     default int getMeasureMode() {
-        Scheduler s = getScheduler();
-        return s == null ? LayoutEngine.MEASURE_MODE_NONE : s.getMeasureMode();
-    }
-
-    // 丢弃指定列的测量记录并刷新
-    default void deleteColMeasure(int col) {
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        if (sm != null) sm.deleteColMeasure(col);
-    }
-
-    // 丢弃指定行的测量记录并刷新
-    default void deleteRowMeasure(int row) {
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        if (sm != null) sm.deleteRowMeasure(row);
-    }
-
-    // 检查指定列是否有测量记录
-    default boolean hasMeasuredWidth(int col) {
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        return sm != null && sm.hasMeasuredWidth(col);
-    }
-
-    // 检查指定行是否有测量记录
-    default boolean hasMeasuredHeight(int row) {
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        return sm != null && sm.hasMeasuredHeight(row);
+        LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
+        return le == null ? LayoutEngine.MEASURE_MODE_NONE : le.getMeasureMode();
     }
 
     // 用户尺寸
 
     default void setUserWidth(int col, int width, int gravity) {
-        Scheduler s = getScheduler();
-        if (s != null) s.setUserWidth(col, width, gravity);
+        SizeManager sm = getServiceManager().get(SizeManager.KEY);
+        if (sm != null) sm.setUserWidth(col, width, gravity);
     }
 
     default void setUserHeight(int row, int height, int gravity) {
-        Scheduler s = getScheduler();
-        if (s != null) s.setUserHeight(row, height, gravity);
+        SizeManager sm = getServiceManager().get(SizeManager.KEY);
+        if (sm != null) sm.setUserHeight(row, height, gravity);
     }
 
     default void deleteUserWidth(int col, int gravity) {
@@ -240,27 +217,6 @@ public interface AndroidViewRenderer {
     default void setPrefetchCount(int count) {
         PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
         if (phm != null) phm.setPrefetchCount(count);
-    }
-
-    // 获取刷新范围(视窗/濒死/预取的最大包围盒)
-    default int getRefreshLeft() {
-        Scheduler s = getScheduler();
-        return s != null ? s.getRefreshLeft() : 0;
-    }
-
-    default int getRefreshTop() {
-        Scheduler s = getScheduler();
-        return s != null ? s.getRefreshTop() : 0;
-    }
-
-    default int getRefreshRight() {
-        Scheduler s = getScheduler();
-        return s != null ? s.getRefreshRight() : -1;
-    }
-
-    default int getRefreshBottom() {
-        Scheduler s = getScheduler();
-        return s != null ? s.getRefreshBottom() : -1;
     }
 
     // 获取指定可见单元格
@@ -539,43 +495,57 @@ public interface AndroidViewRenderer {
     // 容器替换
 
     default void setActiveHolders(LongObjectMap<BaseLattHolder> map) {
+        if (map == null) throw new IllegalArgumentException("活跃单元格表不能为空");
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        if (hm != null) hm.setActiveHolders(map);
-    }
-
-    default void setPrefetchHolders(LongObjectMap<BaseLattHolder> map) {
-        PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
-        if (phm != null) phm.setPrefetchHolders(map);
-    }
-
-    default void setPrefetchQueue(LongQueue queue) {
-        PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
-        if (phm != null) phm.setPrefetchQueue(queue);
+        if (hm != null && !hm.setActiveHolders(map)) throw new IllegalStateException("不能重复设置活跃单元格表");
     }
 
     default void setRecycledHolders(LongObjectMap<ArrayDeque<BaseLattHolder>> map) {
+        if (map == null) throw new IllegalArgumentException("单元格回收池不能为空");
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        if (hm != null) hm.setRecycledHolders(map);
+        if (hm != null && !hm.setRecycledHolders(map)) throw new IllegalStateException("不能重复设置单元格回收池");
+    }
+
+    default void setDyingHolders(LongObjectMap<BaseLattHolder> map) {
+        if (map == null) throw new IllegalArgumentException("濒死单元格表不能为空");
+        DyingHolderManager dhm = getServiceManager().get(DyingHolderManager.KEY);
+        if (dhm != null && !dhm.setDyingHolders(map)) throw new IllegalStateException("不能重复设置濒死单元格表");
+    }
+
+    default void setPrefetchHolders(LongObjectMap<BaseLattHolder> map) {
+        if (map == null) throw new IllegalArgumentException("预取单元格表不能为空");
+        PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
+        if (phm != null && !phm.setPrefetchHolders(map)) throw new IllegalStateException("不能重复设置预取单元格表");
+    }
+
+    default void setPrefetchQueue(LongQueue queue) {
+        if (queue == null) throw new IllegalArgumentException("预取队列不能为空");
+        PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
+        if (phm != null && !phm.setPrefetchQueue(queue)) throw new IllegalStateException("不能重复设置预取队列");
     }
 
     default void setUserWidths(IntIntMap map) {
+        if (map == null) throw new IllegalArgumentException("用户列宽表不能为空");
         SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        if (sm != null) sm.setUserWidths(map);
+        if (sm != null && !sm.setUserWidths(map)) throw new IllegalStateException("不能重复设置用户列宽表");
     }
 
     default void setUserHeights(IntIntMap map) {
+        if (map == null) throw new IllegalArgumentException("用户行高表不能为空");
         SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        if (sm != null) sm.setUserHeights(map);
+        if (sm != null && !sm.setUserHeights(map)) throw new IllegalStateException("不能重复设置用户行高表");
     }
 
     default void setMeasuredWidths(IntIntMap map) {
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        if (sm != null) sm.setMeasuredWidths(map);
+        if (map == null) throw new IllegalArgumentException("测量列宽表不能为空");
+        MeasureManager mm = getServiceManager().get(MeasureManager.KEY);
+        if (mm != null && !mm.setMeasuredWidths(map)) throw new IllegalStateException("不能重复设置测量列宽表");
     }
 
     default void setMeasuredHeights(IntIntMap map) {
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        if (sm != null) sm.setMeasuredHeights(map);
+        if (map == null) throw new IllegalArgumentException("测量行高表不能为空");
+        MeasureManager mm = getServiceManager().get(MeasureManager.KEY);
+        if (mm != null && !mm.setMeasuredHeights(map)) throw new IllegalStateException("不能重复设置测量行高表");
     }
 
     // 杂项

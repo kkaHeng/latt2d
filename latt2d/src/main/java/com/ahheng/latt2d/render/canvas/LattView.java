@@ -233,10 +233,9 @@ public class LattView extends View implements AndroidViewRenderer {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        // 遍历布局模型调度绘制
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
+        // 遍历布局模型调度绘制(坐标信任单元格自己的排版结果)
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        if (sm == null || hm == null) return;
+        if (hm == null) return;
         LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
         LayoutModel model = le != null ? le.getLayoutModel() : null;
         if (model == null) return;
@@ -249,35 +248,21 @@ public class LattView extends View implements AndroidViewRenderer {
                     scheduler.getWindowTop() + scheduler.getWindowHeight());
         }
         int col = model.colStart;
-        float x = getPaddingLeft() + model.offsetX;
         while (col <= model.colEnd) {
             int row = model.rowStart;
-            int width = sm.getColWidth(col);
-            float y = getPaddingTop() + model.offsetY;
             while (row <= model.rowEnd) {
-                int height = sm.getRowHeight(row);
                 BaseLattHolder holder = hm.getActiveHolder(col, row);
                 if (holder != null) {
                     LattHolder lattHolder = (LattHolder) holder;
-                    if (lattHolder.unboundedDrawing) {
-                        // 申请了不限制绘制范围
-                        canvas.translate(x, y);
-                        lattHolder.draw(canvas);
-                        canvas.translate(-x, -y);
-                    } else {
-                        int saveCount = canvas.save();
-                        canvas.clipRect(x, y, x + width, y + height);
-                        canvas.translate(x, y);
-                        lattHolder.draw(canvas);
-                        canvas.translate(-x, -y);
-                        canvas.restoreToCount(saveCount);
-                    }
+                    float l = lattHolder.getLeft();
+                    float t = lattHolder.getTop();
+                    canvas.translate(l, t);
+                    lattHolder.draw(canvas);
+                    canvas.translate(-l, -t);
                 }
-                y += height;
                 if (row == model.rowEnd) break;
                 row++;
             }
-            x += width;
             if (col == model.colEnd) break;
             col++;
         }
@@ -643,7 +628,6 @@ public class LattView extends View implements AndroidViewRenderer {
     public static class LattHolder extends BaseLattHolder {
 
         private LattView view; // 宿主视图
-        public boolean unboundedDrawing; // 请求不限制自己的绘制范围(true 时 LattView 不裁剪该单元格)
 
         private static final long LONG_PRESS_TIMEOUT = 400L; // 长按判定时长
 
@@ -714,8 +698,16 @@ public class LattView extends View implements AndroidViewRenderer {
             setMeasuredDimension(width, height);
         }
 
-        // 绘制内容(画布已平移到单元格左上角)
+        // 绘制单元格(画布已平移到单元格左上角，裁剪自身区域后交给 onDraw)
         public void draw(Canvas canvas) {
+            int saveCount = canvas.save();
+            canvas.clipRect(0, 0, getWidth(), getHeight());
+            onDraw(canvas);
+            canvas.restoreToCount(saveCount);
+        }
+
+        // 绘制内容(画布已平移并裁剪到单元格区域)
+        public void onDraw(Canvas canvas) {
         }
 
         // 触摸事件(坐标已平移到单元格本地)

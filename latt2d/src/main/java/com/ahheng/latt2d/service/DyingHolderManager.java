@@ -22,7 +22,7 @@ public interface DyingHolderManager extends Service {
     int getDyingExpand();
 
     // 替换濒死单元格容器
-    void setDyingHolders(LongObjectMap<BaseLattHolder> map);
+    boolean setDyingHolders(LongObjectMap<BaseLattHolder> map);
 
     // 获取濒死单元格数量
     int getDyingCount();

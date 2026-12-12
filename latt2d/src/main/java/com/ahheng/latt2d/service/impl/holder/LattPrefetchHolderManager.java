@@ -60,24 +60,26 @@ public class LattPrefetchHolderManager extends BaseService implements PrefetchHo
     }
 
     @Override
-    public void setPrefetchHolders(LongObjectMap<BaseLattHolder> map) {
-        if (map == null || map == prefetchHolders) return;
+    public boolean setPrefetchHolders(LongObjectMap<BaseLattHolder> map) {
+        if (map == null || map == prefetchHolders) return false;
         map.clear();
         for (LongObjectMap.Iterator<BaseLattHolder> it = prefetchHolders.it(); it.next(); ) {
             map.put(it.key(), it.value());
         }
         prefetchHolders.clear();
         prefetchHolders = map;
+        return true;
     }
 
     @Override
-    public void setPrefetchQueue(LongQueue queue) {
-        if (queue == null || queue == prefetchQueue) return;
+    public boolean setPrefetchQueue(LongQueue queue) {
+        if (queue == null || queue == prefetchQueue) return false;
         queue.clear();
         while (prefetchQueue.size() > 0) {
             queue.enqueue(prefetchQueue.dequeue());
         }
         prefetchQueue = queue;
+        return true;
     }
 
     @Override
@@ -135,7 +137,7 @@ public class LattPrefetchHolderManager extends BaseService implements PrefetchHo
 
     @Override
     public boolean has(long id) {
-        return prefetchHolders.has(id);
+        return enabled && prefetchHolders.size() > 0 && prefetchHolders.has(id);
     }
 
     @Override
@@ -217,6 +219,12 @@ public class LattPrefetchHolderManager extends BaseService implements PrefetchHo
     @Override
     public boolean hasPending() {
         return prefetchQueue.size() > 0;
+    }
+
+    @Override
+    public void add(long id) {
+        if (!enabled) return;
+        prefetchQueue.enqueue(id);
     }
 
     // 预取指定单元格

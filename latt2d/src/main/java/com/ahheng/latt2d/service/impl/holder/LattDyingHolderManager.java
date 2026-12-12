@@ -57,14 +57,15 @@ public class LattDyingHolderManager extends BaseService implements DyingHolderMa
     }
 
     @Override
-    public void setDyingHolders(LongObjectMap<BaseLattHolder> map) {
-        if (map == null || map == dyingHolders) return;
+    public boolean setDyingHolders(LongObjectMap<BaseLattHolder> map) {
+        if (map == null || map == dyingHolders) return false;
         map.clear();
         for (LongObjectMap.Iterator<BaseLattHolder> it = dyingHolders.it(); it.next(); ) {
             map.put(it.key(), it.value());
         }
         dyingHolders.clear();
         dyingHolders = map;
+        return true;
     }
 
     @Override
@@ -146,7 +147,7 @@ public class LattDyingHolderManager extends BaseService implements DyingHolderMa
 
     @Override
     public boolean has(long id) {
-        return dyingHolders.has(id);
+        return enabled && dyingHolders.size() > 0 && dyingHolders.has(id);
     }
 
     @Override
