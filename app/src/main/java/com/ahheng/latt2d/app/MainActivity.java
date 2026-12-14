@@ -41,6 +41,7 @@ import com.ahheng.latt2d.demo.grid.TouchGridDemo;
 import com.ahheng.latt2d.demo.grid.UpdateGridDemo;
 import com.ahheng.latt2d.demo.game.Quoridor;
 import com.ahheng.latt2d.demo.game.SnakeDemo;
+import com.ahheng.latt2d.demo.game.gomoku.GomokuDemo;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
@@ -74,7 +75,8 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
     private final List<DemoInfo> depthDemos = Arrays.asList(
         new DemoInfo("表格编辑", "CSV/TSV表格编辑", "深度", GridEditor.class),
         new DemoInfo("步步为营", "经典 Quoridor 桌游：九乘九棋盘、挡板与卡位", "深度", Quoridor.class),
-        new DemoInfo("贪吃蛇", "经典贪吃蛇：素材预录制与静态摆放，玩法设计阶段", "深度", SnakeDemo.class)
+        new DemoInfo("贪吃蛇", "经典贪吃蛇：素材预录制与静态摆放，玩法设计阶段", "深度", SnakeDemo.class),
+        new DemoInfo("五子棋", "十五路五子棋：人机/机机对战，窗口分评估 + 负极大搜索，四档难度", "深度", GomokuDemo.class)
     );
 
     @Override

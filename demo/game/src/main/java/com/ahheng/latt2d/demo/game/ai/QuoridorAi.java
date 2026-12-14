@@ -39,10 +39,11 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
     private static final Profile[] PROFILES = {
         // 三件套同时拉开差距:深度、视野广度、评估完整度
         // 只调深度的话,困难与宗师只差一层,体感上分辨不出来(旧版就是这样)
+        // rootJitter 只对先手生效(机机对决免得每局一模一样),后手防御保持稳定
         new Profile("入门", 2, 300L, 4, 0.5, 0), // 两层 + 窄视野 + 不懂板子价值
         new Profile("普通", 3, 600L, 8, 0.25, 1), // 三层 + 视野一般 + 会数板子
-        new Profile("困难", 4, 1000L, 14, 0.0, 2), // 四层 + 宽视野 + 完整评估
-        new Profile("宗师", 6, 3000L, 24, 0.0, 2), // 五~六层 + 全量候选
+        new Profile("困难", 4, 1000L, 14, 0.5, 2), // 四层 + 宽视野 + 完整评估
+        new Profile("宗师", 6, 3000L, 24, 0.25, 2), // 五~六层 + 全量候选
     };
 
     // 评估与排序用的权重
@@ -405,7 +406,8 @@ public final class QuoridorAi implements GameAi<QuoridorBoard> {
             contenders.add(c.move);
             contenderScore.add(score);
         }
-        if (profile.rootJitter() <= 0) return bestMove;
+        // 只有先手做随机决策:机机对决每局开局不同;后手(人机里的 AI)保持确定性防御
+        if (profile.rootJitter() <= 0 || player != 0) return bestMove;
 
         // 第二遍:只对带宽内的着法全窗重搜,取精确分
         var band = jitterBand();

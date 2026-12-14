@@ -44,6 +44,7 @@ import com.ahheng.latt2d.demo.ai.AiMenu;
 import com.ahheng.latt2d.demo.ai.AiOption;
 import com.ahheng.latt2d.demo.game.drawable.BoardBorderDrawable;
 import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
+import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.ahheng.latt2d.render.canvas.LattView;
@@ -197,6 +198,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
     private GameAi<QuoridorBoard> aiA; // 玩家 A 的 AI
     private GameAi<QuoridorBoard> aiB; // 玩家 B 的 AI
     private AiMatchController<QuoridorBoard, QuoridorMove> controller; // AI 对战控制器
+    private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
 
     private boolean restartPending; // 返回主页时对局还没结束,下次开始要重开
     private boolean pageVisible; // 页面是否可见(onResume 与 onPause 维护)
@@ -588,6 +590,12 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         addMenuItem(new BaseMenuItem("悔棋", false, actionManager::undo));
         addMenuItem(new BaseMenuItem("保存截图", false, this::saveScreenshot));
         addMenuItem(new AiMenu(this::showAiPanel));
+        addMenuItem(debugMenuItem);
+        debugMenuItem.setAction(() -> {
+            if (lattView != null) {
+                lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
+            }
+        });
     }
 
     // ===== AI 对决 =====
@@ -1242,6 +1250,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
             params.gravity = Gravity.CENTER;
             // 必须先设适配器,再设用户尺寸
             lattView.setAdapter(new Adapter());
+            lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
             // 逻辑坐标从 1 起算,9x9 平铺
             for (var col = 1; col <= MAP_WIDTH; col++) {
                 lattView.setUserWidth(col, cellSize, LattView.DIMEN_GRAVITY_START);

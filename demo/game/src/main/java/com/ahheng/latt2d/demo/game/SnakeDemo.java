@@ -18,10 +18,12 @@ import android.widget.ImageView;
 import com.ahheng.hdsl.HDSL;
 import com.ahheng.hdsl.component.layout.RefFrame;
 import com.ahheng.latt2d.demo.UiPage;
+import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.game.drawable.BoardBorderDrawable;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.ahheng.latt2d.render.canvas.LattView;
+import com.ahheng.latt2d.service.LayoutEngine;
 import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
 import com.google.android.material.slider.Slider;
@@ -75,6 +77,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     private View homePage; // 主页(页面本体)
     private View overOverlay; // 结束遮罩
+    private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
 
     // 子页:实例复用，内容首次进入时创建；游戏子页出栈时收尾对局
     private final UiPage.SubUiPage settingsScreen = new UiPage.SubUiPage() {
@@ -108,7 +111,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
     private android.widget.TextView overScoreText; // 结束遮罩的分数文本
 
     private final int[][] board = new int[GRID][GRID]; // [row-1][col-1] 类型+蛇头角度
-    private final ArrayDeque<Integer> snake = new ArrayDeque<>(); // 蛇身(头前尾后，col|row<<8)
+    private final ArrayDeque<Long> snake = new ArrayDeque<>(); // 蛇身(头前尾后，引擎同款格子 id)
     private final ArrayDeque<Integer> dirQueue = new ArrayDeque<>(); // 预输入方向
     private final Random rnd = new Random();
     private int dir; // 当前前进方向
@@ -164,6 +167,12 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         arrowBitmap = makeArrowBitmap();
         homePage = buildHomePage();
         setContentView(homePage); // 主页是本体，设置/游戏进子页栈
+        addMenuItem(debugMenuItem);
+        debugMenuItem.setAction(() -> {
+            if (lattView != null) {
+                lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
+            }
+        });
     }
 
     @Override
@@ -403,7 +412,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         interval = settingSpeed;
         refreshScore();
         // 初始只带个头(长度 1)，身体靠吃苹果长出来
-        snake.add(toId(11, 11));
+        snake.add(LayoutEngine.toId(11, 11));
         setCell(11, 11, TYPE_HEAD | (DIR_R << ANGLE_SHIFT));
         dir = DIR_R;
         for (int i = 0; i < settingFood; i++) {
@@ -421,9 +430,9 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (d != null) {
             dir = d;
         }
-        int head = snake.peekFirst();
-        int hx = colOf(head);
-        int hy = rowOf(head);
+        long head = snake.peekFirst();
+        int hx = LayoutEngine.col(head);
+        int hy = LayoutEngine.row(head);
         int nx;
         int ny;
         if (settingWallDeath) {
@@ -437,14 +446,14 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
             nx = (hx - 1 + DX[dir] + GRID) % GRID + 1; // 穿墙
             ny = (hy - 1 + DY[dir] + GRID) % GRID + 1;
         }
-        int newHead = toId(nx, ny);
+        long newHead = LayoutEngine.toId(nx, ny);
         int cell = contentOf(nx, ny);
         if (cell == TYPE_BODY) {
             gameOver(); // 撞到自己
             return;
         }
         boolean grow = cell == TYPE_FOOD;
-        int oldTail = 0;
+        long oldTail = 0;
         if (!grow) {
             oldTail = snake.pollLast(); // 不增长:尾先出列
         }
@@ -452,11 +461,11 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
 
         if (!grow) {
             // 旧尾格清空
-            setCell(colOf(oldTail), rowOf(oldTail), TYPE_BLANK);
-            update(colOf(oldTail), rowOf(oldTail));
+            setCell(LayoutEngine.col(oldTail), LayoutEngine.row(oldTail), TYPE_BLANK);
+            update(LayoutEngine.col(oldTail), LayoutEngine.row(oldTail));
         }
         // 旧头格变身体(长度 1 时旧头就是旧尾，已被清空、不再画身体)
-        if (hx != colOf(oldTail) || hy != rowOf(oldTail)) {
+        if (hx != LayoutEngine.col(oldTail) || hy != LayoutEngine.row(oldTail)) {
             setCell(hx, hy, TYPE_BODY);
             update(hx, hy);
         }
@@ -519,18 +528,6 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
     }
 
     // ===== 棋盘数据访问 =====
-
-    private static int toId(int col, int row) {
-        return col | (row << 8);
-    }
-
-    private static int colOf(int id) {
-        return id & 0xFF;
-    }
-
-    private static int rowOf(int id) {
-        return id >> 8;
-    }
 
     private void setCell(int col, int row, int content) {
         board[row - 1][col - 1] = content;
@@ -635,6 +632,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
             params.gravity = Gravity.CENTER;
             lattView.setBackground(new BoardBorderDrawable(myContext())); // 边框即棋盘边界，无背景色
             lattView.setAdapter(new Adapter());
+            lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
             lattView.setDefaultWidth(cellSize); // 默认尺寸即格子尺寸(测量模式 NONE)
             lattView.setDefaultHeight(cellSize);
             lattView.setHorizontalScrollEnabled(false);
