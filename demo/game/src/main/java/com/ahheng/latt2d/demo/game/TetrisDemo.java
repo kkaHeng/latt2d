@@ -12,6 +12,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
@@ -35,6 +36,7 @@ import java.io.FileReader;
 import java.io.FileWriter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Random;
 
 // 俄罗斯方块 Demo:落定区用行表存行(ArrayList 行引用 + 复用行对象),表倒着用——下标 0 是场地底行、末尾是顶行,
@@ -129,6 +131,17 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
     private boolean gameOver;
     private final Random rnd = new Random();
 
+    // AI 托管
+    private static final int AI_STEP_MS = 120; // AI 走子节奏(一步一转或一挪,对齐后交给自动下落)
+    private final BaseMenuItem aiMenuItem = new BaseMenuItem("AI 托管", true, null);
+    private boolean aiOn;
+    private TetrisAi.Move aiPlan; // 当前件的既定落点(旋转态 + 锚点列)
+    private final List<View> keyViews = new ArrayList<>(); // 控件排按钮(托管时统一置灰)
+
+    // 屏幕常亮:AI 托管进行中才亮(挂机看 AI 玩,别半路熄屏)
+    private boolean pageVisible; // 页面是否可见(onResume 与 onPause 维护)
+    private boolean keepScreenOn; // 当前窗口常亮标志状态
+
     // 视图
     private View homePage; // 主页(页面本体)
     private LattView lattView; // 场地
@@ -212,9 +225,14 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
                 return;
             }
             stepDown();
-            timer.postDelayed(this, interval);
+            timer.postDelayed(this, tickInterval());
         }
     };
+
+    // 实际下落间隔:AI 托管时翻倍速(间隔减半),等得快也看得清它要落哪
+    private int tickInterval() {
+        return aiOn ? Math.max(MIN_INTERVAL, interval / 2) : interval;
+    }
 
     // 对局子页:返回键/Toolbar 关闭,退出停表
     private final UiPage.SubUiPage gameScreen = new UiPage.SubUiPage() {
@@ -230,8 +248,16 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
 
         @Override
         protected void onExit() {
+            // 退出对局子页:计时、AI 托管、回台倒计时、按住连发全停
             running = false;
             timer.removeCallbacks(tick);
+            timer.removeCallbacks(aiDrive);
+            hideResumeOverlay();
+            repeating = null;
+            keyAction = null;
+            repeatTimer.removeCallbacks(repeatStart);
+            repeatTimer.removeCallbacks(repeatTick);
+            syncKeepScreenOn(); // 退出即熄常亮
         }
     };
 
@@ -247,6 +273,8 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
         dropBitmap = makeIconBitmap(ICON_DROP);
         addMenuItem(new BaseMenuItem("重新开始", false, this::startGame));
         addMenuItem(new BaseMenuItem("保存截图", false, this::saveScreenshot));
+        addMenuItem(aiMenuItem);
+        aiMenuItem.setAction(() -> setAi(aiMenuItem.isChecked()));
         addMenuItem(debugMenuItem);
         debugMenuItem.setAction(() -> {
             if (lattView != null) {
@@ -266,9 +294,12 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
         running = false;
         timer.removeCallbacks(tick);
+        timer.removeCallbacks(aiDrive);
+        hideResumeOverlay(); // 清掉可能挂着的倒计时
         resetGame();
         running = true;
-        timer.postDelayed(tick, interval);
+        beginResume(); // 开局也倒 3 秒再走
+        syncKeepScreenOn(); // 托管开局即亮屏
     }
 
     // 清盘:行表逐行清零(行对象继续复用)
@@ -282,6 +313,7 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
         level = 1;
         interval = settingSpeed;
         gameOver = false;
+        aiPlan = null;
         nextType = rollNext();
         if (lattView != null && cellSize > 0) { // 场地还没完成首帧测量时不刷(格子尺寸未定)
             lattView.updateAll();
@@ -415,6 +447,9 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
             return;
         }
         updatePieceCells(pieceX, pieceY, pieceRot);
+        if (aiOn) {
+            planAi(); // 出件即定落点
+        }
     }
 
     // 按权重摇一个部件类型(权重全 0 时均匀兜底)
@@ -440,6 +475,9 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
     private void gameOver() {
         running = false;
         timer.removeCallbacks(tick);
+        timer.removeCallbacks(aiDrive);
+        hideResumeOverlay(); // 倒计时挂着时结束也要收遮罩
+        syncKeepScreenOn(); // 结束即熄常亮
         postText("游戏结束，得分 " + score);
     }
 
@@ -508,30 +546,188 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
     }
 
+    // ===== AI 托管 =====
+
+    // AI 托管开关:开着就接管走子并置灰控件,关了立即收手
+    private void setAi(boolean on) {
+        aiOn = on;
+        aiPlan = null;
+        timer.removeCallbacks(aiDrive);
+        if (on && running && !gameOver) {
+            timer.post(aiDrive);
+        }
+        setKeysEnabled(!on);
+        syncKeepScreenOn();
+    }
+
+    // 同步屏幕常亮:只有"AI 托管且对局进行中"才亮
+    private void syncKeepScreenOn() {
+        var activity = getActivity();
+        if (activity == null) {
+            return;
+        }
+        var wanted = pageVisible && aiOn && running && !gameOver;
+        if (wanted == keepScreenOn) {
+            return; // 没变化,不动窗口标志
+        }
+        if (wanted) {
+            activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+        keepScreenOn = wanted;
+    }
+
+    // 盘面快照进 AI,给当前件定落点(带预告件一层 lookahead)
+    private void planAi() {
+        aiPlan = null;
+        if (pieceType < 0) {
+            return;
+        }
+        var grid = new int[ROWS][COLS];
+        for (int v = 1; v <= ROWS; v++) {
+            for (int c = 1; c <= COLS; c++) {
+                grid[v - 1][c - 1] = settledColor(v, c);
+            }
+        }
+        aiPlan = TetrisAi.choose(grid, SHAPES[pieceType], nextType >= 0 ? SHAPES[nextType] : null);
+    }
+
+    // 按既定落点驱子:一步转一次或挪一格,对齐后交给自动下落送到位(不用直落,看得清节奏)
+    private void aiStep() {
+        if (pieceType < 0) {
+            return;
+        }
+        if (aiPlan == null) {
+            planAi();
+            if (aiPlan == null) {
+                return; // 无处可放,随它去
+            }
+        }
+        if (pieceRot != aiPlan.rot) {
+            rotatePiece();
+            return;
+        }
+        if (pieceX != aiPlan.x) {
+            movePiece(Integer.compare(aiPlan.x - pieceX, 0), 0); // 挪不过去就等下个节拍再说
+        }
+    }
+
+    // AI 驱动节拍
+    private final Runnable aiDrive = new Runnable() {
+        @Override
+        public void run() {
+            if (!aiOn || !running || gameOver) {
+                return;
+            }
+            aiStep();
+            timer.postDelayed(this, AI_STEP_MS);
+        }
+    };
+
+    // 开局/回台缓冲:遮罩倒数 3、2、1 再恢复,免得一开局或一回台就被场上局势打个措手不及
+    private View resumeOverlay;
+    private android.widget.TextView resumeText;
+    private int resumeCount;
+    private final Runnable countdown = new Runnable() {
+        @Override
+        public void run() {
+            if (!running) {
+                return;
+            }
+            if (resumeCount <= 1) {
+                hideResumeOverlay();
+                resumePlay();
+                return;
+            }
+            resumeCount--;
+            resumeText.setText(String.valueOf(resumeCount));
+            timer.postDelayed(this, 1000); // 固定一秒一步,不跟下落间隔(AI 双倍速)走
+        }
+    };
+
+    // 倒计时走完:下落与 AI 托管一起恢复
+    private void resumePlay() {
+        timer.postDelayed(tick, tickInterval());
+        if (aiOn) {
+            timer.post(aiDrive);
+        }
+    }
+
+    // 起倒计时(开局/回台):遮罩显示 3、2、1
+    private void beginResume() {
+        if (!running) {
+            return;
+        }
+        resumeCount = 3;
+        resumeText.setText(String.valueOf(resumeCount));
+        resumeOverlay.setVisibility(View.VISIBLE);
+        timer.postDelayed(countdown, 1000);
+    }
+
+    private void hideResumeOverlay() {
+        timer.removeCallbacks(countdown);
+        if (resumeOverlay != null) {
+            resumeOverlay.setVisibility(View.GONE);
+        }
+    }
+
+    // 恢复倒计时遮罩:半透明底 + 大字秒数
+    private View buildCountdownOverlay(RefFrame<FrameLayout, ?> host) {
+        var mask = Linear(m -> {
+            m.size(-1, -1);
+            m.gravity(Gravity.CENTER);
+            m.background(new android.graphics.drawable.ColorDrawable(0xB3000000));
+            m.add(Text(t -> {
+                resumeText = t.ref();
+                t.text("3");
+                t.textSize(56);
+                t.textColor(color(M_COLOR_ON_SURFACE));
+            }), -2, -2);
+        }).get();
+        host.view(mask, -1, -1);
+        return mask;
+    }
+
     // ===== 生命周期 =====
 
     @Override
     protected void onPause() {
-        // 退到后台自动暂停
+        // 退到后台自动暂停(按住连发也一并收掉)
+        pageVisible = false;
         timer.removeCallbacks(tick);
+        timer.removeCallbacks(aiDrive);
+        timer.removeCallbacks(countdown);
+        repeating = null;
+        keyAction = null;
+        repeatTimer.removeCallbacks(repeatStart);
+        repeatTimer.removeCallbacks(repeatTick);
+        syncKeepScreenOn(); // 离开页面立刻关掉常亮
         super.onPause();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        // 进行中的对局回到前台继续
+        pageVisible = true;
+        // 进行中的对局回到前台:3 秒倒计时再继续
         if (running) {
-            timer.postDelayed(tick, interval);
+            beginResume();
         }
+        syncKeepScreenOn();
     }
 
     @Override
     protected void onDestroy() {
+        // 页面销毁一定解除常亮,避免把标志留在被复用的窗口上
+        pageVisible = false;
         running = false;
         timer.removeCallbacks(tick);
+        timer.removeCallbacks(aiDrive);
+        timer.removeCallbacks(countdown);
         repeating = null;
         repeatTimer.removeCallbacks(repeatTick);
+        syncKeepScreenOn();
         if (lattView != null) {
             lattView.setAdapter(null);
             lattView = null;
@@ -601,6 +797,7 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
                 inner.add(boardHost, -1, 0); // add 直接收 Component
                 inner.weight(boardHost.ref(), 1); // 在线性布局代码块里给子组件设权重
                 // 控件排:图标按钮(箭头旋转出左右)
+                keyViews.clear(); // 子页重进会重建控件,旧视图引用清掉
                 inner.add(Linear(keys -> {
                     keys.size(-1, -2);
                     keys.gravity(Gravity.CENTER);
@@ -611,16 +808,27 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
                     addKey(keys, dropBitmap, 0, false, this::hardDrop); // 落(不连发)
                 }), -1, -2);
             }).get(), -1, -1);
+            // 恢复倒计时遮罩(覆盖全页)
+            resumeOverlay = buildCountdownOverlay(page);
+            resumeOverlay.setVisibility(View.GONE);
         }).get();
     }
 
     // 控件按钮:圆底图标位图,箭头类按旋转出方向;repeat = 长按自动连发(起振慢、节奏缓)
-    // 连发键自己做点击识别:移动过整次作废,连发后松手不再补单击
+    // 连发键自己做点击识别:移动过整次作废,连发后松手不再补单击;托管期间动作闸门一律忽略
     private void addKey(RefLinear<android.widget.LinearLayout, ?> keys, Bitmap icon, int rotation, boolean repeat, Runnable action) {
         var view = new ImageView(myContext());
         view.setImageBitmap(icon);
         view.setRotation(rotation);
         view.setPadding(dp2px(14), dp2px(14), dp2px(14), dp2px(14)); // 触控区大于图形
+        keyViews.add(view);
+        view.setEnabled(!aiOn); // 托管中途进对局,按钮出生就是灰的
+        view.setAlpha(aiOn ? 0.35f : 1f);
+        Runnable gated = () -> {
+            if (!aiOn) { // 托管期间玩家操作忽略(按住连发中切托管也兜得住)
+                action.run();
+            }
+        };
         if (repeat) {
             view.setOnTouchListener((v, event) -> {
                 switch (event.getActionMasked()) {
@@ -628,7 +836,7 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
                         if (keySlop == 0) {
                             keySlop = ViewConfiguration.get(myContext()).getScaledTouchSlop();
                         }
-                        keyAction = action;
+                        keyAction = gated;
                         keyDownX = event.getRawX();
                         keyDownY = event.getRawY();
                         keyMoved = false;
@@ -652,7 +860,7 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
                         repeatTimer.removeCallbacks(repeatTick);
                         // 连发过或移动过都不补单击,只有干净的短按才算点击
                         if (!keyMoved && !wasRepeating && running && !gameOver) {
-                            action.run();
+                            gated.run();
                         }
                     }
                     case MotionEvent.ACTION_CANCEL -> {
@@ -666,7 +874,7 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
         } else {
             view.setOnClickListener(v -> {
                 if (running && !gameOver) {
-                    action.run();
+                    gated.run();
                 }
             });
         }
@@ -674,6 +882,14 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
         pms.leftMargin = dp2px(4);
         pms.rightMargin = dp2px(4);
         keys.view(view, pms);
+    }
+
+    // 控件排按钮统一置灰/恢复(AI 托管切换时调)
+    private void setKeysEnabled(boolean enabled) {
+        for (var v : keyViews) {
+            v.setEnabled(enabled);
+            v.setAlpha(enabled ? 1f : 0.35f);
+        }
     }
 
     // 圆底图标:主题前景色绘制,亮暗模式都衬得出

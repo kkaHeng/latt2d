@@ -222,10 +222,10 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         timer.removeCallbacks(countdown);
         grid = size;
         resetBoard();
-        if (resumeOverlay != null) resumeOverlay.setVisibility(View.GONE);
+        hideResumeOverlay(); // 收掉挂着的倒计时遮罩
         remeasureBoard(); // 档位变了,重新定格子
         running = true;
-        timer.postDelayed(tick, interval);
+        beginResume(); // 开局也倒 3 秒再走
     }
 
     // 恢复默认设置并重建设置页(滑条/开关回显默认)
@@ -489,6 +489,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         running = false;
         timer.removeCallbacks(tick);
         timer.removeCallbacks(countdown);
+        hideResumeOverlay(); // 倒计时挂着时结束也要收遮罩
         postText("游戏结束，得分 " + score); // 不遮棋盘，方便观察结局;菜单可重开
     }
 
@@ -769,7 +770,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
 
 
 
-    // 回前台倒计时:遮罩显示 3、2、1，走完恢复走格
+    // 倒计时(开局/回台):遮罩显示 3、2、1，走完恢复走格
     private void beginResume() {
         if (!running) {
             return;

@@ -147,6 +147,11 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         choreographer.postFrameCallback(followCallback);
     }
 
+    // 收掉跟随:清掉目标,已排的帧回调空转一圈自停
+    private void stopFollow() {
+        hasFollowTarget = false;
+    }
+
     // AI 对战
     private AiMatchController<GomokuBoard, GomokuMove> controller;
     private GameAi<GomokuBoard> aiA; // 黑方 AI(null 表示人类)
@@ -219,6 +224,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         @Override
         protected void onExit() {
             stopAiMatch();
+            stopFollow(); // 退子页不再跟帧
         }
     };
 
@@ -385,6 +391,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         lastRow = 0;
         hasLast = false;
         int32Moves.clear();
+        stopFollow(); // 旧局的跟随目标作废
         if (lattView != null && cellSize > 0) { // 棋盘未完成首帧测量时不刷(格子尺寸未定)
             lattView.updateAll(); // 全屏重刷,清掉上一局的渲染
         }
@@ -639,6 +646,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         // 退到后台暂停 AI 轮询,避免后台自弈耗电;Int32 棋盘脏块落盘
         pageVisible = false;
         controller.pause();
+        stopFollow(); // 后台不跟帧
         syncKeepScreenOn(); // 离开页面立刻关掉常亮
         if (store != null) {
             store.flush();
