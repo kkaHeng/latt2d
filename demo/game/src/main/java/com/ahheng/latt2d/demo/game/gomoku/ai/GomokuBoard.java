@@ -1,12 +1,14 @@
 package com.ahheng.latt2d.demo.game.gomoku.ai;
 
-// 五子棋棋盘(纯数据,稠密 15×15,坐标 1..15 与界面一致)
-// 评估用"五连窗口"增量计分:过任意格的五连窗口共 4 方向 × 5 个,
-// 窗口内只含一色棋子才有价值,分值按窗口内棋子数取;落子/提子只重算过该点的窗口,
-// 全盘总分 O(40) 增量维护——活四天然比冲四多一个满窗(两倍分),眠三/活三同理,无需棋型命名
+import com.ahheng.latt2d.service.LayoutEngine;
+import com.ahheng.latt2d.map.longmap.LongObjHash;
+import com.ahheng.latt2d.map.longmap.LongObjectMap;
+
+// 五子棋棋盘(纯数据,稀疏存储,坐标任意 int32,键用引擎同款 id 合成)
+// 评估用"五连窗口"增量计分:过任意格 4 方向 × 5 个窗口,窗口内只含一色才有分,
+// 落子/提子只重算过该点的窗口,全盘总分 O(40) 增量维护——活四天然比冲四多一个满窗,无需棋型命名
 public final class GomokuBoard {
 
-    public static final int SIZE = 15;
     public static final int EMPTY = 0;
     public static final int BLACK = 1;
     public static final int WHITE = 2;
@@ -17,49 +19,59 @@ public final class GomokuBoard {
 
     private static final int[][] DIRS = {{1, 0}, {0, 1}, {1, 1}, {1, -1}};
 
-    private final int[] cells = new int[SIZE * SIZE]; // (col-1) + (row-1) * SIZE
+    private final LongObjectMap<Integer> cells = new LongObjHash<>(); // 格子 id -> 颜色
     private long blackScore; // 黑方窗口总分
     private long whiteScore; // 白方窗口总分
 
-    public int lastCol; // 最后一手(0 表示还没落过子)
-    public int lastRow;
     public int stoneCount;
     public boolean fiveMade; // 最近一次 place 是否形成五连(搜索热路径用)
 
+    public int centerCol; // 空盘首手参考点(页面按模式给定:有限盘=天元,Int32=原点)
+    public int centerRow;
+
+    // 可选边界(Int32 无界;有限盘由页面给定,候选点不得越界)
+    public int boundMin = Integer.MIN_VALUE;
+    public int boundMax = Integer.MAX_VALUE;
+
+    // 墙:界外的占位色,对黑白双方都是堵
+    public static final int WALL = 3;
+
+    public boolean inBounds(int col, int row) {
+        return col >= boundMin && col <= boundMax && row >= boundMin && row <= boundMax;
+    }
+
+    // 读取格子;有限盘的界外视为墙(对黑白都算占位,窗口自动作废/连珠自然终止)
+    public int getWalled(int col, int row) {
+        return inBounds(col, row) ? get(col, row) : WALL;
+    }
+
     public int get(int col, int row) {
-        if (col < 1 || col > SIZE || row < 1 || row > SIZE) {
-            return EMPTY;
-        }
-        return cells[(row - 1) * SIZE + (col - 1)];
+        Integer color = cells.get(LayoutEngine.toId(col, row));
+        return color == null ? EMPTY : color;
     }
 
     // 落子,返回是否成功
     public boolean place(int col, int row, int color) {
-        if (col < 1 || col > SIZE || row < 1 || row > SIZE) {
-            return false;
-        }
-        int idx = (row - 1) * SIZE + (col - 1);
-        if (cells[idx] != EMPTY) {
+        long id = LayoutEngine.toId(col, row);
+        if (cells.get(id) != null) {
             return false;
         }
         adjustWindows(col, row, -1); // 先扣掉空点参与窗口的旧贡献
-        cells[idx] = color;
+        cells.put(id, color);
         stoneCount++;
         adjustWindows(col, row, 1);
-        lastCol = col;
-        lastRow = row;
         fiveMade = hasFiveAt(col, row);
         return true;
     }
 
     // 撤销落子(AI 搜索用),增量分数同步回退
     public void remove(int col, int row) {
-        int idx = (row - 1) * SIZE + (col - 1);
-        if (cells[idx] == EMPTY) {
+        long id = LayoutEngine.toId(col, row);
+        if (cells.get(id) == null) {
             return;
         }
         adjustWindows(col, row, -1);
-        cells[idx] = EMPTY;
+        cells.remove(id);
         stoneCount--;
         adjustWindows(col, row, 1);
         fiveMade = false;
@@ -68,18 +80,27 @@ public final class GomokuBoard {
     // 深拷贝(AI 搜索在副本上做)
     public GomokuBoard copy() {
         var b = new GomokuBoard();
-        System.arraycopy(cells, 0, b.cells, 0, cells.length);
+        for (var it = cells.it(); it.next(); ) {
+            b.cells.put(it.key(), it.value());
+        }
         b.blackScore = blackScore;
         b.whiteScore = whiteScore;
-        b.lastCol = lastCol;
-        b.lastRow = lastRow;
         b.stoneCount = stoneCount;
+        b.centerCol = centerCol;
+        b.centerRow = centerRow;
+        b.boundMin = boundMin;
+        b.boundMax = boundMax;
         return b;
     }
 
     // 全盘评估:以 color 视角的窗口分差(O(1))
     public long evalFor(int color) {
         return color == BLACK ? blackScore - whiteScore : whiteScore - blackScore;
+    }
+
+    // 供 AI 遍历棋子(迭代中不得修改棋盘)
+    public LongObjectMap<Integer> getCells() {
+        return cells;
     }
 
     // (col,row) 起向四个方向是否已有五连
@@ -92,14 +113,14 @@ public final class GomokuBoard {
             int count = 1;
             int c = col + d[0];
             int r = row + d[1];
-            while (get(c, r) == color) {
+            while (getWalled(c, r) == color) {
                 count++;
                 c += d[0];
                 r += d[1];
             }
             c = col - d[0];
             r = row - d[1];
-            while (get(c, r) == color) {
+            while (getWalled(c, r) == color) {
                 count++;
                 c -= d[0];
                 r -= d[1];
@@ -111,30 +132,23 @@ public final class GomokuBoard {
         return false;
     }
 
-    // 重算过 (col,row) 的全部五连窗口,按 sign 累加进总分
+    // 重算过 (col,row) 的全部五连窗口,按 sign 累加进总分(界外按墙算,窗口自动作废)
     private void adjustWindows(int col, int row, int sign) {
         for (int[] d : DIRS) {
             for (int k = -4; k <= 0; k++) {
-                int sc = col + d[0] * k;
-                int sr = row + d[1] * k;
-                int ec = sc + d[0] * 4;
-                int er = sr + d[1] * 4;
-                if (sc < 1 || sc > SIZE || sr < 1 || sr > SIZE
-                    || ec < 1 || ec > SIZE || er < 1 || er > SIZE) {
-                    continue;
-                }
                 int black = 0;
                 int white = 0;
                 for (int i = 0; i < 5; i++) {
-                    int v = cells[(sr - 1 + d[1] * i) * SIZE + (sc - 1 + d[0] * i)];
-                    if (v == BLACK) {
+                    int v = getWalled(col + d[0] * (k + i), row + d[1] * (k + i));
+                    if (v == BLACK || v == WALL) {
                         black++;
-                    } else if (v == WHITE) {
+                    }
+                    if (v == WHITE || v == WALL) {
                         white++;
                     }
                 }
                 if (black > 0 && white > 0) {
-                    continue; // 混色窗口两头堵死,无价值
+                    continue; // 混色(含墙)窗口两头堵死,无价值
                 }
                 if (black > 0) {
                     blackScore += sign * WINDOW_SCORE[black];

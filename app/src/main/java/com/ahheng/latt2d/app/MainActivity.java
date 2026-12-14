@@ -39,8 +39,9 @@ import com.ahheng.latt2d.demo.grid.PaintGridDemo;
 import com.ahheng.latt2d.demo.grid.SizeGridDemo;
 import com.ahheng.latt2d.demo.grid.TouchGridDemo;
 import com.ahheng.latt2d.demo.grid.UpdateGridDemo;
-import com.ahheng.latt2d.demo.game.Quoridor;
+import com.ahheng.latt2d.demo.game.QuoridorDemo;
 import com.ahheng.latt2d.demo.game.SnakeDemo;
+import com.ahheng.latt2d.demo.game.TetrisDemo;
 import com.ahheng.latt2d.demo.game.gomoku.GomokuDemo;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
@@ -62,21 +63,22 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
     private BackdropView backdrop; // 漂浮光斑背景
 
     private final List<DemoInfo> breadthDemos = Arrays.asList(
-        new DemoInfo("基础渲染", "验证单元格的基础绘制：文本测量换行、表头底色与描边", "广度", BaseGridDemo.class),
-        new DemoInfo("自由滚动", "验证自由滚动与越界效果：拖动、甩动惯性与边缘回弹", "广度", FreeScrollGridDemo.class),
-        new DemoInfo("尺寸变化", "验证单元格宽高的动态调整与居中扩展动画", "广度", SizeGridDemo.class),
-        new DemoInfo("触摸事件", "验证单元格的触摸反馈：水波纹、单击与长按", "广度", TouchGridDemo.class),
-        new DemoInfo("多类型单元格", "柏林噪声分布：空单元格与 N 种不同背景色的单元格", "广度", MultiTypeGridDemo.class),
-        new DemoInfo("绘画白板", "原点白板按下即请求不拦截事件并绘图，旧笔迹逐次淡出", "广度", PaintGridDemo.class),
-        new DemoInfo("数据更新", "定时器每秒换色并驱动单元格/列/行/3×3范围局部更新，绑定实时取最新颜色", "广度", UpdateGridDemo.class),
-        new DemoInfo("基准测试", "与渲染无关的纯引擎测试：吞吐、索引与数据一致性的性能/正确性基准", "广度", BenchmarkDemo.class)
+        new DemoInfo("基础渲染", "网格摆放样式化文本：自动测量换行、底色与描边", "广度", BaseGridDemo.class),
+        new DemoInfo("自由滚动", "在大画布上拖动与甩动，体验惯性滚动与边缘回弹", "广度", FreeScrollGridDemo.class),
+        new DemoInfo("尺寸变化", "调节行列尺寸，观察单元格布局随尺寸变化", "广度", SizeGridDemo.class),
+        new DemoInfo("触摸事件", "点击与长按单元格，体验水波纹等触摸反馈", "广度", TouchGridDemo.class),
+        new DemoInfo("多类型单元格", "多种颜色的单元格按柏林噪声分布，同色自然成片", "广度", MultiTypeGridDemo.class),
+        new DemoInfo("绘画白板", "在网格画布上自由涂鸦，笔迹随时间缓缓淡出", "广度", PaintGridDemo.class),
+        new DemoInfo("数据更新", "单元格内容定时变化，可按格子/行/列/区域单独刷新", "广度", UpdateGridDemo.class),
+        new DemoInfo("基准测试", "引擎性能基准：滚动吞吐、索引查找与数据一致性", "广度", BenchmarkDemo.class)
     );
 
     private final List<DemoInfo> depthDemos = Arrays.asList(
-        new DemoInfo("表格编辑", "CSV/TSV表格编辑", "深度", GridEditor.class),
-        new DemoInfo("步步为营", "经典 Quoridor 桌游：九乘九棋盘、挡板与卡位", "深度", Quoridor.class),
-        new DemoInfo("贪吃蛇", "经典贪吃蛇：素材预录制与静态摆放，玩法设计阶段", "深度", SnakeDemo.class),
-        new DemoInfo("五子棋", "十五路五子棋：人机/机机对战，窗口分评估 + 负极大搜索，四档难度", "深度", GomokuDemo.class)
+        new DemoInfo("表格编辑", "网格电子表格：CSV/TSV 导入导出、单元格编辑与行列增删排序", "深度", GridEditor.class),
+        new DemoInfo("步步为营", "经典桌游 Quoridor：移动棋子或放挡板拦路，先抵达对边者胜", "深度", QuoridorDemo.class),
+        new DemoInfo("贪吃蛇", "经典贪吃蛇：吃苹果成长提速，撞墙撞身即败，支持双操控方式", "深度", SnakeDemo.class),
+        new DemoInfo("五子棋", "五子连线即胜：人机/机机对战，四档 AI 难度，支持大棋盘", "深度", GomokuDemo.class),
+        new DemoInfo("俄罗斯方块", "经典俄罗斯方块：拼满整行即消，软硬降与踢墙旋转", "深度", TetrisDemo.class)
     );
 
     @Override

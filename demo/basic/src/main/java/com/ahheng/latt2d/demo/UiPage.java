@@ -191,7 +191,7 @@ public abstract class UiPage extends ContextThemeWrapper {
     }
 
     // 获取代理宿主
-    protected AppCompatActivity getActivity() {
+    public AppCompatActivity getActivity() {
         return activity;
     }
 

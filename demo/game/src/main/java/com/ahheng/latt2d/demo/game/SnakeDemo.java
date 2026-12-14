@@ -18,7 +18,9 @@ import android.widget.ImageView;
 import com.ahheng.hdsl.HDSL;
 import com.ahheng.hdsl.component.layout.RefFrame;
 import com.ahheng.latt2d.demo.UiPage;
+import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
+import com.ahheng.latt2d.demo.util.android.ShotSaver;
 import com.ahheng.latt2d.demo.game.drawable.BoardBorderDrawable;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
@@ -35,13 +37,13 @@ import java.io.FileReader;
 import java.io.FileWriter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 
 // 贪吃蛇 Demo(标准版:吃果增长、撞身结束、穿墙、计分与提速)
 public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
 
-    private static final int GRID = 21; // 游戏区边长(格)
     private static final int DEFAULT_SPEED = 220; // 默认初始间隔(毫秒)
     private static final int DEFAULT_STEP = 5; // 默认每果提速
     private static final int DEFAULT_FOOD = 1; // 默认场上苹果数
@@ -76,8 +78,8 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
     private static final int FOOD_SHINE = 0x66FFFFFF; // 苹果高光
 
     private View homePage; // 主页(页面本体)
-    private View overOverlay; // 结束遮罩
     private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
+    private final ShotSaver shotSaver = new ShotSaver(this); // 截图
 
     // 子页:实例复用，内容首次进入时创建；游戏子页出栈时收尾对局
     private final UiPage.SubUiPage settingsScreen = new UiPage.SubUiPage() {
@@ -91,7 +93,6 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
             running = false;
             timer.removeCallbacks(tick);
             timer.removeCallbacks(countdown);
-            if (overOverlay != null) overOverlay.setVisibility(View.GONE);
             if (resumeOverlay != null) resumeOverlay.setVisibility(View.GONE);
         }
     };
@@ -108,9 +109,9 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
     private final List<ImageView> dirButtons = new ArrayList<>(); // 方向按钮(划动模式下隐藏)
     private LattView lattView; // 游戏区
     private android.widget.TextView scoreText; // 分数
-    private android.widget.TextView overScoreText; // 结束遮罩的分数文本
 
-    private final int[][] board = new int[GRID][GRID]; // [row-1][col-1] 类型+蛇头角度
+    private int grid = 21; // 游戏区边长(格,由开始的档位决定)
+    private int[][] board; // [row-1][col-1] 类型+蛇头角度(resetBoard 按边长分配)
     private final ArrayDeque<Long> snake = new ArrayDeque<>(); // 蛇身(头前尾后，引擎同款格子 id)
     private final ArrayDeque<Integer> dirQueue = new ArrayDeque<>(); // 预输入方向
     private final Random rnd = new Random();
@@ -119,6 +120,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
     private boolean running; // 是否进行中
     private int interval = DEFAULT_SPEED; // 当前前进间隔
     private int cellSize; // 格子像素
+    private int boardPad; // 棋盘内边距(容纳一圈描边,免得被格子色块压住)
     private Bitmap arrowBitmap; // 方向按钮素材(基准朝上，半透明)
     private final Handler timer = new Handler(Looper.getMainLooper()); // 自动前进计时器
 
@@ -160,13 +162,14 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("贪吃蛇");
-        // 棋盘完全显示在屏幕内(距边缘 8dp)，格子尺寸由屏幕均分
-        cellSize = (Math.min(getScreenWidth(), getScreenHeight()) - dp2px(16)) / GRID;
+        boardPad = dp2px(1.5f); // 与边框描边同宽
         loadSettings();
-        initPictures();
         arrowBitmap = makeArrowBitmap();
+        shotSaver.register(); // 截图权限回调(挂载后注册)
         homePage = buildHomePage();
         setContentView(homePage); // 主页是本体，设置/游戏进子页栈
+        addMenuItem(new BaseMenuItem("重新开始", false, () -> startGame(grid)));
+        addMenuItem(new BaseMenuItem("保存截图", false, this::saveScreenshot));
         addMenuItem(debugMenuItem);
         debugMenuItem.setAction(() -> {
             if (lattView != null) {
@@ -207,19 +210,20 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
     // ===== 游戏流程 =====
 
     // 进入游戏子界面并开一局
-    private void enterGame() {
+    private void enterGame(int size) {
         enterSubscreen(gameScreen);
-        startGame();
+        startGame(size);
     }
 
-    // 开始一局(主页进入或结束遮罩重来)
-    private void startGame() {
+    // 开始一局(带场地档位)
+    private void startGame(int size) {
         running = false;
         timer.removeCallbacks(tick);
         timer.removeCallbacks(countdown);
+        grid = size;
         resetBoard();
-        if (overOverlay != null) overOverlay.setVisibility(View.GONE);
         if (resumeOverlay != null) resumeOverlay.setVisibility(View.GONE);
+        remeasureBoard(); // 档位变了,重新定格子
         running = true;
         timer.postDelayed(tick, interval);
     }
@@ -401,24 +405,24 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 清盘重置
     private void resetBoard() {
-        for (int r = 0; r < GRID; r++) {
-            for (int c = 0; c < GRID; c++) {
-                board[r][c] = TYPE_BLANK;
-            }
+        board = new int[grid][grid];
+        for (int[] row : board) {
+            Arrays.fill(row, TYPE_BLANK);
         }
         snake.clear();
         dirQueue.clear();
         score = 0;
         interval = settingSpeed;
         refreshScore();
-        // 初始只带个头(长度 1)，身体靠吃苹果长出来
-        snake.add(LayoutEngine.toId(11, 11));
-        setCell(11, 11, TYPE_HEAD | (DIR_R << ANGLE_SHIFT));
+        // 初始只带个头(长度 1)，出生点=场地中心，身体靠吃苹果长出来
+        int center = grid / 2 + 1;
+        snake.add(LayoutEngine.toId(center, center));
+        setCell(center, center, TYPE_HEAD | (DIR_R << ANGLE_SHIFT));
         dir = DIR_R;
         for (int i = 0; i < settingFood; i++) {
             placeFood(); // 按设置的常驻数量撒苹果
         }
-        if (lattView != null) {
+        if (lattView != null && cellSize > 0) { // 场地未完成首帧测量时不刷(格子尺寸未定)
             lattView.updateAll(); // 全屏重刷，清掉上一局的残留渲染
             lattView.seek(1, 1);
         }
@@ -438,13 +442,13 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (settingWallDeath) {
             nx = hx + DX[dir];
             ny = hy + DY[dir];
-            if (nx < 1 || nx > GRID || ny < 1 || ny > GRID) {
+            if (nx < 1 || nx > grid || ny < 1 || ny > grid) {
                 gameOver(); // 撞墙
                 return;
             }
         } else {
-            nx = (hx - 1 + DX[dir] + GRID) % GRID + 1; // 穿墙
-            ny = (hy - 1 + DY[dir] + GRID) % GRID + 1;
+            nx = (hx - 1 + DX[dir] + grid) % grid + 1; // 穿墙
+            ny = (hy - 1 + DY[dir] + grid) % grid + 1;
         }
         long newHead = LayoutEngine.toId(nx, ny);
         int cell = contentOf(nx, ny);
@@ -485,19 +489,29 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         running = false;
         timer.removeCallbacks(tick);
         timer.removeCallbacks(countdown);
-        if (overScoreText != null) {
-            overScoreText.setText("游戏结束  得分 " + score);
+        postText("游戏结束，得分 " + score); // 不遮棋盘，方便观察结局;菜单可重开
+    }
+
+    // 保存截图
+    private void saveScreenshot() {
+        if (lattView == null || lattView.getWidth() == 0 || cellSize <= 0) {
+            postText("棋盘还没准备好");
+            return;
         }
-        if (overOverlay != null) {
-            overOverlay.setVisibility(View.VISIBLE);
-        }
+        var subtitle = "棋盘 " + grid + "×" + grid + " · 得分 " + score;
+        // 截图瞬间临时关掉调试面板,画完恢复
+        var wasDebug = lattView.isDebugPanelEnabled();
+        var bitmap = shotSaver.compose(lattView, "贪吃蛇", subtitle,
+            () -> lattView.setDebugPanelEnabled(false),
+            () -> lattView.setDebugPanelEnabled(wasDebug));
+        shotSaver.save(bitmap, "snake");
     }
 
     // 随机补一个苹果(避开蛇身与已有苹果)
     private void placeFood() {
         for (int tries = 0; tries < 200; tries++) {
-            int x = 1 + rnd.nextInt(GRID);
-            int y = 1 + rnd.nextInt(GRID);
+            int x = 1 + rnd.nextInt(grid);
+            int y = 1 + rnd.nextInt(grid);
             if (contentOf(x, y) == TYPE_BLANK) {
                 setCell(x, y, TYPE_FOOD);
                 update(x, y);
@@ -539,7 +553,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 通知渲染端刷新某格
     private void update(int col, int row) {
-        if (lattView != null) {
+        if (lattView != null && cellSize > 0) {
             lattView.update(col, row);
         }
     }
@@ -563,10 +577,19 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
                 t.marginDp(8);
                 t.textColor(color(M_COLOR_ON_SURFACE_VARIANT));
             }), -2, -2);
-            home.add(Button(com.google.android.material.button.MaterialButton.class, btn -> {
-                btn.text("开始游戏");
-                btn.onClick(v -> enterGame());
-            }), -2, -2);
+            // 开始按钮:每个按钮一种场地档位
+            for (var config : new GameConfig[]{
+                new GameConfig("9x").put("grid", 9),
+                new GameConfig("13x").put("grid", 13),
+                new GameConfig("21x").put("grid", 21),
+                new GameConfig("31x").put("grid", 31),
+            }) {
+                final var preset = config;
+                home.add(Button(com.google.android.material.button.MaterialButton.class, btn -> {
+                    btn.text("开始 - " + preset.label());
+                    btn.onClick(v -> enterGame(preset.getInt("grid", 21)));
+                }), -2, -2);
+            }
             home.add(Button(com.google.android.material.button.MaterialButton.class, null,
                 com.google.android.material.R.attr.materialButtonOutlinedStyle, btn -> {
                 btn.text("设置");
@@ -609,34 +632,51 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
                     buildKeys(keys);
                 }), -1, -2);
             }).get(), -1, -1);
-            // 结束遮罩(覆盖全页)
-            overOverlay = buildOverlay(page);
-            overOverlay.setVisibility(View.GONE);
             // 恢复倒计时遮罩(覆盖全页)
             resumeOverlay = buildCountdownOverlay(page);
             resumeOverlay.setVisibility(View.GONE);
         }).get();
     }
 
-    // 棋盘(完全显示在屏幕内、距边缘 8dp、整体居中)
+    // 场地:先铺满权重区,post 拿真实可视空间定格子、录素材、收缩尺寸(居中生效)
     private void buildBoard(RefFrame<FrameLayout, ?> host) {
         host.view(LattView.class, latt -> {
             latt.margin(dp2px(8));
-            latt.size(
-                (cellSize * GRID) + dp2px(2),
-                (cellSize * GRID) + dp2px(2)
-            );
             lattView = latt.ref();
-            // 整体居中
-            var params = (FrameLayout.LayoutParams) lattView.getLayoutParams();
-            params.gravity = Gravity.CENTER;
             lattView.setBackground(new BoardBorderDrawable(myContext())); // 边框即棋盘边界，无背景色
             lattView.setAdapter(new Adapter());
             lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
-            lattView.setDefaultWidth(cellSize); // 默认尺寸即格子尺寸(测量模式 NONE)
-            lattView.setDefaultHeight(cellSize);
             lattView.setHorizontalScrollEnabled(false);
             lattView.setVerticalScrollEnabled(false);
+            remeasureBoard();
+        });
+    }
+
+    // 档位变化/重进场地:重走测量流程(铺满 → post 定格 → 收缩)
+    private void remeasureBoard() {
+        if (lattView == null) {
+            return;
+        }
+        var params = (FrameLayout.LayoutParams) lattView.getLayoutParams();
+        params.width = -1;
+        params.height = -1;
+        params.gravity = Gravity.CENTER;
+        lattView.setLayoutParams(params);
+        lattView.post(() -> {
+            // 可用空间先扣掉四边描边带,不然棋盘比可视区宽、框线被格子压住
+            int cell = Math.min((lattView.getWidth() - boardPad * 2) / grid,
+                    (lattView.getHeight() - boardPad * 2) / grid);
+            if (cell <= 0) {
+                return;
+            }
+            cellSize = cell;
+            initPictures(); // 素材按格子尺寸录制
+            lattView.setDefaultWidth(cellSize); // 默认尺寸即格子尺寸(测量模式 NONE)
+            lattView.setDefaultHeight(cellSize);
+            lattView.setPadding(boardPad, boardPad, boardPad, boardPad); // 格子区与描边带隔开
+            params.width = (cellSize * grid) + boardPad * 2;
+            params.height = (cellSize * grid) + boardPad * 2;
+            lattView.setLayoutParams(params);
             lattView.seek(1, 1); // 视窗一次性覆盖整个场景
         });
     }
@@ -728,33 +768,6 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
     }
 
 
-    // 结束遮罩:半透明底 + 结果 + 重新开始/返回
-    private View buildOverlay(RefFrame<FrameLayout, ?> host) {
-        var mask = Linear(m -> {
-            m.size(-1, -1);
-            m.vertical();
-            m.gravity(Gravity.CENTER);
-            m.background(new android.graphics.drawable.ColorDrawable(0xB3000000));
-            m.add(Text(t -> {
-                overScoreText = t.ref();
-                t.text("游戏结束");
-                t.textSize(24);
-                t.textColor(color(M_COLOR_ON_SURFACE));
-            }), -2, -2);
-            m.add(Button(com.google.android.material.button.MaterialButton.class, btn -> {
-                btn.text("重新开始");
-                btn.marginDp(8);
-                btn.onClick(v -> startGame());
-            }), -2, -2);
-            m.add(Button(com.google.android.material.button.MaterialButton.class, null,
-                com.google.android.material.R.attr.materialButtonOutlinedStyle, btn -> {
-                btn.text("返回主页");
-                btn.onClick(v -> exitSubscreen());
-            }), -2, -2);
-        }).get();
-        host.view(mask, -1, -1);
-        return mask;
-    }
 
     // 回前台倒计时:遮罩显示 3、2、1，走完恢复走格
     private void beginResume() {
@@ -852,12 +865,13 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         var bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         var canvas = new Canvas(bitmap);
         var paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        // 半透明正圆底
+        int glyph = color(M_COLOR_ON_SURFACE); // 主题前景色:亮色模式深、暗色模式浅,都衬得出
+        // 正圆底:同色低透明度
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0x55FFFFFF);
+        paint.setColor((glyph & 0x00FFFFFF) | 0x22000000);
         canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint);
         // 箭头(实心三角，朝上)
-        paint.setColor(0xCCFFFFFF);
+        paint.setColor(glyph);
         var cx = size / 2f;
         var tip = size * 0.28f;
         var base = size * 0.62f;
@@ -908,12 +922,12 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
 
         @Override
         public int getRightBound() {
-            return GRID;
+            return grid;
         }
 
         @Override
         public int getBottomBound() {
-            return GRID;
+            return grid;
         }
 
     }
@@ -948,7 +962,10 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
     private class HeadHolder extends CellHolder {
         @Override
         protected void drawPiece(Canvas canvas) {
-            drawRotated(canvas, pictures[TYPE_HEAD]);
+            var picture = pictures[TYPE_HEAD];
+            if (picture != null) {
+                drawRotated(canvas, picture);
+            }
         }
     }
 
@@ -956,7 +973,10 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
     private class BodyHolder extends CellHolder {
         @Override
         protected void drawPiece(Canvas canvas) {
-            canvas.drawPicture(pictures[TYPE_BODY]);
+            var picture = pictures[TYPE_BODY];
+            if (picture != null) {
+                canvas.drawPicture(picture);
+            }
         }
     }
 
@@ -964,7 +984,10 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
     private class FoodHolder extends CellHolder {
         @Override
         protected void drawPiece(Canvas canvas) {
-            canvas.drawPicture(pictures[TYPE_FOOD]);
+            var picture = pictures[TYPE_FOOD];
+            if (picture != null) {
+                canvas.drawPicture(picture);
+            }
         }
     }
 

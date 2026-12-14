@@ -1,9 +1,6 @@
 package com.ahheng.latt2d.demo.game;
 
-import android.Manifest;
-import android.content.ContentValues;
 import android.content.Context;
-import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.DashPathEffect;
@@ -12,11 +9,7 @@ import android.graphics.Path;
 import android.graphics.Picture;
 import android.graphics.RectF;
 import android.graphics.Typeface;
-import android.media.MediaScannerConnection;
-import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
-import android.provider.MediaStore;
 import android.view.Gravity;
 import android.widget.FrameLayout;
 import android.view.MotionEvent;
@@ -24,13 +17,11 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.contract.ActivityResultContracts;
-import androidx.core.content.ContextCompat;
 
 import com.ahheng.hdsl.HDSL;
 import com.ahheng.hdsl.component.layout.RefFrame;
 import com.ahheng.latt2d.demo.UiPage;
+import com.ahheng.latt2d.demo.game.GameConfig;
 import com.ahheng.latt2d.demo.ai.AiConfigProvider;
 import com.ahheng.latt2d.demo.ai.AiControlPanel;
 import com.ahheng.latt2d.demo.ai.AiGame;
@@ -45,23 +36,18 @@ import com.ahheng.latt2d.demo.ai.AiOption;
 import com.ahheng.latt2d.demo.game.drawable.BoardBorderDrawable;
 import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
+import com.ahheng.latt2d.demo.util.android.ShotSaver;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.ahheng.latt2d.render.canvas.LattView;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
 
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.IOException;
-import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Date;
 import java.util.Deque;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 import org.json.JSONArray;
@@ -69,13 +55,13 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 // 步步为营
-public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
+public class QuoridorDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // ===== 常量 =====
 
     private static final int MAP_WIDTH = 9; // 地图宽度(不算间隔)
     private static final int MAP_HEIGHT = 9; // 地图高度(不算间隔)
-    private static final int BOARD_COUNT = 10; // 双方的最大可用板子数
+    private static final int BOARD_COUNT = 10; // 板数档位的默认值
 
     private static final int COLOR_A = 0xFF1E88E5; // 玩家 A 配色
     private static final int COLOR_B = 0xFFFB8C00; // 玩家 B 配色
@@ -198,8 +184,11 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
     private GameAi<QuoridorBoard> aiA; // 玩家 A 的 AI
     private GameAi<QuoridorBoard> aiB; // 玩家 B 的 AI
     private AiMatchController<QuoridorBoard, QuoridorMove> controller; // AI 对战控制器
+    private AiMatchMode lastAiMode; // 上次的 AI 配置(重开自动续)
+    private Map<String, String> lastAiValues;
     private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
 
+    private int boardCount = BOARD_COUNT; // 本局的最大板数(由开始的档位决定)
     private boolean restartPending; // 返回主页时对局还没结束,下次开始要重开
     private boolean pageVisible; // 页面是否可见(onResume 与 onPause 维护)
     private boolean keepScreenOn; // 窗口当前是否已加常亮标志
@@ -229,9 +218,8 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
     };
 
     // 截图
-    private Bitmap pendingShot; // 待保存的截图
+    private final ShotSaver shotSaver = new ShotSaver(this); // 截图基础设施
     private boolean screenshotMode; // 截图中(不画选择框)
-    private ActivityResultLauncher<String> permissionLauncher; // 存储权限申请
 
     // ===== 生命周期 =====
 
@@ -240,10 +228,9 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         super.onCreate(savedInstanceState);
         setTitle("步步为营");
         registerMenus();
-        registerPermissionLauncher();
-        computeCellSize();
+        padding = dp2px(8); // 棋盘内边距
         initPlayers();
-        initPictures();
+        shotSaver.register(); // 截图权限回调(挂载后注册)
         homePage = buildHomePage();
         setContentView(homePage); // 主页是本体，对局进子页栈
         initAiController();
@@ -372,7 +359,6 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         ghostBPicture = null;
         wallAPicture = null;
         wallBPicture = null;
-        pendingShot = null;
         super.onDestroy();
     }
 
@@ -460,7 +446,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
             }
             actionManager.restore(actions);
             if (!started) return;
-            startGame();
+            resumeGame();
             if (placing && pending != null && overlay != null) {
                 overlay.post(() -> {
                     if (overlay == null || pending == null) return;
@@ -487,11 +473,11 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
     }
 
     // JSON -> 玩家
-    private static void readPlayer(JSONObject item, Player player, int defaultRow) {
+    private void readPlayer(JSONObject item, Player player, int defaultRow) {
         if (item == null) return;
         player.col = item.optInt("col", (MAP_WIDTH + 1) / 2);
         player.row = item.optInt("row", defaultRow);
-        player.boardCount = item.optInt("boardCount", BOARD_COUNT);
+        player.boardCount = item.optInt("boardCount", boardCount);
     }
 
     // 读取残影坐标("col,row",空或非法则不显示)
@@ -542,27 +528,16 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
 
     // ===== 初始化 =====
 
-    // 按屏幕计算单元格尺寸
-    private void computeCellSize() {
-        padding = dp2px(8); // 棋盘内边距
-        var margin = dp2px(8); // 棋盘外边距
-        var screenMin = Math.min(getScreenWidth(), getScreenHeight());
-        var minCellSize = dp2px(38); // 最小单元格尺寸
-        var mapRectSize = screenMin - (margin * 2) - (padding * 2); // 单元格可用区域
-        var minMapSize = Math.min(MAP_WIDTH, MAP_HEIGHT); // 游戏逻辑地图最小大小
-        cellSize = Math.max(minCellSize, mapRectSize / minMapSize); // 平铺均分,放不下时靠引擎滚动
-    }
-
     // 初始化玩家位置
     private void initPlayers() {
         playerA = new Player();
         playerA.col = (MAP_WIDTH + 1) / 2;
         playerA.row = MAP_HEIGHT;
-        playerA.boardCount = BOARD_COUNT;
+        playerA.boardCount = boardCount;
         playerB = new Player();
         playerB.col = (MAP_WIDTH + 1) / 2;
         playerB.row = 1;
-        playerB.boardCount = BOARD_COUNT;
+        playerB.boardCount = boardCount;
     }
 
     // 清掉上一步残影(开新局、悔棋之后都要清)
@@ -616,6 +591,8 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
             @Override
             public void onStop() {
                 stopAiMatch();
+                lastAiMode = null; // 用户主动停 AI,重开不再自动续
+                lastAiValues = null;
             }
         });
         panel.setRunning(aiRunning);
@@ -631,8 +608,10 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         );
     }
 
-    // 开始 AI 对决
+    // 开始 AI 对决(记忆配置,重开后自动续)
     private void startAiMatch(AiMatchMode mode, Map<String, String> values) {
+        lastAiMode = mode;
+        lastAiValues = values;
         // 在主页启动时先切到对局子页,避免"界面在主页但对局已开始"
         if (!inSubscreen()) enterSubscreen(gameScreen);
         // 已分胜负、或上次从没打完的主页返回,都重开一局
@@ -734,19 +713,6 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
                 return placing;
             }
         };
-    }
-
-    // 存储权限申请(Android 10 以下才需要)
-    private void registerPermissionLauncher() {
-        permissionLauncher = getActivity().registerForActivityResult(
-            new ActivityResultContracts.RequestPermission(), granted -> {
-                if (granted) {
-                    saveToGallery(pendingShot);
-                } else {
-                    saveToPrivate(pendingShot);
-                }
-                pendingShot = null;
-            });
     }
 
     // ===== 规则 =====
@@ -956,7 +922,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
             bButton.setText("玩家 B 放板(" + playerB.boardCount + ")");
             bButton.setEnabled(showB && currentPlayer == 1 && playerB.boardCount > 0);
         }
-        if (lattView != null) lattView.updateAll();
+        if (lattView != null && cellSize > 0) lattView.updateAll(); // 棋盘未完成首帧测量时不刷(格子尺寸未定)
         // 对局状态(开打/分胜负/停手)都从这里汇合,常亮也在这里收口
         syncKeepScreenOn();
     }
@@ -1197,10 +1163,19 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
                 t.marginDp(8);
                 t.textColor(color(M_COLOR_ON_SURFACE_VARIANT));
             }), -2, -2);
-            home.add(Button(MaterialButton.class, btn -> {
-                btn.text("开始游戏");
-                btn.onClick(v -> startGame());
-            }), -2, -2);
+            // 开始按钮:每个按钮一种板数档位
+            for (var config : new GameConfig[]{
+                new GameConfig("5 板").put("walls", 5),
+                new GameConfig("10 板").put("walls", 10),
+                new GameConfig("20 板").put("walls", 20),
+                new GameConfig("无限制").put("walls", 99), // 实际用不完,等于不限
+            }) {
+                final var preset = config;
+                home.add(Button(MaterialButton.class, btn -> {
+                    btn.text("开始 - " + preset.label());
+                    btn.onClick(v -> startGame(preset.getInt("walls", BOARD_COUNT)));
+                }), -2, -2);
+            }
         }).get();
     }
 
@@ -1237,33 +1212,41 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
             var margin = dp2px(8);
             // 外边距让视图背景不贴屏幕边缘,内边距让棋盘内容与边框留出间隙
             latt.margin(margin);
-            latt.padding(padding);
-            latt.size(
-                (cellSize * MAP_WIDTH) + (padding * 2),
-                (cellSize * MAP_HEIGHT) + (padding * 2)
-            );
-            // 主题描边
-            latt.background(new BoardBorderDrawable(myContext()));
+            // 先铺满供测量,post 拿真实空间后再按内容收缩(放不下靠引擎滚动)
             lattView = latt.ref();
-            // 居中
             var params = (FrameLayout.LayoutParams) lattView.getLayoutParams();
+            params.width = -1;
+            params.height = -1;
             params.gravity = Gravity.CENTER;
+            lattView.setPadding(padding, padding, padding, padding);
+            latt.background(new BoardBorderDrawable(myContext()));
             // 必须先设适配器,再设用户尺寸
             lattView.setAdapter(new Adapter());
             lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
-            // 逻辑坐标从 1 起算,9x9 平铺
-            for (var col = 1; col <= MAP_WIDTH; col++) {
-                lattView.setUserWidth(col, cellSize, LattView.DIMEN_GRAVITY_START);
-            }
-            for (var row = 1; row <= MAP_HEIGHT; row++) {
-                lattView.setUserHeight(row, cellSize, LattView.DIMEN_GRAVITY_START);
-            }
-            lattView.seek(1, 1);
-            // 内容不超出屏幕时禁用对应方向的滚动
-            var boardWidth = (cellSize * MAP_WIDTH) + (padding * 2) + (margin * 2);
-            var boardHeight = (cellSize * MAP_HEIGHT) + (padding * 2) + (margin * 2);
-            lattView.setHorizontalScrollEnabled(boardWidth > getScreenWidth());
-            lattView.setVerticalScrollEnabled(boardHeight > getScreenHeight());
+            // 布局完成后按真实可视空间定格子、录素材,再走用户尺寸与初始化
+            lattView.post(() -> {
+                // 最小单元格尺寸兜底:放不下时保持可读,靠滚动看全场
+                cellSize = Math.max(dp2px(38), Math.min(
+                        (lattView.getWidth() - padding * 2) / MAP_WIDTH,
+                        (lattView.getHeight() - padding * 2) / MAP_HEIGHT));
+                initPictures(); // 素材按格子尺寸录制
+                // 逻辑坐标从 1 起算,9x9 平铺
+                for (var col = 1; col <= MAP_WIDTH; col++) {
+                    lattView.setUserWidth(col, cellSize, LattView.DIMEN_GRAVITY_START);
+                }
+                for (var row = 1; row <= MAP_HEIGHT; row++) {
+                    lattView.setUserHeight(row, cellSize, LattView.DIMEN_GRAVITY_START);
+                }
+                // 内容放得下就收缩视图居中,放不下保持铺满 + 开滚动
+                var contentW = (cellSize * MAP_WIDTH) + (padding * 2);
+                var contentH = (cellSize * MAP_HEIGHT) + (padding * 2);
+                params.width = Math.min(contentW, lattView.getWidth());
+                params.height = Math.min(contentH, lattView.getHeight());
+                lattView.setLayoutParams(params);
+                lattView.setHorizontalScrollEnabled(contentW > lattView.getWidth());
+                lattView.setVerticalScrollEnabled(contentH > lattView.getHeight());
+                lattView.seek(1, 1);
+            });
         });
         // 摆放覆盖层(悬浮在棋盘之上,只画遮罩与预览)
         overlay = new PlacementOverlay(myContext());
@@ -1287,10 +1270,36 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
         host.view(buttonBar, -2, -2);
     }
 
-    // 开始游戏(已分胜负、或上次是从没打完的主页返回,都重开一局)
-    private void startGame() {
-        if (gameOver || restartPending) resetMatch();
+    // 续局(反序列化后:恢复到哪玩到哪,不重置)
+    private void resumeGame() {
         if (!inSubscreen()) enterSubscreen(gameScreen);
+        if (lattView != null && cellSize > 0) {
+            lattView.seek(1, 1);
+        }
+        refreshTurn();
+    }
+
+    // 开始游戏(带板数档位,一律重开)
+    private void startGame(int walls) {
+        boardCount = walls;
+        stopAiMatch();
+        lastAiMode = null;
+        lastAiValues = null;
+        resetMatch();
+        if (!inSubscreen()) enterSubscreen(gameScreen);
+        if (lattView != null && cellSize > 0) {
+            lattView.seek(1, 1); // 重进子页窗口归位
+        }
+        refreshTurn();
+    }
+
+    // 菜单重开:AI 模式下自动让 AI 先行
+    private void restartMatch() {
+        resetMatch();
+        if (lastAiMode != null) {
+            startAiMatch(lastAiMode, lastAiValues);
+            return;
+        }
         refreshTurn();
     }
 
@@ -1310,138 +1319,26 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
 
     // ===== 截图 =====
 
-    // 保存截图:标题 + 配置副标题 + 游戏区域 + 页脚
+    // 保存截图:标题 + 配置副标题 + 游戏区域 + 页脚(拼图与落地在基础设施里)
     private void saveScreenshot() {
         if (lattView == null || lattView.getWidth() == 0) {
             postText("棋盘还没准备好");
             return;
         }
-        var margin = dp2px(8); // 标题、副标题、棋盘、页脚共享的外边距
-        var titleSize = dp2px(22);
-        var subSize = dp2px(13);
-        var footSize = dp2px(11);
-        var titleH = dp2px(30);
-        var subH = dp2px(22);
-        var boardW = lattView.getWidth();
-        var boardH = lattView.getHeight();
-        var width = boardW + margin * 2;
-        var titleTop = margin;
-        var subTop = titleTop + titleH;
-        var boardTop = subTop + subH + margin;
-        var footTop = boardTop + boardH + margin; // 页脚上外边距
-        var paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        paint.setTextAlign(Paint.Align.LEFT);
-        // 页脚高度用字体度量算
-        paint.setTextSize(footSize);
-        var footMetrics = paint.getFontMetrics();
-        var footBaseline = footTop - footMetrics.ascent;
-        var height = (int) Math.ceil(footBaseline + footMetrics.descent + margin);
-        var bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        var canvas = new Canvas(bitmap);
-        canvas.drawColor(color(M_COLOR_SURFACE)); // 底色
-        // 主标题
-        paint.setTypeface(Typeface.DEFAULT_BOLD);
-        paint.setTextSize(titleSize);
-        paint.setColor(color(M_COLOR_ON_SURFACE));
-        canvas.drawText("步步为营", margin, titleTop - paint.getFontMetrics().ascent, paint);
-        // 副标题:游戏配置(最大板子数)
-        paint.setTypeface(Typeface.DEFAULT);
-        paint.setTextSize(subSize);
-        paint.setColor(color(M_COLOR_ON_SURFACE_VARIANT));
         var subtitle = "棋盘 " + MAP_WIDTH + "×" + MAP_HEIGHT
-            + " · 玩家A 板 " + BOARD_COUNT
-            + " · 玩家B 板 " + BOARD_COUNT;
-        canvas.drawText(subtitle, margin, subTop - paint.getFontMetrics().ascent, paint);
-        // 页脚:《天方》二维网格引擎
-        paint.setTextSize(footSize);
-        canvas.drawText("《天方》二维网格引擎", margin, footBaseline, paint);
-        // 游戏区域(含最外侧边框与外边距)
-        canvas.save();
-        canvas.translate(margin, boardTop);
-        screenshotMode = true; // 不画选择框
-        try {
-            lattView.draw(canvas);
-        } finally {
-            screenshotMode = false;
-        }
-        canvas.restore();
-        // 优先存相册,必要时申请权限;拒绝则存私有目录
-        pendingShot = bitmap;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            saveToGallery(bitmap);
-            pendingShot = null;
-        } else if (ContextCompat.checkSelfPermission(myContext(),
-                Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
-            saveToGallery(bitmap);
-            pendingShot = null;
-        } else {
-            permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE);
-        }
-    }
-
-    // 截图文件名:格式化时间
-    private static String shotName() {
-        var time = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
-        return "quoridor-" + time + ".png";
-    }
-
-    // 保存到相册 Pictures/Latt2D
-    private void saveToGallery(Bitmap bitmap) {
-        if (bitmap == null) return;
-        var name = shotName();
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                var values = new ContentValues();
-                values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
-                values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
-                values.put(MediaStore.Images.Media.RELATIVE_PATH,
-                    Environment.DIRECTORY_PICTURES + File.separator + "Latt2D");
-                var uri = myContext().getContentResolver()
-                    .insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
-                if (uri == null) {
-                    saveToPrivate(bitmap);
-                    return;
-                }
-                try (var out = myContext().getContentResolver().openOutputStream(uri)) {
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
-                }
-                postText("截图已保存到相册 Pictures/Latt2D/" + name);
-            } else {
-                var dir = new File(Environment.getExternalStoragePublicDirectory(
-                    Environment.DIRECTORY_PICTURES), "Latt2D");
-                if (!dir.exists() && !dir.mkdirs()) {
-                    saveToPrivate(bitmap);
-                    return;
-                }
-                var file = new File(dir, name);
-                try (var out = new FileOutputStream(file)) {
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
-                }
-                MediaScannerConnection.scanFile(myContext(),
-                    new String[]{file.getAbsolutePath()}, new String[]{"image/png"}, null);
-                postText("截图已保存到相册 Pictures/Latt2D/" + name);
-            }
-        } catch (Exception e) {
-            postText("保存相册失败,改存私有目录:" + e.getMessage());
-            saveToPrivate(bitmap);
-        }
-    }
-
-    // 保存到应用私有目录
-    private void saveToPrivate(Bitmap bitmap) {
-        if (bitmap == null) return;
-        var dir = new File(myContext().getExternalFilesDir(null), "screenshots");
-        if (!dir.exists() && !dir.mkdirs()) {
-            postText("无法创建截图目录");
-            return;
-        }
-        var file = new File(dir, shotName());
-        try (var out = new FileOutputStream(file)) {
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
-            postText("截图已保存:" + file.getAbsolutePath());
-        } catch (IOException e) {
-            postText("截图保存失败:" + e.getMessage());
-        }
+            + " · 玩家A 板 " + playerA.boardCount
+            + " · 玩家B 板 " + playerB.boardCount;
+        // 截图瞬间隐藏选择框并临时关掉调试面板,画完恢复
+        var wasDebug = lattView.isDebugPanelEnabled();
+        var bitmap = shotSaver.compose(lattView, "步步为营", subtitle,
+            () -> {
+                screenshotMode = true;
+                lattView.setDebugPanelEnabled(false);
+            }, () -> {
+                screenshotMode = false;
+                lattView.setDebugPanelEnabled(wasDebug);
+            });
+        shotSaver.save(bitmap, "quoridor");
     }
 
     // ===== 渲染 =====
@@ -1479,6 +1376,9 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
 
         @Override
         public void onDraw(Canvas canvas) {
+            if (blankPicture == null) {
+                return; // post 测量前素材还没录,首帧先空着
+            }
             canvas.drawPicture(blankPicture); // 空白单元格(边框)
             // 可走格:虚线选择框(截图时不画)
             if (!screenshotMode && moveTargets[getCol()][getRow()]) {

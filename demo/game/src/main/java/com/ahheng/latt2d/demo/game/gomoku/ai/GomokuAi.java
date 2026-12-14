@@ -1,9 +1,11 @@
 package com.ahheng.latt2d.demo.game.gomoku.ai;
 
+import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.demo.ai.AiCancel;
 import com.ahheng.latt2d.demo.ai.GameAi;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
 
@@ -95,7 +97,7 @@ public final class GomokuAi implements GameAi<GomokuBoard> {
         var board = state.copy(); // 搜索在副本上做,临时落子不污染真实局面
         var moves = candidates(board);
         if (moves.isEmpty()) {
-            return new GomokuMove(GomokuBoard.SIZE / 2 + 1, GomokuBoard.SIZE / 2 + 1); // 空盘落天元
+            return new GomokuMove(board.centerCol, board.centerRow); // 空盘落参考点
         }
         var me = player;
         // 立即取胜点直接走
@@ -208,36 +210,33 @@ public final class GomokuAi implements GameAi<GomokuBoard> {
         return best;
     }
 
-    // 候选点:有棋子的 8 邻域内的空格(15 路稠密小盘,全扫 225 格足够快)
+    // 候选点:每颗棋子 8 邻域内的空格(按棋子聚合,不依赖棋盘边界,Int32 可用)
     private List<GomokuMove> candidates(GomokuBoard board) {
         var result = new ArrayList<GomokuMove>();
         if (board.stoneCount == 0) {
             return result;
         }
-        for (int row = 1; row <= GomokuBoard.SIZE; row++) {
-            for (int col = 1; col <= GomokuBoard.SIZE; col++) {
-                if (board.get(col, row) != GomokuBoard.EMPTY || !nearStone(board, col, row)) {
-                    continue;
+        var seen = new HashSet<Long>();
+        for (var it = board.getCells().it(); it.next(); ) {
+            int col = LayoutEngine.col(it.key());
+            int row = LayoutEngine.row(it.key());
+            for (int dr = -1; dr <= 1; dr++) {
+                for (int dc = -1; dc <= 1; dc++) {
+                    if (dc == 0 && dr == 0) {
+                        continue;
+                    }
+                    int c = col + dc;
+                    int r = row + dr;
+                    if (!board.inBounds(c, r) || board.get(c, r) != GomokuBoard.EMPTY) {
+                        continue;
+                    }
+                    if (seen.add(LayoutEngine.toId(c, r))) {
+                        result.add(new GomokuMove(c, r));
+                    }
                 }
-                result.add(new GomokuMove(col, row));
             }
         }
         return result;
-    }
-
-    // 周围一圈是否有棋子
-    private boolean nearStone(GomokuBoard board, int col, int row) {
-        for (int dr = -1; dr <= 1; dr++) {
-            for (int dc = -1; dc <= 1; dc++) {
-                if (dc == 0 && dr == 0) {
-                    continue;
-                }
-                if (board.get(col + dc, row + dr) != GomokuBoard.EMPTY) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     // color 在哪些点落子即成五连
@@ -268,13 +267,12 @@ public final class GomokuAi implements GameAi<GomokuBoard> {
     // 窗口含对方子即作废,否则按窗口内己方棋子数(含落点)取分
     private long pointScore(GomokuBoard board, int col, int row, int color) {
         long score = 0;
-        int opp = other(color);
         for (int[] d : DIRS) {
-            // 过该点的 9 格线段,居中是落点:对方子记作 -1(窗口作废),其余记己方子数
+            // 过该点的 9 格线段,居中是落点:己方记 1,空记 0,对方/墙记 -1(窗口作废)
             int[] line = new int[9];
             for (int i = -4; i <= 4; i++) {
-                int v = board.get(col + d[0] * i, row + d[1] * i);
-                line[i + 4] = v == opp ? -1 : v == color ? 1 : 0;
+                int v = board.getWalled(col + d[0] * i, row + d[1] * i);
+                line[i + 4] = v == color ? 1 : v == GomokuBoard.EMPTY ? 0 : -1;
             }
             for (int start = 0; start < 5; start++) { // 5 个含落点的窗口
                 int own = 0;

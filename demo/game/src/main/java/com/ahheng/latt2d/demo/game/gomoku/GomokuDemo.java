@@ -7,7 +7,9 @@ import android.graphics.Picture;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Choreographer;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -15,6 +17,7 @@ import android.widget.FrameLayout;
 import com.ahheng.hdsl.HDSL;
 import com.ahheng.hdsl.component.layout.RefFrame;
 import com.ahheng.latt2d.demo.UiPage;
+import com.ahheng.latt2d.demo.game.GameConfig;
 import com.ahheng.latt2d.demo.ai.AiConfigProvider;
 import com.ahheng.latt2d.demo.ai.AiControlPanel;
 import com.ahheng.latt2d.demo.ai.AiGame;
@@ -29,14 +32,15 @@ import com.ahheng.latt2d.demo.game.gomoku.ai.GomokuBoard;
 import com.ahheng.latt2d.demo.game.gomoku.ai.GomokuMove;
 import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
-import com.ahheng.latt2d.demo.menu.impl.Int32MenuItem;
 import com.ahheng.latt2d.demo.menu.impl.TravellerMenuItem;
+import com.ahheng.latt2d.demo.util.android.ShotSaver;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.ahheng.latt2d.render.AndroidViewRenderer;
 import com.ahheng.latt2d.render.canvas.LattView;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -45,7 +49,6 @@ import java.util.Map;
 // 人机/机机对战走通用 AI 框架,AI 是重做的窗口分评估 + 负极大搜索,档位选难度
 public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
 
-    private static final int SIZE = GomokuBoard.SIZE;
 
     // 棋子颜色(与棋盘模型一致)
     private static final int EMPTY = GomokuBoard.EMPTY;
@@ -70,18 +73,87 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
     private static final int B_WHITE_MARK = 5;
 
     // 对局状态
-    private final int[][] board = new int[SIZE][SIZE]; // [row-1][col-1]
+    private int size = 15; // 场地边长(有限模式,由开始的档位决定)
+    private int[][] board; // [row-1][col-1](resetMatch 按边长分配)
     private int currentPlayer; // 当前回合:0 黑,1 白(黑先)
     private boolean gameOver;
     private int moveCount; // 已落子数
-    private int lastCol; // 末手标记(0 表示无)
+    private int lastCol; // 末手标记坐标(有无看 hasLast,Int32 下 0 是合法坐标)
     private int lastRow;
+    private boolean hasLast;
+
+    // 跟随:帧回调里平滑逼近 AI 落点;用户触摸期间让位,松手恢复
+    private final Choreographer choreographer = Choreographer.getInstance();
+    private boolean followEnabled = true; // 触摸中暂停
+    private boolean hasFollowTarget; // 是否有 AI 落点要跟(人类落子会清掉)
+    private boolean followScheduled; // 帧回调是否已排
+    private int followCol;
+    private int followRow;
+
+    private final Choreographer.FrameCallback followCallback = new Choreographer.FrameCallback() {
+        @Override
+        public void doFrame(long frameTimeNanos) {
+            followScheduled = false;
+            stepFollow();
+        }
+    };
+
+    // 保存截图(展开 Int32 不支持)
+    private void saveScreenshot() {
+        if (int32Mode) {
+            postText("展开 Int32 模式不支持截图");
+            return;
+        }
+        if (lattView == null || lattView.getWidth() == 0 || cellSize <= 0) {
+            postText("棋盘还没准备好");
+            return;
+        }
+        var subtitle = "棋盘 " + size + "×" + size + " · 手数 " + moveCount;
+        // 截图瞬间临时关掉调试面板,画完恢复
+        var wasDebug = lattView.isDebugPanelEnabled();
+        var bitmap = shotSaver.compose(lattView, "五子棋", subtitle,
+            () -> lattView.setDebugPanelEnabled(false),
+            () -> lattView.setDebugPanelEnabled(wasDebug));
+        shotSaver.save(bitmap, "gomoku");
+    }
+
+    // 每帧:目标偏离屏幕中心就按剩余向量 15% 逼近,到位或用户接管即停帧
+    private void stepFollow() {
+        if (lattView == null || cellSize <= 0 || !followEnabled || !hasFollowTarget) {
+            return; // 停帧,等下次 AI 落子/松手再起
+        }
+        if (lattView.isInteracting()) {
+            return; // 用户手上正拖着,让位
+        }
+        try {
+            float tx = lattView.getColX(followCol) + cellSize / 2f;
+            float ty = lattView.getRowY(followRow) + cellSize / 2f;
+            float dx = lattView.getWidth() / 2f - tx;
+            float dy = lattView.getHeight() / 2f - ty;
+            if (Math.abs(dx) > 0.5f || Math.abs(dy) > 0.5f) {
+                lattView.sync(dx * 0.15f, dy * 0.15f);
+                scheduleFollow(); // 还没到位,续帧
+            }
+        } catch (IllegalStateException | IllegalArgumentException ignored) {
+            // 引擎未启动/目标不可达:跳过
+        }
+    }
+
+    private void scheduleFollow() {
+        if (followScheduled) {
+            return;
+        }
+        followScheduled = true;
+        choreographer.postFrameCallback(followCallback);
+    }
 
     // AI 对战
     private AiMatchController<GomokuBoard, GomokuMove> controller;
     private GameAi<GomokuBoard> aiA; // 黑方 AI(null 表示人类)
     private GameAi<GomokuBoard> aiB; // 白方 AI
     private boolean aiRunning;
+    private AiMatchMode lastAiMode; // 上次的 AI 配置(重开自动续)
+    private Map<String, String> lastAiValues;
 
     // 视图
     private View homePage; // 主页(页面本体)
@@ -95,29 +167,29 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
     private boolean pageVisible;
     private boolean keepScreenOn; // 窗口当前是否已加常亮标志
 
-    // 展开 Int32
-    private final Int32MenuItem int32MenuItem = new Int32MenuItem(1, 1, SIZE, SIZE); // 勾选后边界扩到完整 int32
+    // 展开 Int32(现在是开始按钮的档位,不再有切换菜单)
     private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板
+    private final ShotSaver shotSaver = new ShotSaver(this); // 截图
     // 快速旅行:只认 Int32 大盘,有限模式 getRenderer 返回 null 整体不生效
     private final TravellerMenuItem travellerMenuItem = new TravellerMenuItem(new TravellerMenuItem.Target() {
         @Override
         public int getLeftBound() {
-            return int32MenuItem.getLeftBound();
+            return int32Mode ? Integer.MIN_VALUE : 1;
         }
 
         @Override
         public int getTopBound() {
-            return int32MenuItem.getTopBound();
+            return int32Mode ? Integer.MIN_VALUE : 1;
         }
 
         @Override
         public int getRightBound() {
-            return int32MenuItem.getRightBound();
+            return int32Mode ? Integer.MAX_VALUE : size;
         }
 
         @Override
         public int getBottomBound() {
-            return int32MenuItem.getBottomBound();
+            return int32Mode ? Integer.MAX_VALUE : size;
         }
 
         @Override
@@ -127,6 +199,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
     });
     private boolean int32Mode; // 是否展开 Int32
     private GomokuStore store; // Int32 棋盘存储(区块落盘),有限模式为 null
+    private final List<int[]> int32Moves = new ArrayList<>(); // Int32 落子记录{col,row,color}(AI 快照回放用)
 
     // 素材:每种外观一张
     private final Picture[] pictures = new Picture[6];
@@ -154,11 +227,9 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         super.onCreate(savedInstanceState);
         setTitle("五子棋");
         registerMenus();
-        // 棋盘完全显示在屏幕内(距边缘 8dp),格子尺寸由屏幕均分
-        cellSize = (Math.min(getScreenWidth(), getScreenHeight()) - dp2px(16)) / SIZE;
         boardPad = dp2px(1.5f); // 与边框描边同宽
-        initPictures();
         homePage = buildHomePage();
+        shotSaver.register(); // 截图权限回调(挂载后注册)
         setContentView(homePage); // 主页是本体,对局进子页栈
         initAiController();
     }
@@ -167,9 +238,8 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
     private void registerMenus() {
         addMenuItem(new BaseMenuItem("重新开始", false, this::restartMatch));
         addMenuItem(new AiMenu(this::showAiPanel));
-        addMenuItem(int32MenuItem);
-        int32MenuItem.setAction(() -> toggleInt32(int32MenuItem.isChecked()));
         addMenuItem(travellerMenuItem);
+        addMenuItem(new BaseMenuItem("保存截图", false, this::saveScreenshot));
         addMenuItem(debugMenuItem);
         debugMenuItem.setAction(() -> {
             if (lattView != null) {
@@ -178,30 +248,30 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         });
     }
 
-    // 切换展开 Int32:模式切换即重开,棋盘存储随模式重建
-    private void toggleInt32(boolean on) {
-        if (on == int32Mode) {
-            return;
+    // 应用档位(Int32 大盘/有限盘):模式变化即重建存储并重开
+    private void applyPreset(boolean int32) {
+        if (int32 != int32Mode) {
+            int32Mode = int32;
+            if (int32) {
+                store = new GomokuStore(new File(myContext().getFilesDir(), "gomoku_int32"));
+            } else if (store != null) {
+                store.clear(); // 区块文件一并清掉
+                store = null;
+            }
+            if (gameBoard != null) {
+                gameBoard.store = store; // 视窗同步的目标跟着换
+            }
         }
-        int32Mode = on;
-        if (on) {
-            store = new GomokuStore(new File(myContext().getFilesDir(), "gomoku_int32"));
-        } else if (store != null) {
-            store.clear(); // 区块文件一并清掉
-            store = null;
-        }
-        if (gameBoard != null) {
-            gameBoard.store = store; // 视窗同步的目标跟着换
-        }
-        stopAiMatch(); // 展开 Int32 不支持 AI
+        stopAiMatch(); // 换档重开,不保留对局中的 AI
+        lastAiMode = null; // 档位变了,旧 AI 配置作废
+        lastAiValues = null;
         resetMatch();
         if (lattView != null) {
             applyBoardLayout();
-            lattView.setHorizontalScrollEnabled(on); // Int32 大盘要能拖动视窗
-            lattView.setVerticalScrollEnabled(on);
-            lattView.seek(on ? 0 : 1, on ? 0 : 1); // Int32 大盘以原点为中心
+            lattView.setHorizontalScrollEnabled(int32); // Int32 大盘要能拖动视窗
+            lattView.setVerticalScrollEnabled(int32);
+            remeasureBoard();
         }
-        postText(on ? "展开 Int32" : "有限棋盘");
     }
 
     // 棋盘占位:有限模式固定尺寸居中留边,Int32 大盘铺满全屏
@@ -214,13 +284,13 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
             params.width = -1;
             params.height = -1;
             params.gravity = Gravity.NO_GRAVITY;
-            params.setMargins(0, 0, 0, 0);
+            params.setMargins(dp2px(8), dp2px(8), dp2px(8), dp2px(8)); // 大盘也留外边距
             lattView.setPadding(0, 0, 0, 0);
-            lattView.setBackground(null); // 大盘无边框
+            lattView.setBackground(null); // 无边框
         } else {
             // 内边距让格子区与描边带隔开,不然格子底色会把贴边的描边盖掉
-            params.width = (cellSize * SIZE) + boardPad * 2;
-            params.height = (cellSize * SIZE) + boardPad * 2;
+            params.width = (cellSize * size) + boardPad * 2;
+            params.height = (cellSize * size) + boardPad * 2;
             params.gravity = Gravity.CENTER;
             params.setMargins(dp2px(8), dp2px(8), dp2px(8), dp2px(8));
             lattView.setPadding(boardPad, boardPad, boardPad, boardPad);
@@ -254,6 +324,14 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
 
             @Override
             public void onMoveApplied(int player, String aiName) {
+                // AI 落子:帧回调平滑跟随到落点
+                if (hasLast) {
+                    followCol = lastCol;
+                    followRow = lastRow;
+                    hasFollowTarget = true;
+                    followEnabled = true;
+                    scheduleFollow();
+                }
             }
 
             @Override
@@ -271,19 +349,25 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // ===== 对局流程 =====
 
-    // 进入对局子页(已分胜负的重开,没下完的续下)
-    private void startGame() {
+    // 开始一局(带档位:有限盘路数或 Int32 大盘)
+    private void startGame(GameConfig config) {
         if (!inSubscreen()) {
-            enterSubscreen(gameScreen);
+            enterSubscreen(gameScreen); // 先进对局子页,棋盘就位后档位才有得施加
         }
-        if (gameOver) {
-            resetMatch();
+        size = config.getInt("size", 15);
+        applyPreset(config.has("int32"));
+        if (lattView != null && cellSize > 0) {
+            lattView.seek(int32Mode ? 0 : 1, int32Mode ? 0 : 1); // 窗口归位
         }
     }
 
-    // 菜单重开(清空当前局面)
+    // 菜单重开:AI 模式下自动让 AI 先行
     private void restartMatch() {
         resetMatch();
+        if (lastAiMode != null) {
+            startAiMatch(lastAiMode, lastAiValues);
+            return;
+        }
         postText("新棋局开始");
     }
 
@@ -292,16 +376,16 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (int32Mode) {
             store.clear(); // 连区块文件一起清
         } else {
-            for (int[] row : board) {
-                Arrays.fill(row, EMPTY);
-            }
+            board = new int[size][size];
         }
         currentPlayer = 0;
         gameOver = false;
         moveCount = 0;
         lastCol = 0;
         lastRow = 0;
-        if (lattView != null) {
+        hasLast = false;
+        int32Moves.clear();
+        if (lattView != null && cellSize > 0) { // 棋盘未完成首帧测量时不刷(格子尺寸未定)
             lattView.updateAll(); // 全屏重刷,清掉上一局的渲染
         }
     }
@@ -311,7 +395,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (int32Mode) {
             return store.get(col, row);
         }
-        if (col < 1 || col > SIZE || row < 1 || row > SIZE) {
+        if (col < 1 || col > size || row < 1 || row > size) {
             return EMPTY;
         }
         return board[row - 1][col - 1];
@@ -332,12 +416,16 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
             return;
         }
         int color = currentPlayer == 0 ? BLACK : WHITE;
-        if (lastCol != 0) {
+        if (hasLast) {
             update(lastCol, lastRow); // 旧末手标记刷掉
         }
         setStone(col, row, color);
         lastCol = col;
         lastRow = row;
+        hasLast = true;
+        if (int32Mode) {
+            int32Moves.add(new int[]{col, row, color}); // 稀疏盘的落子记录,快照回放用
+        }
         moveCount++;
         update(col, row);
         if (hasFive(col, row)) {
@@ -346,7 +434,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
             syncKeepScreenOn(); // 对局结束,常亮收口
             return;
         }
-        if (moveCount == SIZE * SIZE && !int32Mode) {
+        if (moveCount == size * size && !int32Mode) {
             gameOver = true;
             postText("棋盘已满,平局");
             syncKeepScreenOn();
@@ -388,7 +476,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 通知渲染端刷新某格
     private void update(int col, int row) {
-        if (lattView != null) {
+        if (lattView != null && cellSize > 0) {
             lattView.update(col, row);
         }
     }
@@ -398,7 +486,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
     // 打开 AI 控制面板
     private void showAiPanel() {
         if (int32Mode) {
-            postText("展开 Int32 不支持 AI");
+            postText("展开 Int32 模式不支持 AI");
             return;
         }
         var panel = new AiControlPanel(this, new AiConfigProvider() {
@@ -419,14 +507,18 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
             @Override
             public void onStop() {
                 stopAiMatch();
+                lastAiMode = null; // 用户主动停 AI,重开不再自动续
+                lastAiValues = null;
             }
         });
         panel.setRunning(aiRunning);
         panel.show();
     }
 
-    // 开始 AI 对决
+    // 开始 AI 对决(记忆配置,重开后自动续)
     private void startAiMatch(AiMatchMode mode, Map<String, String> values) {
+        lastAiMode = mode;
+        lastAiValues = values;
         // 在主页启动时先切到对局子页,避免"界面在主页但对局已开始"
         if (!inSubscreen()) {
             enterSubscreen(gameScreen);
@@ -457,7 +549,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         };
     }
 
-    // 停止 AI 对决
+    // 停止 AI 对决(不忘记忆配置:菜单重开还要自动续)
     private void stopAiMatch() {
         aiRunning = false;
         aiA = null;
@@ -472,8 +564,22 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
             @Override
             public GomokuBoard snapshot() {
                 var state = new GomokuBoard();
-                for (int row = 1; row <= SIZE; row++) {
-                    for (int col = 1; col <= SIZE; col++) {
+                // 空盘首手参考点:有限盘落天元,Int32 落原点
+                state.centerCol = int32Mode ? 0 : size / 2 + 1;
+                state.centerRow = int32Mode ? 0 : size / 2 + 1;
+                if (!int32Mode) {
+                    state.boundMin = 1; // 有限盘给边界,AI 候选不得越界
+                    state.boundMax = size;
+                }
+                if (int32Mode) {
+                    // 稀疏大棋盘直接回放落子记录
+                    for (var m : int32Moves) {
+                        state.place(m[0], m[1], m[2]);
+                    }
+                    return state;
+                }
+                for (int row = 1; row <= size; row++) {
+                    for (int col = 1; col <= size; col++) {
                         int color = board[row - 1][col - 1];
                         if (color != EMPTY) {
                             state.place(col, row, color);
@@ -565,6 +671,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         pageVisible = false;
         aiRunning = false;
         syncKeepScreenOn();
+        choreographer.removeFrameCallback(followCallback);
         controller.dispose();
         if (store != null) {
             store.flush();
@@ -593,15 +700,25 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
                 t.textColor(color(M_COLOR_ON_SURFACE));
             }), -2, -2);
             home.add(Text(t -> {
-                t.text("十五路棋盘,五连即胜");
+                t.text("五连即胜,档位决定棋盘");
                 t.textSize(14);
                 t.marginDp(8);
                 t.textColor(color(M_COLOR_ON_SURFACE_VARIANT));
             }), -2, -2);
-            home.add(Button(com.google.android.material.button.MaterialButton.class, btn -> {
-                btn.text("开始游戏");
-                btn.onClick(v -> startGame());
-            }), -2, -2);
+            // 开始按钮:每个按钮一种档位
+            for (var config : new GameConfig[]{
+                new GameConfig("9路").put("size", 9),
+                new GameConfig("13路").put("size", 13),
+                new GameConfig("15路").put("size", 15),
+                new GameConfig("19路").put("size", 19),
+                new GameConfig("Int32").put("int32", 1),
+            }) {
+                final var preset = config;
+                home.add(Button(com.google.android.material.button.MaterialButton.class, btn -> {
+                    btn.text("开始 - " + preset.label());
+                    btn.onClick(v -> startGame(preset));
+                }), -2, -2);
+            }
         }).get();
     }
 
@@ -627,6 +744,8 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
     // 静态内嵌类:HDSL 按 (Context) 反射找构造方法,非静态内嵌类会多出外层实例参数
     private static class GameBoard extends LattView {
 
+        GomokuDemo page; // 外层页面(跟随联动用)
+
         GomokuStore store; // 随页面同步
 
         public GameBoard(Context context) {
@@ -642,6 +761,19 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
             }
         }
 
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                page.followEnabled = false; // 用户接管,跟随让位
+            } else if (action == MotionEvent.ACTION_UP
+                || action == MotionEvent.ACTION_CANCEL) {
+                page.followEnabled = true; // 松手恢复跟随
+                page.scheduleFollow();
+            }
+            return super.onTouchEvent(event);
+        }
+
     }
 
     // 棋盘(有限模式完全显示在屏幕内、距边缘 8dp、整体居中;Int32 大盘铺满)
@@ -651,13 +783,36 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
             gameBoard = latt.ref();
             lattView = gameBoard;
             gameBoard.store = store;
+            gameBoard.page = this;
             lattView.setAdapter(new Adapter());
-            lattView.setDefaultWidth(cellSize); // 默认尺寸即格子尺寸(测量模式 NONE)
-            lattView.setDefaultHeight(cellSize);
-            applyBoardLayout(); // 占位/边框随模式
-            lattView.setHorizontalScrollEnabled(int32Mode);
-            lattView.setVerticalScrollEnabled(int32Mode);
             lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
+            remeasureBoard();
+        });
+    }
+
+    // 档位变化/重进棋盘:重走测量流程(铺满 → post 定格 → 模式几何)
+    private void remeasureBoard() {
+        if (lattView == null) {
+            return;
+        }
+        var params = (FrameLayout.LayoutParams) lattView.getLayoutParams();
+        params.width = -1;
+        params.height = -1;
+        params.gravity = Gravity.CENTER;
+        lattView.setLayoutParams(params);
+        lattView.post(() -> {
+            // 可用空间要扣掉外边距(16dp)与描边带,不然棋盘会比父容器宽、边距被挤出屏幕
+            int inset = boardPad * 2 + dp2px(16);
+            int cell = Math.min((lattView.getWidth() - inset) / size,
+                    (lattView.getHeight() - inset) / size);
+            if (cell <= 0) {
+                return;
+            }
+            cellSize = cell;
+            initPictures(); // 素材按格子尺寸录制
+            lattView.setDefaultWidth(cellSize);
+            lattView.setDefaultHeight(cellSize);
+            applyBoardLayout(); // 有限模式收缩到棋盘尺寸(居中生效),Int32 保持铺满
             lattView.seek(int32Mode ? 0 : 1, int32Mode ? 0 : 1); // Int32 大盘以原点为中心
         });
     }
@@ -721,9 +876,11 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
     }
 
-    // 是否星位(天元 + 四角星,1 起算的 15 路坐标)
+    // 是否星位(四角星 + 天元,星位线随档位换算:19/15 路在 4 线,13/9 路在 3 线)
     private boolean isStar(int col, int row) {
-        int[] stars = {4, 8, 12};
+        int line = size >= 15 ? 4 : 3;
+        int center = size / 2 + 1;
+        int[] stars = {line, center, size + 1 - line};
         for (int sc : stars) {
             for (int sr : stars) {
                 if (sc == col && sr == row) {
@@ -766,6 +923,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
             if ((currentPlayer == 0 ? aiA : aiB) != null) {
                 return; // AI 回合,忽略人类落子
             }
+            hasFollowTarget = false; // 人类自己落的子,不需要跟
             applyMove(getCol(), getRow());
         }
 
@@ -786,22 +944,22 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
 
         @Override
         public int getLeftBound() {
-            return int32MenuItem.getLeftBound();
+            return int32Mode ? Integer.MIN_VALUE : 1;
         }
 
         @Override
         public int getTopBound() {
-            return int32MenuItem.getTopBound();
+            return int32Mode ? Integer.MIN_VALUE : 1;
         }
 
         @Override
         public int getRightBound() {
-            return int32MenuItem.getRightBound();
+            return int32Mode ? Integer.MAX_VALUE : size;
         }
 
         @Override
         public int getBottomBound() {
-            return int32MenuItem.getBottomBound();
+            return int32Mode ? Integer.MAX_VALUE : size;
         }
 
     }
