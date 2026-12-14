@@ -161,7 +161,7 @@ public interface LayoutEngine extends Service {
         }
     }
 
-    // 格子 id:列行各占 32 位合成 long(业务侧存格子时也用它,免得拿错误编码的 id 查单元格)
+    // 降维打击！
     static long toId(int col, int row) {
         return ((long) col << 32) | (row & 0xFFFFFFFFL);
     }

@@ -626,7 +626,7 @@ public class Quoridor extends UiPage implements HDSL, UiMod, MResMod {
     private List<AiOption> buildAiOptions() {
         return List.of(
             AiOption.choice("level", "AI 难度", 1, QuoridorAi.levelNames()),
-            AiOption.choiceIn(AiMatchMode.AI_VS_AI, "minThink", "最小思考时长", 1,
+            AiOption.choiceIn(AiMatchMode.AI_VS_AI, "minThink", "最小思考时长", 3,
                 "1 秒", "2 秒", "3 秒", "禁用")
         );
     }

@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 
 import com.ahheng.hdsl.HDSL;
@@ -89,6 +90,10 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
     private final Handler ui = new Handler(Looper.getMainLooper()); // AI 调度
     private int cellSize; // 格子像素
     private int boardPad; // 棋盘内边距(容纳一圈描边,免得被格子底色盖掉)
+
+    // 页面是否可见(onResume 与 onPause 维护)
+    private boolean pageVisible;
+    private boolean keepScreenOn; // 窗口当前是否已加常亮标志
 
     // 展开 Int32
     private final Int32MenuItem int32MenuItem = new Int32MenuItem(1, 1, SIZE, SIZE); // 勾选后边界扩到完整 int32
@@ -338,14 +343,17 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (hasFive(col, row)) {
             gameOver = true;
             postText(color == BLACK ? "黑棋五连获胜" : "白棋五连获胜");
+            syncKeepScreenOn(); // 对局结束,常亮收口
             return;
         }
         if (moveCount == SIZE * SIZE && !int32Mode) {
             gameOver = true;
             postText("棋盘已满,平局");
+            syncKeepScreenOn();
             return;
         }
         currentPlayer = 1 - currentPlayer;
+        syncKeepScreenOn(); // 开打/停手/换手都从这里汇合
     }
 
     // 从落点向四个方向查五连
@@ -396,7 +404,11 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         var panel = new AiControlPanel(this, new AiConfigProvider() {
             @Override
             public List<AiOption> options() {
-                return List.of(AiOption.choice("level", "AI 难度", 1, GomokuAi.levelNames()));
+                return List.of(
+                    AiOption.choice("level", "AI 难度", 1, GomokuAi.levelNames()),
+                    AiOption.choiceIn(AiMatchMode.AI_VS_AI, "minThink", "最小思考时长", 3,
+                        "1 秒", "2 秒", "3 秒", "禁用")
+                );
             }
 
             @Override
@@ -423,16 +435,26 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
             resetMatch();
         }
         var level = values.getOrDefault("level", "普通");
-        // 机机对决的最小落子间隔,人机不需要
-        long minThink = mode == AiMatchMode.AI_VS_AI ? 1000L : 0L;
-        // 停止上一场,避免重复启动
+        // 机机对决的最小落子间隔(默认禁用),人机不受影响
         controller.stop();
-        controller.setMinThinkMillis(minThink);
+        controller.setMinThinkMillis(parseMinThink(values.get("minThink")));
         aiRunning = true;
         // 人机:黑(A)由人控制、白(B)为 AI;机机:双方都是 AI
         aiA = mode == AiMatchMode.AI_VS_AI ? new GomokuAi(BLACK, level) : null;
         aiB = new GomokuAi(WHITE, level);
         controller.start(mode);
+        syncKeepScreenOn(); // 机机对决开打,常亮
+    }
+
+    // 解析最小思考时长
+    private static long parseMinThink(String value) {
+        if (value == null) return 0L;
+        return switch (value) {
+            case "1 秒" -> 1000L;
+            case "2 秒" -> 2000L;
+            case "3 秒" -> 3000L;
+            default -> 0L;
+        };
     }
 
     // 停止 AI 对决
@@ -441,6 +463,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         aiA = null;
         aiB = null;
         controller.stop();
+        syncKeepScreenOn(); // 停手/退出对局,常亮收口
     }
 
     // 构建 AI 框架用的对局适配器
@@ -500,21 +523,48 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
     @Override
     protected void onResume() {
         super.onResume();
+        pageVisible = true;
         controller.resume();
+        syncKeepScreenOn();
     }
 
     @Override
     protected void onPause() {
         // 退到后台暂停 AI 轮询,避免后台自弈耗电;Int32 棋盘脏块落盘
+        pageVisible = false;
         controller.pause();
+        syncKeepScreenOn(); // 离开页面立刻关掉常亮
         if (store != null) {
             store.flush();
         }
         super.onPause();
     }
 
+    // 同步屏幕常亮:只有"机机对决正在这页上跑"才亮
+    private void syncKeepScreenOn() {
+        var activity = getActivity();
+        if (activity == null) {
+            return;
+        }
+        var wanted = pageVisible && aiRunning && !gameOver
+            && aiA != null && aiB != null; // 双方都是 AI 才算机机对局
+        if (wanted == keepScreenOn) {
+            return; // 没变化,不动窗口标志
+        }
+        if (wanted) {
+            activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+        keepScreenOn = wanted;
+    }
+
     @Override
     protected void onDestroy() {
+        // 页面销毁一定解除常亮,避免把标志留在被复用的窗口上
+        pageVisible = false;
+        aiRunning = false;
+        syncKeepScreenOn();
         controller.dispose();
         if (store != null) {
             store.flush();
