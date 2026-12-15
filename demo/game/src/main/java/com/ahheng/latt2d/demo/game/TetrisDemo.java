@@ -333,19 +333,21 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
     }
 
-    // 平移下落件:只刷新新旧格子
+    // 平移下落件:先挪坐标再刷格子(update 实时读件状态,先刷旧格会照旧状态重建 holder,挪走后变幽灵)
     private boolean movePiece(int dx, int dy) {
         if (pieceType < 0 || !canPlace(pieceType, pieceRot, pieceX + dx, pieceY + dy)) {
             return false;
         }
-        updatePieceCells(pieceX, pieceY, pieceRot); // 旧位置刷掉
+        int oldX = pieceX;
+        int oldY = pieceY;
         pieceX += dx;
         pieceY += dy;
+        updatePieceCells(oldX, oldY, pieceRot);
         updatePieceCells(pieceX, pieceY, pieceRot);
         return true;
     }
 
-    // 旋转:先转态,撞了就左右试探踢墙
+    // 旋转:先转态(含踢墙挪位)再刷格子,同 movePiece 的顺序道理
     private void rotatePiece() {
         if (pieceType < 0) {
             return;
@@ -354,24 +356,27 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
         int[] kicks = {0, -1, 1, -2, 2};
         for (int kick : kicks) {
             if (canPlace(pieceType, next, pieceX + kick, pieceY)) {
-                updatePieceCells(pieceX, pieceY, pieceRot);
+                int oldX = pieceX;
+                int oldRot = pieceRot;
                 pieceRot = next;
                 pieceX += kick;
+                updatePieceCells(oldX, pieceY, oldRot);
                 updatePieceCells(pieceX, pieceY, pieceRot);
                 return;
             }
         }
     }
 
-    // 直落:一口气沉到底再锁件(只刷起点与终点两批格子)
+    // 直落:一口气沉到底再锁件(先落到位再刷起点与终点两批格子)
     private void hardDrop() {
         if (pieceType < 0) {
             return;
         }
-        updatePieceCells(pieceX, pieceY, pieceRot);
+        int oldY = pieceY;
         while (canPlace(pieceType, pieceRot, pieceX, pieceY + 1)) {
             pieceY++;
         }
+        updatePieceCells(pieceX, oldY, pieceRot);
         updatePieceCells(pieceX, pieceY, pieceRot);
         lockPiece();
     }
