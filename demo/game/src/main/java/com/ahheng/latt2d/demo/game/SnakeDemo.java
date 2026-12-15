@@ -3,15 +3,18 @@ package com.ahheng.latt2d.demo.game;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Picture;
 import android.graphics.RectF;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
@@ -74,12 +77,22 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
     private static final int BODY_COLOR = 0xFF4CAF50; // 蛇身
     private static final int HEAD_COLOR = 0xFF7BC96A; // 蛇头
     private static final int EYE_COLOR = 0xFF10180E; // 眼睛
-    private static final int FOOD_COLOR = 0xFFE53935; // 苹果
-    private static final int FOOD_SHINE = 0x66FFFFFF; // 苹果高光
+    private static final int BODY_TRIANGLE = 0x99FFFFFF; // 身体指向三角(浅色,指上一节)
+    private static final int FOOD_COLOR = 0xFFFFC107; // 苹果(金色,绿方块堆里一眼可辨)
+    private static final int FOOD_SHINE = 0xB3FFFFFF; // 苹果高光
+    private static final int FOOD_STEM = 0xFF795548; // 苹果果柄
+    private static final int FOOD_LEAF = 0xFF66BB6A; // 苹果叶片
 
     private View homePage; // 主页(页面本体)
     private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
     private final ShotSaver shotSaver = new ShotSaver(this); // 截图
+
+    // AI 托管
+    private final BaseMenuItem aiMenuItem = new BaseMenuItem("AI 托管", true, null);
+    private boolean aiOn;
+    private FrameLayout keysBar; // 操控区(托管时置灰禁用)
+    private boolean pageVisible; // 页面是否可见(onResume 与 onPause 维护)
+    private boolean keepScreenOn; // 当前窗口常亮标志状态
 
     // 子页:实例复用，内容首次进入时创建；游戏子页出栈时收尾对局
     private final UiPage.SubUiPage settingsScreen = new UiPage.SubUiPage() {
@@ -94,6 +107,8 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
             timer.removeCallbacks(tick);
             timer.removeCallbacks(countdown);
             if (resumeOverlay != null) resumeOverlay.setVisibility(View.GONE);
+            hideBubble();
+            syncKeepScreenOn(); // 退出即熄常亮
         }
     };
 
@@ -110,8 +125,28 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
     private LattView lattView; // 游戏区
     private android.widget.TextView scoreText; // 分数
 
-    private int grid = 21; // 游戏区边长(格,由开始的档位决定)
+    private int grid = 20; // 游戏区边长(格,由开始的档位决定)
     private int[][] board; // [row-1][col-1] 类型+蛇头角度(resetBoard 按边长分配)
+    private int[] freePool; // 空位池:前 freeCount 个是没被蛇/果占的格子 id
+    private int[] poolPos; // 格子 id -> 池内下标(-1 = 不在池中)
+    private int freeCount; // 池内有效格数
+    private android.widget.TextView bubbleText; // AI 气泡(棋盘顶部悬浮一句心声)
+    private int lastMood = Integer.MIN_VALUE; // 上次的决策种类(变了才冒泡,免得每步刷屏)
+    private int eatStreak; // 连吃数(5 秒内连着吃算连击)
+    private long lastEatAt; // 上次吃果时刻
+    private long lastBubbleAt; // 上次冒泡时刻(心情气泡的最小间隔基准)
+    private static final int BUBBLE_MIN_INTERVAL = 8000; // 心情气泡最小间隔(毫秒),跟棋盘/速度脱钩
+    private static final float BUBBLE_PROBABILITY = 0.5f; // 心情气泡概率(过了间隔还要掷中才冒)
+    private final Choreographer choreographer = Choreographer.getInstance(); // 气泡平滑跟随的帧源
+    private float bubbleX; // 气泡当前左上角(棋盘容器坐标)
+    private float bubbleY;
+    private long bubbleLastFrame; // 上一帧时刻(算恒速步长;0 = 刚起帧)
+    private boolean bubbleFrameScheduled; // 帧回调是否已排
+    private final Runnable bubbleHide = () -> {
+        if (bubbleText != null) {
+            bubbleText.setVisibility(View.GONE);
+        }
+    };
     private final ArrayDeque<Long> snake = new ArrayDeque<>(); // 蛇身(头前尾后，引擎同款格子 id)
     private final ArrayDeque<Integer> dirQueue = new ArrayDeque<>(); // 预输入方向
     private final Random rnd = new Random();
@@ -135,7 +170,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
             }
             if (resumeCount <= 1) {
                 hideResumeOverlay();
-                timer.postDelayed(tick, interval);
+                timer.postDelayed(tick, tickInterval());
                 return;
             }
             resumeCount--;
@@ -146,6 +181,11 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     private final Picture[] pictures = new Picture[4]; // 每种素材一张
 
+    // 实际前进间隔:AI 托管时翻倍速(间隔减半),吃果提速照常叠加
+    private int tickInterval() {
+        return aiOn ? Math.max(SPEED_FLOOR, interval / 2) : interval;
+    }
+
     // 自动前进
     private final Runnable tick = new Runnable() {
         @Override
@@ -154,7 +194,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
                 return;
             }
             step();
-            timer.postDelayed(this, interval);
+            timer.postDelayed(this, tickInterval());
         }
     };
 
@@ -170,6 +210,8 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         setContentView(homePage); // 主页是本体，设置/游戏进子页栈
         addMenuItem(new BaseMenuItem("重新开始", false, () -> startGame(grid)));
         addMenuItem(new BaseMenuItem("保存截图", false, this::saveScreenshot));
+        addMenuItem(aiMenuItem);
+        aiMenuItem.setAction(() -> setAi(aiMenuItem.isChecked()));
         addMenuItem(debugMenuItem);
         debugMenuItem.setAction(() -> {
             if (lattView != null) {
@@ -181,25 +223,33 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
     @Override
     protected void onPause() {
         // 退到后台自动暂停
+        pageVisible = false;
         timer.removeCallbacks(tick);
         timer.removeCallbacks(countdown);
+        syncKeepScreenOn(); // 离开页面立刻关掉常亮
         super.onPause();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        pageVisible = true;
         // 进行中的对局回到前台:3 秒倒计时再继续
         if (running) {
             beginResume();
         }
+        syncKeepScreenOn();
     }
 
     @Override
     protected void onDestroy() {
+        // 页面销毁一定解除常亮,避免把标志留在被复用的窗口上
+        pageVisible = false;
         running = false;
         timer.removeCallbacks(tick);
         timer.removeCallbacks(countdown);
+        hideBubble();
+        syncKeepScreenOn();
         if (lattView != null) { // 子页未进过时游戏内容还没建
             lattView.setAdapter(null);
             lattView = null;
@@ -226,6 +276,23 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         remeasureBoard(); // 档位变了,重新定格子
         running = true;
         beginResume(); // 开局也倒 3 秒再走
+        syncKeepScreenOn(); // 托管开局即亮屏
+        lastMood = Integer.MIN_VALUE; // 心情重置,开局第一条决策会冒泡
+        eatStreak = 0;
+        lastEatAt = 0;
+        lastBubbleAt = 0;
+        hideBubble();
+    }
+
+    // 收气泡(自动到期/开局重置/退出用):顺手停帧
+    private void hideBubble() {
+        timer.removeCallbacks(bubbleHide);
+        choreographer.removeFrameCallback(bubbleFrame);
+        bubbleFrameScheduled = false;
+        bubbleLastFrame = 0;
+        if (bubbleText != null) {
+            bubbleText.setVisibility(View.GONE);
+        }
     }
 
     // 恢复默认设置并重建设置页(滑条/开关回显默认)
@@ -409,6 +476,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         for (int[] row : board) {
             Arrays.fill(row, TYPE_BLANK);
         }
+        poolInit();
         snake.clear();
         dirQueue.clear();
         score = 0;
@@ -418,6 +486,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         int center = grid / 2 + 1;
         snake.add(LayoutEngine.toId(center, center));
         setCell(center, center, TYPE_HEAD | (DIR_R << ANGLE_SHIFT));
+        poolRemove(center, center); // 蛇头出生格出池
         dir = DIR_R;
         for (int i = 0; i < settingFood; i++) {
             placeFood(); // 按设置的常驻数量撒苹果
@@ -428,8 +497,11 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
     }
 
-    // 一次前进:消费预输入 → 撞身判定 → 移动(穿墙) → 差异格刷新 → 吃果增长
+    // 一次前进:托管则先算一步 → 消费预输入 → 尾巴先让位(数据层结算) → 判头进 → 更新受影响的格
     private void step() {
+        if (aiOn) {
+            aiThink();
+        }
         Integer d = dirQueue.pollFirst();
         if (d != null) {
             dir = d;
@@ -451,46 +523,66 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
             ny = (hy - 1 + DY[dir] + grid) % grid + 1;
         }
         long newHead = LayoutEngine.toId(nx, ny);
-        int cell = contentOf(nx, ny);
-        if (cell == TYPE_BODY) {
-            gameOver(); // 撞到自己
-            return;
-        }
-        boolean grow = cell == TYPE_FOOD;
+        boolean grow = contentOf(nx, ny) == TYPE_FOOD;
+        // 数据层一次结算完:不吃果先弹尾,头变身体,再前方加头;全落定后统一刷受影响的格
         long oldTail = 0;
         if (!grow) {
-            oldTail = snake.pollLast(); // 不增长:尾先出列
+            oldTail = snake.pollLast();
+            setCell(LayoutEngine.col(oldTail), LayoutEngine.row(oldTail), TYPE_BLANK);
+            poolAdd(LayoutEngine.col(oldTail), LayoutEngine.row(oldTail)); // 尾格让位,入池
+        }
+        if ((contentOf(nx, ny) & ANGLE_MASK) == TYPE_BODY) {
+            gameOver(); // 撞到自己(尾格已让出,不算);角度位掩掉,身体格带朝向
+            return;
         }
         snake.addFirst(newHead);
-
+        poolRemove(nx, ny); // 头进格出池(刚吃的苹果格本就不在池中,空转)
+        boolean headIsTail = !grow && hx == LayoutEngine.col(oldTail) && hy == LayoutEngine.row(oldTail); // 只有头时旧头就是旧尾,已清空、不能再变身体
+        if (!headIsTail) {
+            setCell(hx, hy, TYPE_BODY | (dir << ANGLE_SHIFT)); // 头变身体;角度位记"指向上一节"= 头进的方向
+        }
+        setCell(nx, ny, TYPE_HEAD | (dir << ANGLE_SHIFT)); // 前方加头(吃果时就是苹果的位置)
+        // 更新受影响的区域
         if (!grow) {
-            // 旧尾格清空
-            setCell(LayoutEngine.col(oldTail), LayoutEngine.row(oldTail), TYPE_BLANK);
             update(LayoutEngine.col(oldTail), LayoutEngine.row(oldTail));
         }
-        // 旧头格变身体(长度 1 时旧头就是旧尾，已被清空、不再画身体)
-        if (hx != LayoutEngine.col(oldTail) || hy != LayoutEngine.row(oldTail)) {
-            setCell(hx, hy, TYPE_BODY);
+        if (!headIsTail) {
             update(hx, hy);
         }
-        // 新头格
-        setCell(nx, ny, TYPE_HEAD | (dir << ANGLE_SHIFT));
         update(nx, ny);
         if (grow) {
             score++;
             refreshScore();
             interval = Math.max(SPEED_FLOOR, interval - settingStep); // 难度:每果常驻提速
+            if (aiOn) {
+                bubbleEat(); // 吃果冒泡(连吃上头)
+            }
+            if (snake.size() >= grid * grid) {
+                winGame(); // 占满全盘:没有空格刷果,游戏收官
+                return;
+            }
             placeFood(); // 补一个苹果，保持场上数量
         }
     }
 
-    // 结束:停表 + 遮罩
+    // 结束:撞墙撞身,停表留盘;菜单可重开
     private void gameOver() {
+        endGame("游戏结束，得分 " + score);
+    }
+
+    // 满盘通关:格子全占满,无空格刷果,棋盘就是终点(AI 托管磨到这里的收官)
+    private void winGame() {
+        showBubble("完！全！胜！利！");
+        endGame("满盘通关！得分 " + score);
+    }
+
+    private void endGame(String message) {
         running = false;
         timer.removeCallbacks(tick);
         timer.removeCallbacks(countdown);
         hideResumeOverlay(); // 倒计时挂着时结束也要收遮罩
-        postText("游戏结束，得分 " + score); // 不遮棋盘，方便观察结局;菜单可重开
+        syncKeepScreenOn(); // 结束即熄常亮
+        postText(message); // 不遮棋盘，方便观察结局;菜单可重开
     }
 
     // 保存截图
@@ -508,17 +600,62 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         shotSaver.save(bitmap, "snake");
     }
 
-    // 随机补一个苹果(避开蛇身与已有苹果)
+    // 刷一个苹果:池里随机取一格,严格 O(1) 零失败
     private void placeFood() {
-        for (int tries = 0; tries < 200; tries++) {
-            int x = 1 + rnd.nextInt(grid);
-            int y = 1 + rnd.nextInt(grid);
-            if (contentOf(x, y) == TYPE_BLANK) {
-                setCell(x, y, TYPE_FOOD);
-                update(x, y);
-                return;
-            }
+        if (freeCount == 0) {
+            return; // 没空位(满盘先通关,到不了这里;多苹果极限挤压时静默等蛇身腾格)
         }
+        int id = freePool[rnd.nextInt(freeCount)];
+        int col = id / grid + 1;
+        int row = id % grid + 1;
+        poolRemove(col, row);
+        setCell(col, row, TYPE_FOOD);
+        update(col, row);
+    }
+
+    // ===== 空位池 =====
+
+    // 格子 id 压缩:(列,行) 1 基 → 0 基一维;解压反向即可
+    private int poolIdx(int col, int row) {
+        return (col - 1) * grid + (row - 1);
+    }
+
+    // 池初始化:全部格子都在池中
+    private void poolInit() {
+        int cells = grid * grid;
+        freePool = new int[cells];
+        poolPos = new int[cells];
+        freeCount = cells;
+        for (int id = 0; id < cells; id++) {
+            freePool[id] = id;
+            poolPos[id] = id;
+        }
+    }
+
+    // 出池:末尾元素填洞,O(1);不在池里(pos -1)就跳过——刚被吃的苹果格,头上身即可,池不动
+    private void poolRemove(int col, int row) {
+        int id = poolIdx(col, row);
+        int i = poolPos[id];
+        if (i < 0) {
+            return;
+        }
+        int lastIndex = --freeCount;
+        if (i != lastIndex) {
+            int lastId = freePool[lastIndex];
+            freePool[i] = lastId;
+            poolPos[lastId] = i;
+        }
+        poolPos[id] = -1;
+    }
+
+    // 入池:追加到有效区末尾,O(1);已在池里就跳过(头进尾格时,尾格刚入池又马上被头占,靠这挡重复)
+    private void poolAdd(int col, int row) {
+        int id = poolIdx(col, row);
+        if (poolPos[id] >= 0) {
+            return;
+        }
+        poolPos[id] = freeCount;
+        freePool[freeCount++] = id;
     }
 
     private void refreshScore() {
@@ -527,19 +664,233 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
     }
 
-    // 预输入:与最近一次方向相反或相同则忽略，队列只保留最新两步
+    // 预输入:与最近一次方向相同则忽略;有身体时禁掉头,只有头时四向皆可
     private void enqueueDir(int d) {
         if (!running) {
             return;
         }
         int last = dirQueue.isEmpty() ? dir : dirQueue.peekLast();
-        if (d == last || d == (last + 2) % 4) {
+        if (d == last) {
+            return;
+        }
+        if (d == (last + 2) % 4 && snake.size() > 1) {
             return;
         }
         if (dirQueue.size() >= MAX_QUEUE) {
             dirQueue.pollFirst();
         }
         dirQueue.addLast(d);
+    }
+
+    // ===== AI 托管 =====
+
+    // AI 托管开关:接管方向决策并置灰操控区,关了立即收手
+    private void setAi(boolean on) {
+        aiOn = on;
+        dirQueue.clear(); // 玩家的预输入作废,别串进 AI 的局
+        setKeysEnabled(!on);
+        syncKeepScreenOn();
+    }
+
+    // 操控区置灰/恢复(AI 托管切换时调)
+    private void setKeysEnabled(boolean enabled) {
+        if (keysBar != null) {
+            keysBar.setEnabled(enabled);
+            keysBar.setAlpha(enabled ? 1f : 0.35f);
+        }
+        for (var b : dirButtons) {
+            b.setEnabled(enabled);
+        }
+    }
+
+    // ===== AI 气泡 =====
+
+    // 气泡控件:圆角黑底白字,位置全程用 translation 跟着蛇头走
+    private void buildBubble(RefFrame<FrameLayout, ?> host) {
+        var bubble = Text(t -> {
+            t.text("");
+            t.textSize(13);
+            t.textColor(0xFFFFFFFF);
+        }).get();
+        var bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0x99323232); // 半透明底:压得住字又不挡住下面的关键格子
+        bg.setCornerRadius(dp2px(14));
+        bubble.setBackground(bg);
+        bubble.setPadding(dp2px(10), dp2px(5), dp2px(10), dp2px(5));
+        host.view(bubble, -2, -2); // 位置全靠 translation,布局参数给个自量
+        bubble.setVisibility(View.GONE);
+        bubbleText = bubble;
+    }
+
+    // 冒泡:显示一句心声,单条最多 3 秒,新消息顶掉旧消息并刷新计时;首显直接落位,后续恒速滑行跟随
+    private void showBubble(String text) {
+        if (bubbleText == null) {
+            return;
+        }
+        bubbleText.setText(text);
+        int[] target = bubbleTarget();
+        if (target == null) {
+            return; // 场地没就绪,没地方贴
+        }
+        if (bubbleText.getVisibility() != View.VISIBLE) {
+            bubbleX = target[0]; // 从收起状态冒出来:直接落位,不从老远飞过来
+            bubbleY = target[1];
+            bubbleText.setTranslationX(bubbleX);
+            bubbleText.setTranslationY(bubbleY);
+            bubbleLastFrame = 0;
+        }
+        bubbleText.setVisibility(View.VISIBLE);
+        if (!bubbleFrameScheduled) {
+            bubbleFrameScheduled = true;
+            choreographer.postFrameCallback(bubbleFrame);
+        }
+        lastBubbleAt = System.currentTimeMillis(); // 任何气泡都压一压心情气泡的节奏
+        timer.removeCallbacks(bubbleHide);
+        timer.postDelayed(bubbleHide, 3000);
+    }
+
+    // 气泡目标位:蛇头格中心往上挪挪,按气泡宽度收进棋盘;场地没就绪时返回 null(调用方跳过)
+    private int[] bubbleTarget() {
+        if (lattView == null || cellSize <= 0 || snake.isEmpty()) {
+            return null;
+        }
+        long head = snake.peekFirst();
+        int centerX = lattView.getLeft() + boardPad + (LayoutEngine.col(head) - 1) * cellSize + cellSize / 2;
+        int centerY = lattView.getTop() + boardPad + (LayoutEngine.row(head) - 1) * cellSize + cellSize / 2;
+        bubbleText.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        int w = bubbleText.getMeasuredWidth();
+        int h = bubbleText.getMeasuredHeight();
+        var host = (android.view.ViewGroup) bubbleText.getParent();
+        int x = centerX - w / 2;
+        if (x < dp2px(4)) {
+            x = dp2px(4);
+        }
+        if (x + w > host.getWidth() - dp2px(4)) {
+            x = host.getWidth() - w - dp2px(4);
+        }
+        int y = centerY - cellSize / 2 - h - dp2px(6); // 悬在蛇头正上方
+        if (y < dp2px(4)) {
+            y = centerY + cellSize / 2 + dp2px(6); // 顶着上边了,改到下面
+        }
+        return new int[]{x, y};
+    }
+
+    // 恒速滑向蛇头目标点:瞬移太快看不清,比例跟随又拖泥带水,固定速度刚刚好
+    private void stepBubble(float dtMs) {
+        int[] target = bubbleTarget();
+        if (target == null) {
+            return;
+        }
+        float step = dp2px(600) / 1000f * Math.min(dtMs, 64f);
+        float dx = target[0] - bubbleX;
+        float dy = target[1] - bubbleY;
+        float dist = (float) Math.hypot(dx, dy);
+        if (dist <= step) {
+            bubbleX = target[0];
+            bubbleY = target[1];
+        } else {
+            bubbleX += dx / dist * step;
+            bubbleY += dy / dist * step;
+        }
+        bubbleText.setTranslationX(bubbleX);
+        bubbleText.setTranslationY(bubbleY);
+    }
+
+    // 帧回调:气泡显示期间逐帧滑向蛇头;收泡即停帧
+    private final Choreographer.FrameCallback bubbleFrame = new Choreographer.FrameCallback() {
+        @Override
+        public void doFrame(long frameTimeNanos) {
+            bubbleFrameScheduled = false;
+            if (bubbleText == null || bubbleText.getVisibility() != View.VISIBLE) {
+                bubbleLastFrame = 0;
+                return;
+            }
+            if (bubbleLastFrame > 0) {
+                stepBubble((frameTimeNanos - bubbleLastFrame) / 1000000f);
+            }
+            bubbleLastFrame = frameTimeNanos;
+            bubbleFrameScheduled = true;
+            choreographer.postFrameCallback(this);
+        }
+    };
+
+    // 连吃文案:越吃越上头,一口对一句(数组给的就是按口数排的)
+    private static final String[] STREAK_PHRASES = {
+        "第一口，蛇尾一抖",
+        "再一口，身子变长",
+        "越吃越香停不下",
+        "蛇头爽得直晃",
+        "一口接一口上头",
+        "拐弯都带着风",
+        "好吃到想加速冲",
+        "幸福到盘成圈",
+    };
+
+    // 吃果冒泡:第一口就无视冷却直接弹,连着吃按口数对号入座文案
+    private void bubbleEat() {
+        long now = System.currentTimeMillis();
+        eatStreak = now - lastEatAt < 5000 ? eatStreak + 1 : 1;
+        lastEatAt = now;
+        showBubble(STREAK_PHRASES[Math.min(eatStreak - 1, STREAK_PHRASES.length - 1)]);
+    }
+
+    // 心情冒泡:变了 + 距上次冒泡过了最小间隔 + 掷硬币通过,三者齐才冒——频率恒定,不跟棋盘/速度走
+    private void bubbleMood(int mood) {
+        long now = System.currentTimeMillis();
+        if (mood == lastMood || now - lastBubbleAt < BUBBLE_MIN_INTERVAL
+            || rnd.nextFloat() >= BUBBLE_PROBABILITY) {
+            return; // 没变/太密/没掷中:憋回去(心情不记,等下次变化再说)
+        }
+        lastMood = mood;
+        switch (mood) {
+            case SnakeAi.MOOD_CHASE -> showBubble("直接梭哈！冲鸭！");
+            case SnakeAi.MOOD_FAR -> showBubble("不敢吃，怕鼠掉，先绕一下。");
+            case SnakeAi.MOOD_PATROL -> showBubble("要忍住……不能鼠。");
+            case SnakeAi.MOOD_LAST -> showBubble("见上文");
+            case SnakeAi.MOOD_SQUEEZE -> showBubble("差点没路了。");
+            case SnakeAi.MOOD_STUCK -> showBubble("完了，我要鼠了……");
+        }
+    }
+
+    // AI 决策:盘面快照进 AI,把选好的方向塞进预输入队列(直行会被 enqueueDir 拦下,正好不动)
+    private void aiThink() {
+        var boxed = snake.toArray(new Long[0]);
+        var body = new long[boxed.length];
+        for (int i = 0; i < body.length; i++) {
+            body[i] = boxed[i];
+        }
+        var foods = new long[settingFood];
+        int n = 0;
+        for (int r = 1; r <= grid; r++) {
+            for (int c = 1; c <= grid; c++) {
+                if (contentOf(c, r) == TYPE_FOOD) {
+                    foods[n++] = LayoutEngine.toId(c, r);
+                }
+            }
+        }
+        var decision = SnakeAi.choose(grid, settingWallDeath, dir, body, Arrays.copyOf(foods, n));
+        if (decision.dir >= 0) {
+            enqueueDir(decision.dir);
+        }
+        bubbleMood(decision.mood);
+    }
+
+    // 同步屏幕常亮:只有"AI 托管且对局进行中"才亮
+    private void syncKeepScreenOn() {
+        var activity = getActivity();
+        if (activity == null) {
+            return;
+        }
+        var wanted = pageVisible && aiOn && running;
+        if (wanted == keepScreenOn) {
+            return; // 没变化,不动窗口标志
+        }
+        if (wanted) {
+            activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+        keepScreenOn = wanted;
     }
 
     // ===== 棋盘数据访问 =====
@@ -578,12 +929,12 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
                 t.marginDp(8);
                 t.textColor(color(M_COLOR_ON_SURFACE_VARIANT));
             }), -2, -2);
-            // 开始按钮:每个按钮一种场地档位
+            // 开始按钮:每个按钮一种场地档位(边长取偶,全格哈密顿环才存在,AI 托管要靠它收官)
             for (var config : new GameConfig[]{
-                new GameConfig("9x").put("grid", 9),
-                new GameConfig("13x").put("grid", 13),
-                new GameConfig("21x").put("grid", 21),
-                new GameConfig("31x").put("grid", 31),
+                new GameConfig("8x").put("grid", 8),
+                new GameConfig("12x").put("grid", 12),
+                new GameConfig("20x").put("grid", 20),
+                new GameConfig("30x").put("grid", 30),
             }) {
                 final var preset = config;
                 home.add(Button(com.google.android.material.button.MaterialButton.class, btn -> {
@@ -623,6 +974,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
                 var boardHost = Frame(board -> {
                     board.size(-1, -1);
                     buildBoard(board);
+                    buildBubble(board);
                 });
                 inner.add(boardHost, -1, 0); // add 直接收 Component
                 inner.weight(boardHost.ref(), 1); // 在线性布局代码块里给子组件设权重
@@ -713,6 +1065,9 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         host.view(bar, btn * 3 + gap * 2, btn * 3 + gap * 2);
         var lp = (FrameLayout.LayoutParams) bar.getLayoutParams();
         lp.gravity = Gravity.CENTER;
+        keysBar = bar;
+        keysBar.setEnabled(!aiOn); // 托管中途进对局,操控区出生就是灰的
+        keysBar.setAlpha(aiOn ? 0.35f : 1f);
         applyTouchMode(); // 初始按钮显隐
     }
 
@@ -826,38 +1181,54 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         void draw(Canvas canvas);
     }
 
-    // 像素方块填充(不抗锯齿，满格无缝)
-    private Paint fillPaint(int color) {
-        var paint = new Paint();
-        paint.setAntiAlias(false);
+    // 带边距的块:格内按百分比缩边距,圆角一点;全程抗锯齿
+    private Paint blockPaint(int color) {
+        var paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(color);
         return paint;
     }
 
-    // 蛇身:满格方块
+    // 蛇身:圆角方块 + 中心浅色小三角(基准朝右,指向上一节身体);边距圆角按格子百分比算
     private void drawBody(Canvas canvas) {
-        canvas.drawRect(0, 0, cellSize, cellSize, fillPaint(BODY_COLOR));
+        float inset = cellSize * 0.07f;
+        float radius = cellSize * 0.12f;
+        canvas.drawRoundRect(inset, inset, cellSize - inset, cellSize - inset, radius, radius, blockPaint(BODY_COLOR));
+        var paint = blockPaint(BODY_TRIANGLE);
+        float c = cellSize / 2f;
+        float s = cellSize * 0.16f;
+        var path = new Path();
+        path.moveTo(c + s, c);
+        path.lineTo(c - s * 0.6f, c - s * 0.8f);
+        path.lineTo(c - s * 0.6f, c + s * 0.8f);
+        path.close();
+        canvas.drawPath(path, paint);
     }
 
-    // 蛇头(基准朝右):亮绿方块 + 两只眼(垂直分开、靠前)
+    // 蛇头(基准朝右):圆角方块 + 两只眼(垂直分开、靠前)
     private void drawHead(Canvas canvas) {
-        canvas.drawRect(0, 0, cellSize, cellSize, fillPaint(HEAD_COLOR));
-        var eye = cellSize * 0.2f;
-        var cx = cellSize * 0.68f; // 靠前
-        var paint = fillPaint(EYE_COLOR);
-        canvas.drawRect(cx - eye / 2, cellSize * 0.28f - eye / 2,
-            cx + eye / 2, cellSize * 0.28f + eye / 2, paint);
-        canvas.drawRect(cx - eye / 2, cellSize * 0.72f - eye / 2,
-            cx + eye / 2, cellSize * 0.72f + eye / 2, paint);
+        float inset = cellSize * 0.07f;
+        float radius = cellSize * 0.12f;
+        canvas.drawRoundRect(inset, inset, cellSize - inset, cellSize - inset, radius, radius, blockPaint(HEAD_COLOR));
+        float box = cellSize - inset * 2;
+        var eye = box * 0.2f;
+        float cx = inset + box * 0.68f; // 靠前
+        var paint = blockPaint(EYE_COLOR);
+        canvas.drawRoundRect(cx - eye / 2, inset + box * 0.28f - eye / 2,
+            cx + eye / 2, inset + box * 0.28f + eye / 2, eye / 3, eye / 3, paint);
+        canvas.drawRoundRect(cx - eye / 2, inset + box * 0.72f - eye / 2,
+            cx + eye / 2, inset + box * 0.72f + eye / 2, eye / 3, eye / 3, paint);
     }
 
-    // 苹果:整格红方块 + 左上角白色方块高光
+    // 苹果:圆果 + 左上高光 + 顶上果柄叶片;圆形在一堆圆角方块里一眼可辨
     private void drawFood(Canvas canvas) {
-        canvas.drawRect(0, 0, cellSize, cellSize, fillPaint(FOOD_COLOR));
-        var shine = cellSize * 0.18f;
-        var paint = fillPaint(FOOD_SHINE);
-        canvas.drawRect(shine * 0.7f, shine * 0.7f, shine * 2.2f, shine * 2.2f, paint);
+        float c = cellSize / 2f;
+        float r = cellSize * 0.33f;
+        canvas.drawCircle(c, c, r, blockPaint(FOOD_COLOR));
+        canvas.drawCircle(c - r * 0.38f, c - r * 0.38f, r * 0.24f, blockPaint(FOOD_SHINE));
+        canvas.drawRoundRect(c - r * 0.14f, c - r * 1.38f, c + r * 0.14f, c - r * 0.8f,
+            r * 0.14f, r * 0.14f, blockPaint(FOOD_STEM));
+        canvas.drawCircle(c + r * 0.55f, c - r * 1.2f, r * 0.3f, blockPaint(FOOD_LEAF));
     }
 
     // 预录制方向按钮:半透明圆底 + 白色三角箭头(朝上基准)
@@ -970,13 +1341,13 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
     }
 
-    // 蛇身
+    // 蛇身:角度位存"指向上一节"的方向,随角度转素材
     private class BodyHolder extends CellHolder {
         @Override
         protected void drawPiece(Canvas canvas) {
             var picture = pictures[TYPE_BODY];
             if (picture != null) {
-                canvas.drawPicture(picture);
+                drawRotated(canvas, picture);
             }
         }
     }
