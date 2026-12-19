@@ -31,7 +31,6 @@ public final class SettingsPage implements UiMod, MResMod {
 
     private final Context context; // 宿主上下文
     private final List<Item> items = new ArrayList<>(); // 设置项
-    private String title = "设置"; // 页面标题
     private Runnable resetAction; // 恢复默认:只改数据,页面负责刷新回显
     private Adapter adapter; // 列表适配器
     private View root; // 已构建的页面视图(复用)
@@ -43,11 +42,6 @@ public final class SettingsPage implements UiMod, MResMod {
     @Override
     public Context getContext() {
         return context;
-    }
-
-    public SettingsPage title(String title) {
-        this.title = title;
-        return this;
     }
 
     public SettingsPage reset(Runnable action) {
@@ -71,7 +65,7 @@ public final class SettingsPage implements UiMod, MResMod {
         return this;
     }
 
-    // 构建页面(标题与恢复默认固定,设置项由 RecyclerView 滚动承载)
+    // 构建页面(恢复默认固定在上方,设置项由 RecyclerView 滚动承载)
     public View build() {
         if (root != null) {
             return root;
@@ -90,13 +84,6 @@ public final class SettingsPage implements UiMod, MResMod {
         layout.setPadding(dp2px(20), dp2px(20), dp2px(20), dp2px(20));
         layout.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        var titleView = new TextView(context);
-        titleView.setText(title);
-        titleView.setTextSize(26);
-        titleView.setTextColor(color(M_COLOR_ON_SURFACE));
-        layout.addView(titleView, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         var reset = new MaterialButton(context, null,
             com.google.android.material.R.attr.materialButtonOutlinedStyle);

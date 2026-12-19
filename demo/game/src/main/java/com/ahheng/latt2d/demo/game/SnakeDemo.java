@@ -204,7 +204,6 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         boardPad = dp2px(1.5f); // 与边框描边同宽
         loadSettings();
         settingsPage = new SettingsPage(this)
-            .title("设置")
             .reset(this::resetSettings)
             .slider("初始速度间隔", 100, 500, "毫秒", () -> settingSpeed,
                 v -> { settingSpeed = v; saveSettings(); })

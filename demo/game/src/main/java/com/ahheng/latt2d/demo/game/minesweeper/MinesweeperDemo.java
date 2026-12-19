@@ -216,7 +216,6 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         boardPad = dp2px(1.5f); // 与边框描边同宽
         loadSettings();
         settingsPage = new SettingsPage(this)
-            .title("设置")
             .reset(this::resetSettings)
             .choice("AI 最小思考时间", AI_THINK_NAMES, () -> aiThinkIndex,
                 v -> { aiThinkIndex = v; saveSettings(); });

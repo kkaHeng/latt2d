@@ -270,7 +270,6 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
         boardPad = dp2px(1.5f); // 与边框描边同宽
         loadSettings();
         settingsPage = new SettingsPage(this)
-            .title("设置")
             .reset(this::resetSettings)
             .slider("初始下落间隔", 100, 800, "毫秒", () -> settingSpeed,
                 v -> { settingSpeed = v; saveSettings(); });
