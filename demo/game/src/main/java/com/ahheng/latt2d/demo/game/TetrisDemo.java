@@ -289,8 +289,8 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 开始一局(主页进入/菜单重开/结束遮罩重来)
     private void startGame() {
-        if (!inSubscreen()) {
-            enterSubscreen(gameScreen);
+        if (!inSubUiPage()) {
+            enterSubUiPage(gameScreen);
         }
         running = false;
         timer.removeCallbacks(tick);
@@ -766,7 +766,7 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
             home.add(Button(com.google.android.material.button.MaterialButton.class, null,
                 com.google.android.material.R.attr.materialButtonOutlinedStyle, btn -> {
                 btn.text("设置");
-                btn.onClick(v -> enterSubscreen(settingsScreen));
+                btn.onClick(v -> enterSubUiPage(settingsScreen));
             }), -2, -2);
         }).get();
     }
@@ -1088,7 +1088,7 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
         Arrays.fill(settingWeights, WEIGHT_DEFAULT);
         saveSettings();
         settingsScreen.setContentView(buildSettingsPage()); // 换掉子页存的旧视图
-        refreshSubscreen(); // 回显重建后的设置页
+        refreshSubUiPage(); // 回显重建后的设置页
     }
 
     // 设置行:名称 + 当前值 + 滑条(M3)

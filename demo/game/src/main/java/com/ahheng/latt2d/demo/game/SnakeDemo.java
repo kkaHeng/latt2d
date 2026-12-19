@@ -261,7 +261,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 进入游戏子界面并开一局
     private void enterGame(int size) {
-        enterSubscreen(gameScreen);
+        enterSubUiPage(gameScreen);
         startGame(size);
     }
 
@@ -304,7 +304,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         settingTouch = TOUCH_HOLD;
         saveSettings();
         settingsScreen.setContentView(buildSettingsPage()); // 换掉子页存的旧视图
-        refreshSubscreen(); // 回显重建后的设置页
+        refreshSubUiPage(); // 回显重建后的设置页
     }
 
     // 设置页:速度 / 难度 / 苹果数 / 撞墙开关(返回走 Toolbar/系统返回键)
@@ -945,7 +945,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
             home.add(Button(com.google.android.material.button.MaterialButton.class, null,
                 com.google.android.material.R.attr.materialButtonOutlinedStyle, btn -> {
                 btn.text("设置");
-                btn.onClick(v -> enterSubscreen(settingsScreen));
+                btn.onClick(v -> enterSubUiPage(settingsScreen));
             }), -2, -2);
         }).get();
     }

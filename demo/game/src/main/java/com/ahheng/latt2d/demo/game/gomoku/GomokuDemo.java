@@ -159,6 +159,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
     private boolean aiRunning;
     private AiMatchMode lastAiMode; // 上次的 AI 配置(重开自动续)
     private Map<String, String> lastAiValues;
+    private GameConfig pendingConfig; // 待施加的开始档位(进对局页 onEnter 时生效)
 
     // 视图
     private View homePage; // 主页(页面本体)
@@ -209,7 +210,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
     // 素材:每种外观一张
     private final Picture[] pictures = new Picture[6];
 
-    // 对局子页:返回键/Toolbar 关闭,退出停掉 AI 对战
+    // 对局子页:返回键/Toolbar 关闭,退出停掉 AI 对战;进出状态在 onEnter/onExit 处理
     private final UiPage.SubUiPage gameScreen = new UiPage.SubUiPage() {
         @Override
         protected View onCreateContentView() {
@@ -222,9 +223,17 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
 
         @Override
+        protected void onEnter() {
+            applyPendingConfig(); // 进对局页:施加档位,续档或开新局
+        }
+
+        @Override
         protected void onExit() {
             stopAiMatch();
             stopFollow(); // 退子页不再跟帧
+            if (store != null) {
+                store.flush(); // 存档落盘,重开可续可观察
+            }
         }
     };
 
@@ -254,24 +263,23 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         });
     }
 
-    // 应用档位(Int32 大盘/有限盘):模式变化即重建存储并重开
+    // 应用档位(Int32 大盘/有限盘):模式变化即换存储;存档留在盘上,回本模式还能续
     private void applyPreset(boolean int32) {
         if (int32 != int32Mode) {
             int32Mode = int32;
             if (int32) {
                 store = new GomokuStore(new File(myContext().getFilesDir(), "gomoku_int32"));
             } else if (store != null) {
-                store.clear(); // 区块文件一并清掉
+                store.flush(); // 不删档,落盘后搁下
                 store = null;
             }
             if (gameBoard != null) {
                 gameBoard.store = store; // 视窗同步的目标跟着换
             }
         }
-        stopAiMatch(); // 换档重开,不保留对局中的 AI
+        stopAiMatch(); // 换档不保留对局中的 AI
         lastAiMode = null; // 档位变了,旧 AI 配置作废
         lastAiValues = null;
-        resetMatch();
         if (lattView != null) {
             applyBoardLayout();
             lattView.setHorizontalScrollEnabled(int32); // Int32 大盘要能拖动视窗
@@ -355,15 +363,55 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // ===== 对局流程 =====
 
-    // 开始一局(带档位:有限盘路数或 Int32 大盘)
+    // 开始一局(带档位:有限盘路数或 Int32 大盘);进对局页后 onEnter 施加
     private void startGame(GameConfig config) {
-        if (!inSubscreen()) {
-            enterSubscreen(gameScreen); // 先进对局子页,棋盘就位后档位才有得施加
+        pendingConfig = config;
+        if (!inSubUiPage()) {
+            enterSubUiPage(gameScreen); // 先进对局子页,onEnter 里施加档位
+        } else {
+            applyPendingConfig(); // 已在对局页,直接施加
         }
+    }
+
+    // onEnter 施加开始档位:Int32 有存档续档(重开可观察),否则(含全部有限盘)新局
+    private void applyPendingConfig() {
+        var config = pendingConfig;
+        if (config == null) {
+            return;
+        }
+        pendingConfig = null;
         size = config.getInt("size", 15);
         applyPreset(config.has("int32"));
+        var meta = int32Mode && store != null ? store.readMeta() : null;
+        if (meta != null) {
+            resumeGame(meta); // 有存档:续上
+        } else {
+            resetMatch(); // 新局:直接删档
+        }
         if (lattView != null && cellSize > 0) {
             lattView.seek(int32Mode ? 0 : 1, int32Mode ? 0 : 1); // 窗口归位
+        }
+    }
+
+    // 续档:棋盘内容在区块里,对局状态从 meta 回填;结束局只读,活局接着下
+    private void resumeGame(int[] meta) {
+        currentPlayer = meta[0];
+        gameOver = meta[1] == 1;
+        moveCount = meta[2];
+        hasLast = meta[3] == 1;
+        lastCol = meta[4];
+        lastRow = meta[5];
+        stopFollow(); // 旧局的跟随目标作废
+        if (lattView != null && cellSize > 0) {
+            lattView.updateAll();
+        }
+        postText(gameOver ? "上局已结束,仅供观察,菜单可重新开始" : "已续上上次的对局");
+    }
+
+    // 对局状态进档(仅 Int32 有存档,有限盘无存档概念)
+    private void saveMeta() {
+        if (int32Mode && store != null) {
+            store.setMeta(currentPlayer, gameOver, moveCount, hasLast, lastCol, lastRow);
         }
     }
 
@@ -377,7 +425,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         postText("新棋局开始");
     }
 
-    // 清盘
+    // 清盘(新局:直接删档)
     private void resetMatch() {
         if (int32Mode) {
             store.clear(); // 连区块文件一起清
@@ -392,6 +440,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         hasLast = false;
         int32Moves.clear();
         stopFollow(); // 旧局的跟随目标作废
+        saveMeta(); // 新局状态进档,回到本档续的就是这局
         if (lattView != null && cellSize > 0) { // 棋盘未完成首帧测量时不刷(格子尺寸未定)
             lattView.updateAll(); // 全屏重刷,清掉上一局的渲染
         }
@@ -437,17 +486,20 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         update(col, row);
         if (hasFive(col, row)) {
             gameOver = true;
+            saveMeta(); // 结束状态进档,重开只读观察
             postText(color == BLACK ? "黑棋五连获胜" : "白棋五连获胜");
             syncKeepScreenOn(); // 对局结束,常亮收口
             return;
         }
         if (moveCount == size * size && !int32Mode) {
             gameOver = true;
+            saveMeta();
             postText("棋盘已满,平局");
             syncKeepScreenOn();
             return;
         }
         currentPlayer = 1 - currentPlayer;
+        saveMeta(); // 每手进档,中途退出重开可续
         syncKeepScreenOn(); // 开打/停手/换手都从这里汇合
     }
 
@@ -527,8 +579,8 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         lastAiMode = mode;
         lastAiValues = values;
         // 在主页启动时先切到对局子页,避免"界面在主页但对局已开始"
-        if (!inSubscreen()) {
-            enterSubscreen(gameScreen);
+        if (!inSubUiPage()) {
+            enterSubUiPage(gameScreen);
         }
         if (gameOver) {
             resetMatch();
@@ -682,8 +734,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         choreographer.removeFrameCallback(followCallback);
         controller.dispose();
         if (store != null) {
-            store.flush();
-            store.clear(); // Int32 对局不跨会话,区块文件直接清掉
+            store.flush(); // 存档保留,重开可续可观察(结束局只读)
             store = null;
         }
         if (lattView != null) {

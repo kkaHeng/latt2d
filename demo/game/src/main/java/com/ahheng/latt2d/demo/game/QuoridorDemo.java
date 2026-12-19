@@ -372,7 +372,7 @@ public class QuoridorDemo extends UiPage implements HDSL, UiMod, MResMod {
             var root = new JSONObject();
             root.put("turn", currentPlayer);
             root.put("over", gameOver);
-            root.put("started", inSubscreen()); // 对局子页在栈上即视为已开局
+            root.put("started", inSubUiPage()); // 对局子页在栈上即视为已开局
             root.put("restart", restartPending);
             root.put("placing", placing);
             root.put("a", playerJson(playerA));
@@ -613,7 +613,7 @@ public class QuoridorDemo extends UiPage implements HDSL, UiMod, MResMod {
         lastAiMode = mode;
         lastAiValues = values;
         // 在主页启动时先切到对局子页,避免"界面在主页但对局已开始"
-        if (!inSubscreen()) enterSubscreen(gameScreen);
+        if (!inSubUiPage()) enterSubUiPage(gameScreen);
         // 已分胜负、或上次从没打完的主页返回,都重开一局
         if (gameOver || restartPending) resetMatch();
         var level = values.getOrDefault("level", "普通");
@@ -1272,7 +1272,7 @@ public class QuoridorDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 续局(反序列化后:恢复到哪玩到哪,不重置)
     private void resumeGame() {
-        if (!inSubscreen()) enterSubscreen(gameScreen);
+        if (!inSubUiPage()) enterSubUiPage(gameScreen);
         if (lattView != null && cellSize > 0) {
             lattView.seek(1, 1);
         }
@@ -1286,7 +1286,7 @@ public class QuoridorDemo extends UiPage implements HDSL, UiMod, MResMod {
         lastAiMode = null;
         lastAiValues = null;
         resetMatch();
-        if (!inSubscreen()) enterSubscreen(gameScreen);
+        if (!inSubUiPage()) enterSubUiPage(gameScreen);
         if (lattView != null && cellSize > 0) {
             lattView.seek(1, 1); // 重进子页窗口归位
         }

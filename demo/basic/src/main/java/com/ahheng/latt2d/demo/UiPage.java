@@ -49,6 +49,10 @@ public abstract class UiPage extends ContextThemeWrapper {
         protected void onExit() {
         }
 
+        // 入栈时回调(每次进入都触发,内容已就位;与 onExit 成对,进出状态在这对钩子里处理)
+        protected void onEnter() {
+        }
+
         // 内容整体重建后换引用(实例复用，视图可替换)
         public final void setContentView(View view) {
             contentView = view;
@@ -150,27 +154,28 @@ public abstract class UiPage extends ContextThemeWrapper {
     }
 
     // 进入子页(标题随界面换，返回键/Toolbar 出栈回上一层)
-    protected void enterSubscreen(SubUiPage screen) {
+    protected void enterSubUiPage(SubUiPage screen) {
         if (screens.isEmpty()) {
             baseTitle = activity.getTitle();
         }
         screens.push(screen);
         activity.setContent(screen.requireContentView());
         activity.setTitle(screen.getTitle());
+        screen.onEnter(); // 入栈钩子(内容已就位)
     }
 
     // 关闭当前子页(等价按返回)
-    protected void exitSubscreen() {
+    protected void exitSubUiPage() {
         popScreen();
     }
 
     // 是否停在某个子页上
-    protected boolean inSubscreen() {
+    protected boolean inSubUiPage() {
         return !screens.isEmpty();
     }
 
     // 当前子页内容重建后回显(配合子页 setContentView 换引用)
-    protected void refreshSubscreen() {
+    protected void refreshSubUiPage() {
         if (!screens.isEmpty()) {
             activity.setContent(screens.peek().requireContentView());
         }
@@ -187,6 +192,7 @@ public abstract class UiPage extends ContextThemeWrapper {
         } else {
             activity.setContent(below.requireContentView());
             activity.setTitle(below.getTitle());
+            below.onEnter(); // 回到下一层子页也算进入
         }
     }
 

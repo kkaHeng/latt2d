@@ -14,6 +14,7 @@ import java.util.Map;
 
 // Int32 棋盘存储:32×32 区块切分,活跃块驻内存(LRU),冷块落盘(每块一个文件),防大范围对局内存溢出
 // 区块对象走对象池复用;视口外的块不驻留缓存,读写走临时块(改完立刻落盘)
+// 对局状态(谁走/是否结束/手数/末手)与块无关:meta 文件持久,构造读回,setMeta 标脏,flush 落盘
 // 序列化用自定义二进制(区块头 + 载荷长度前缀 + 逐格一字节,行主序),不用 Java 自带序列化
 public class GomokuStore {
 
@@ -23,6 +24,7 @@ public class GomokuStore {
     private static final int VERSION = 1;
 
     private final File dir; // 区块文件目录
+    private final File metaFile; // 对局状态文件
 
     // 区块:32×32 逐格颜色
     private static final class Chunk {
@@ -54,11 +56,42 @@ public class GomokuStore {
     private long viewportCyStart;
     private long viewportCyEnd;
 
+    // 对局状态(重开续局/观察用):{当前手, 结束, 手数, 有末手, 末手列, 末手行}
+    private int metaPlayer;
+    private boolean metaOver;
+    private int metaMoves;
+    private boolean metaHasLast;
+    private int metaLastCol;
+    private int metaLastRow;
+    private boolean metaDirty;
+
     public GomokuStore(File dir) {
         this.dir = dir;
+        this.metaFile = new File(dir, "meta.bin");
         if (!dir.exists() && !dir.mkdirs()) {
             throw new IllegalStateException("无法创建棋盘区块目录: " + dir);
         }
+        loadMeta();
+    }
+
+    // 写入对局状态(标脏,flush 落盘)
+    public void setMeta(int player, boolean over, int moves, boolean hasLast, int lastCol, int lastRow) {
+        metaPlayer = player;
+        metaOver = over;
+        metaMoves = moves;
+        metaHasLast = hasLast;
+        metaLastCol = lastCol;
+        metaLastRow = lastRow;
+        metaDirty = true;
+    }
+
+    // 读回对局状态(没有存档返回 null;棋盘内容本身在区块里,页面回填这些字段即可续局)
+    public int[] readMeta() {
+        if (!metaFile.exists()) {
+            return null;
+        }
+        return new int[]{metaPlayer, metaOver ? 1 : 0, metaMoves,
+            metaHasLast ? 1 : 0, metaLastCol, metaLastRow};
     }
 
     // 同步视口(由页面在重绘时回传布局模型)
@@ -92,23 +125,71 @@ public class GomokuStore {
         }
     }
 
-    // 清空(内存 + 全部区块文件)
+    // 清空(内存 + 全部区块文件 + 对局状态)
     public void clear() {
         loaded.clear();
+        metaPlayer = 0;
+        metaOver = false;
+        metaMoves = 0;
+        metaHasLast = false;
+        metaLastCol = 0;
+        metaLastRow = 0;
+        metaDirty = false;
         var files = dir.listFiles();
         if (files != null) {
             for (var file : files) {
-                file.delete();
+                file.delete(); // 存档一并删掉,盘上与内存归零
             }
         }
     }
 
-    // 脏块全部落盘(页面切后台/销毁时调用)
+    // 脏块与对局状态全部落盘(页面切后台/销毁/退子页时调用);meta 最后写,不会领先于区块
     public void flush() {
         for (var entry : loaded.entrySet()) {
             if (entry.getValue().dirty) {
                 writeChunk(entry.getKey(), entry.getValue());
             }
+        }
+        if (metaDirty) {
+            saveMeta();
+        }
+    }
+
+    // 读回对局状态:魔数校验,逐字段读,读不全当没有
+    private void loadMeta() {
+        if (!metaFile.exists()) {
+            return; // 没有存档,从零开始
+        }
+        try (var in = new DataInputStream(new BufferedInputStream(new FileInputStream(metaFile)))) {
+            if (in.readInt() != MAGIC) {
+                return; // 不认识的文件,当没有
+            }
+            in.readInt(); // 版本:只读不校验
+            metaPlayer = in.readInt();
+            metaOver = in.read() == 1;
+            metaMoves = in.readInt();
+            metaHasLast = in.read() == 1;
+            metaLastCol = in.readInt();
+            metaLastRow = in.readInt();
+        } catch (IOException e) {
+            // 读不出来当没有,不中断对局
+        }
+    }
+
+    // 写盘对局状态
+    private void saveMeta() {
+        try (var out = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(metaFile)))) {
+            out.writeInt(MAGIC);
+            out.writeInt(VERSION);
+            out.writeInt(metaPlayer);
+            out.write(metaOver ? 1 : 0);
+            out.writeInt(metaMoves);
+            out.write(metaHasLast ? 1 : 0);
+            out.writeInt(metaLastCol);
+            out.writeInt(metaLastRow);
+            metaDirty = false;
+        } catch (IOException e) {
+            // 写失败留着下次 flush 再试
         }
     }
 
