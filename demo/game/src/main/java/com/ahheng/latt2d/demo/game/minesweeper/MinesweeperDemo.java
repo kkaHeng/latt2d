@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -23,11 +24,16 @@ import com.ahheng.latt2d.demo.menu.impl.TravellerMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.ahheng.latt2d.demo.util.android.ShotSaver;
+import com.ahheng.latt2d.demo.settings.SettingsPage;
 import com.ahheng.latt2d.render.AndroidViewRenderer;
 import com.ahheng.latt2d.render.canvas.LattView;
 import com.google.android.material.chip.Chip;
 
+import org.json.JSONObject;
+
 import java.io.File;
+import java.io.FileReader;
+import java.io.FileWriter;
 import java.util.ArrayDeque;
 import java.util.Random;
 
@@ -36,7 +42,8 @@ import java.util.Random;
 // 有限盘首点后布雷(首点仅避开雷),开完安全格即胜;展开盘只能死不能赢,探索格数当积分
 // 展开盘对局随存档持久:中途退出重开可续可观察(结束局只读);新局只在开始(无档)与菜单重新开始(删档)产生
 // 终局亮雷走全局结束态判定:gameOver 时盖格里的雷直接画出来,不逐格写状态
-// AI 对接预留:revealAt()/flagAt()/chordAt() 三个动作 + stateAt() 状态查询,托管直接调
+// AI 托管(仅有限盘):MineAi 求解后一步翻一格或批量插旗/拔旗,托管时置灰底部开关并忽略点击
+// 求解器只看已翻数字与总雷数,不偷看雷区;旗也不当真,可能被求解器拔掉或补插
 public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
 
 
@@ -115,6 +122,19 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     private int cellSize; // 格子像素
     private int boardPad; // 棋盘内边距(容纳一圈描边)
 
+    // AI 托管(仅有限盘)
+    private final BaseMenuItem aiMenuItem = new BaseMenuItem("AI 托管", true, null);
+    private static final long AI_STEP_MS = 180; // 基础节拍(未选额外最小思考时间时)
+    private static final String[] AI_THINK_NAMES = {"禁用", "0.5 秒", "1 秒", "2 秒", "3 秒"};
+    private static final long[] AI_THINK_MILLIS = {0L, 500L, 1000L, 2000L, 3000L};
+    private static final int AI_THINK_DEFAULT = 0; // 默认禁用(保持基础节拍)
+    private int aiThinkIndex = AI_THINK_DEFAULT; // AI 最小思考时间档位
+    private MineAi.Move pendingAiMove; // 求解已完成、等最小思考计时到点的动作
+    private SettingsPage settingsPage; // 设置页(RecyclerView 基础设施)
+    private boolean aiOn;
+    private boolean pageVisible; // 页面是否可见(onResume/onPause 维护)
+    private boolean keepScreenOn; // 窗口当前是否已加常亮标志
+
     private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板
     private final ShotSaver shotSaver = new ShotSaver(this); // 截图
     // 快速旅行:只认 Int32 大盘,有限模式 getRenderer 返回 null 整体不生效
@@ -148,6 +168,19 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     // 素材:每种外观一张
     private final Picture[] pictures = new Picture[14];
 
+    // 设置子页(AI 最小思考时间等)
+    private final UiPage.SubUiPage settingsScreen = new UiPage.SubUiPage() {
+        @Override
+        protected View onCreateContentView() {
+            return settingsPage.build();
+        }
+
+        @Override
+        public CharSequence getTitle() {
+            return "设置";
+        }
+    };
+
     // 对局子页:返回键/Toolbar 关闭;进出状态在 onEnter/onExit 处理
     private final UiPage.SubUiPage gameScreen = new UiPage.SubUiPage() {
         @Override
@@ -163,11 +196,15 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         @Override
         protected void onEnter() {
             applyPendingConfig(); // 进对局页:施加档位,续档或开新局
+            kickAi(); // 托管状态跨进对局页延续
+            syncKeepScreenOn();
         }
 
         @Override
         protected void onExit() {
+            stopAiTimers(); // 退对局页停托管
             suspendSave(); // 退对局页:计时定格进档,脏数据落盘
+            syncKeepScreenOn();
         }
     };
 
@@ -177,6 +214,12 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         setTitle("扫雷");
         registerMenus();
         boardPad = dp2px(1.5f); // 与边框描边同宽
+        loadSettings();
+        settingsPage = new SettingsPage(this)
+            .title("设置")
+            .reset(this::resetSettings)
+            .choice("AI 最小思考时间", AI_THINK_NAMES, () -> aiThinkIndex,
+                v -> { aiThinkIndex = v; saveSettings(); });
         homePage = buildHomePage();
         shotSaver.register(); // 截图权限回调(挂载后注册)
         setContentView(homePage); // 主页是本体,对局进子页栈
@@ -185,6 +228,8 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     // 注册菜单
     private void registerMenus() {
         addMenuItem(new BaseMenuItem("重新开始", false, this::restartMatch));
+        addMenuItem(aiMenuItem);
+        aiMenuItem.setAction(() -> setAi(aiMenuItem.isChecked()));
         addMenuItem(travellerMenuItem);
         addMenuItem(new BaseMenuItem("保存截图", false, this::saveScreenshot));
         addMenuItem(debugMenuItem);
@@ -233,6 +278,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             return;
         }
         pendingConfig = null;
+        stopAiTimers(); // 换档/重开先停旧节拍
         flagMode = false;
         if (flagChip != null) {
             flagChip.setChecked(false); // 进对局默认翻格,不沿用上次的插旗状态
@@ -241,6 +287,11 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         rows = config.getInt("rows", 9);
         mineTotal = config.getInt("mines", 10);
         applyPreset(config.has("int32"));
+        if (int32Mode && aiOn) {
+            aiOn = false; // 展开盘不支持 AI,进档静默收掉托管
+            aiMenuItem.setChecked(false, false);
+        }
+        applyFlagChipEnabled();
         if (int32Mode && store != null && store.hasSave()) {
             resumeGame(); // 有存档:续上,重开可观察
         } else {
@@ -249,6 +300,8 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (lattView != null) {
             lattView.seek(int32Mode ? 0 : 1, int32Mode ? 0 : 1); // 窗口归位
         }
+        kickAi();
+        syncKeepScreenOn();
     }
 
     // 应用档位(展开盘/有限盘):模式变化即换存储;存档留在盘上,回到本模式还能续
@@ -276,7 +329,156 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     // 菜单重开:删档开新局(能存档的对局只从这里重开)
     private void restartMatch() {
         resetMatch();
+        kickAi(); // 托管中重开,接着由 AI 走
+        syncKeepScreenOn();
         postText("新的一局");
+    }
+
+    // ===== AI 托管 =====
+
+    // AI 托管开关:开着就接管翻格与批量改旗并置灰插旗开关,关了立即收手(只支持有限盘)
+    private void setAi(boolean on) {
+        if (on && int32Mode) {
+            postText("展开 Int32 模式不支持 AI");
+            aiMenuItem.setChecked(false, false);
+            return;
+        }
+        aiOn = on;
+        stopAiTimers();
+        if (on) {
+            flagMode = false;
+            if (flagChip != null) {
+                flagChip.setChecked(false); // 托管接管,插旗模式退出
+            }
+        }
+        applyFlagChipEnabled();
+        if (on) {
+            kickAi();
+        }
+        syncKeepScreenOn();
+    }
+
+    // 插旗开关随托管置灰/恢复
+    private void applyFlagChipEnabled() {
+        if (flagChip != null) {
+            flagChip.setEnabled(!aiOn);
+            flagChip.setAlpha(aiOn ? 0.35f : 1f);
+        }
+    }
+
+    // 启动/续上 AI 思考:条件不满足就停
+    private void kickAi() {
+        stopAiTimers();
+        if (aiOn && pageVisible && inSubUiPage() && !int32Mode && !gameOver && lattView != null) {
+            ui.post(aiTick); // 立即开始下一次思考(计时同步开始)
+        }
+    }
+
+    // 停掉思考/待生效动作(退页/切后台/关闭托管/终局共用)
+    private void stopAiTimers() {
+        ui.removeCallbacks(aiTick);
+        ui.removeCallbacks(aiApply);
+        pendingAiMove = null;
+    }
+
+    // 思考:求解与最小思考计时并行;提前算完要等计时结束,算得慢则顺延到算完即生效
+    private final Runnable aiTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!aiOn || !pageVisible || int32Mode || gameOver || !inSubUiPage()
+                || lattView == null || cells == null) {
+                return;
+            }
+            long thinkStart = System.nanoTime();
+            var move = MineAi.choose(cols, rows, mineTotal, cells);
+            if (move == null) {
+                return;
+            }
+            long elapsed = (System.nanoTime() - thinkStart) / 1_000_000L;
+            long remaining = aiThinkMillis() - elapsed;
+            if (remaining > 0) {
+                pendingAiMove = move;
+                ui.postDelayed(aiApply, remaining); // 思考提前完成,也等到计时结束
+                return;
+            }
+            applyAiMove(move); // 思考超时:结算后立即开始下一次思考
+            if (!gameOver) {
+                ui.post(this);
+            }
+        }
+    };
+
+    // 最小思考时间到点:落子;结算后立即开始下一次思考(计时同步开始)
+    private final Runnable aiApply = new Runnable() {
+        @Override
+        public void run() {
+            if (!aiOn || !pageVisible || int32Mode || gameOver || !inSubUiPage() || lattView == null) {
+                pendingAiMove = null;
+                return;
+            }
+            var move = pendingAiMove;
+            pendingAiMove = null;
+            if (move == null) {
+                return;
+            }
+            applyAiMove(move);
+            if (!gameOver) {
+                ui.post(aiTick);
+            }
+        }
+    };
+
+    // 最小思考时间:与求解并行计;禁用时用基础节拍兜底
+    private long aiThinkMillis() {
+        int index = Math.max(0, Math.min(AI_THINK_MILLIS.length - 1, aiThinkIndex));
+        long think = AI_THINK_MILLIS[index];
+        return think > 0 ? think : AI_STEP_MS;
+    }
+
+    // 执行一步 AI 动作:翻一格或批量改旗
+    private void applyAiMove(MineAi.Move move) {
+        if (move.action == MineAi.FLAG) {
+            if (move.flagCells == null) {
+                return;
+            }
+            for (int cell : move.flagCells) {
+                int x = cell % cols + 1;
+                int y = cell / cols + 1;
+                int st = stateAt(x, y);
+                if (MineStore.revealed(st)) {
+                    continue;
+                }
+                stateSet(x, y, MineStore.flagged(st)
+                    ? st & ~MineStore.BIT_FLAGGED : st | MineStore.BIT_FLAGGED);
+            }
+            updateAll();
+            updateHud();
+            return;
+        }
+        int x = move.col;
+        int y = move.row;
+        if (MineStore.flagged(stateAt(x, y))) {
+            flagAt(x, y); // 目标插着旗(可能是玩家插的),先拔再翻
+        }
+        revealAt(x, y);
+    }
+
+    // 同步屏幕常亮:只有"AI 托管且对局进行中"才亮
+    private void syncKeepScreenOn() {
+        var activity = getActivity();
+        if (activity == null) {
+            return;
+        }
+        var wanted = pageVisible && aiOn && !gameOver && inSubUiPage() && !int32Mode;
+        if (wanted == keepScreenOn) {
+            return;
+        }
+        if (wanted) {
+            activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+        keepScreenOn = wanted;
     }
 
     // 新局:直接删档,数据与 UI 全部归零
@@ -327,7 +529,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         postText(gameOver ? "上局已结束,仅供观察,菜单可重新开始" : "已续上上次的对局");
     }
 
-    // ===== 动作入口(玩法操作与将来的 AI 托管都走这三个) =====
+    // ===== 动作入口(玩家操作与 AI 托管共用) =====
 
     // 点一格:已翻开的数字格尝试和弦,未翻开的开格
     private void revealAt(int x, int y) {
@@ -444,6 +646,8 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     private void die(int x, int y) {
         gameOver = true;
         stopTimer();
+        stopAiTimers(); // 终局停托管
+        syncKeepScreenOn();
         if (int32Mode) {
             store.set(x, y, MineStore.pack(true, false, 0) | MineStore.BIT_BOOM);
             store.setGameOver(true); // 结束标记进档,重开只读观察
@@ -472,6 +676,8 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
         gameOver = true;
         stopTimer();
+        stopAiTimers(); // 终局停托管
+        syncKeepScreenOn();
         for (int r = 1; r <= rows; r++) {
             for (int c = 1; c <= cols; c++) {
                 if (mines[r - 1][c - 1] && !MineStore.flagged(stateAt(c, r))) {
@@ -480,7 +686,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             }
         }
         updateAll();
-        postText("扫雷成功 · 用时 " + elapsedSeconds() + " 秒");
+        postText("扫雷成功 · 用时 " + formatStamp(elapsedMillis()));
     }
 
     // ===== 棋盘数据 =====
@@ -632,10 +838,6 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         return timerRunning ? System.currentTimeMillis() - startAt : elapsedMs;
     }
 
-    private int elapsedSeconds() {
-        return Math.min((int) (elapsedMillis() / 1000), 999);
-    }
-
     // 时间戳:满 1 分钟才带“分”,满 1 小时才带“时”,满 1 天才带“天”
     private static String formatStamp(long ms) {
         long total = Math.max(0, ms / 1000);
@@ -655,8 +857,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     private void updateTimeText() {
         if (timeText != null) {
-            timeText.setText(int32Mode ? "时间 " + formatStamp(elapsedMillis())
-                : "时间 " + elapsedSeconds());
+            timeText.setText("时间 " + formatStamp(elapsedMillis()));
         }
     }
 
@@ -673,23 +874,77 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         updateTimeText();
     }
 
+    // 设置文件(app 私有目录)
+    private File settingsFile() {
+        return new File(myContext().getFilesDir(), "minesweeper_settings.json");
+    }
+
+    // 保存设置(json)
+    private void saveSettings() {
+        var root = new JSONObject();
+        try {
+            root.put("aiThink", aiThinkIndex);
+            try (var out = new FileWriter(settingsFile())) {
+                out.write(root.toString());
+            }
+        } catch (Exception e) {
+            // 设置保存失败不影响游戏
+        }
+    }
+
+    // 读取设置(文件不存在或损坏时保持当前值)
+    private void loadSettings() {
+        var file = settingsFile();
+        if (!file.exists()) {
+            return;
+        }
+        try (var reader = new FileReader(file)) {
+            var buffer = new StringBuilder();
+            char[] buf = new char[512];
+            int n;
+            while ((n = reader.read(buf)) > 0) {
+                buffer.append(buf, 0, n);
+            }
+            var root = new JSONObject(buffer.toString());
+            aiThinkIndex = Math.max(0, Math.min(AI_THINK_MILLIS.length - 1,
+                root.optInt("aiThink", aiThinkIndex)));
+        } catch (Exception e) {
+            // 设置读取失败保持默认
+        }
+    }
+
+    // 恢复默认设置(页面刷新回显由设置页负责)
+    private void resetSettings() {
+        aiThinkIndex = AI_THINK_DEFAULT;
+        saveSettings();
+    }
+
     // ===== 生命周期 =====
 
     @Override
     protected void onResume() {
         super.onResume();
+        pageVisible = true;
         wakeTimer(); // 回前台,活局续表
+        kickAi(); // 回前台续上托管
+        syncKeepScreenOn();
     }
 
     @Override
     protected void onPause() {
+        pageVisible = false;
+        stopAiTimers(); // 后台停托管
         suspendSave(); // 后台:计时定格进档,落盘
+        syncKeepScreenOn(); // 离开页面立刻熄常亮
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
+        pageVisible = false;
         ui.removeCallbacks(tick);
+        stopAiTimers();
+        syncKeepScreenOn(); // 销毁解除常亮
         if (store != null) {
             store.flush(); // 存档保留,重开可续可观察(结束局只读)
             store = null;
@@ -733,6 +988,11 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
                     btn.onClick(v -> startGame(preset));
                 }), -2, -2);
             }
+            home.add(Button(com.google.android.material.button.MaterialButton.class, null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle, btn -> {
+                btn.text("设置");
+                btn.onClick(v -> enterSubUiPage(settingsScreen));
+            }), -2, -2);
         }).get();
     }
 
@@ -781,6 +1041,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
                     chip.setChecked(flagMode);
                     chip.setOnCheckedChangeListener((c, checked) -> flagMode = checked);
                     flagChip = chip;
+                    applyFlagChipEnabled(); // 托管中进对局,开关出生就是灰的
                     foot.view(chip, -2, -2);
                 }), -1, -2);
             }).get(), -1, -1);
@@ -833,6 +1094,9 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         params.gravity = Gravity.CENTER;
         lattView.setLayoutParams(params);
         lattView.post(() -> {
+            if (lattView == null) {
+                return; // 页面已销毁,回调作废
+            }
             if (int32Mode) {
                 cellSize = dp2px(40); // 展开盘格子定宽,靠拖动看世界
             } else {
@@ -912,7 +1176,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         var paint = new Paint();
         paint.setColor(COVERED_COLOR);
         canvas.drawRect(0, 0, cellSize, cellSize, paint);
-        float bevel = Math.max(1f, dp2px(1.5f));
+        float bevel = Math.max(1f, cellSize * 0.04f);
         paint.setColor(COVERED_LIGHT);
         canvas.drawRect(0, 0, cellSize, bevel, paint);
         canvas.drawRect(0, 0, bevel, cellSize, paint);
@@ -927,9 +1191,10 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         paint.setColor(OPEN_COLOR);
         canvas.drawRect(0, 0, cellSize, cellSize, paint);
         paint.setColor(OPEN_LINE);
-        paint.setStrokeWidth(1f);
-        canvas.drawLine(0, cellSize - 0.5f, cellSize, cellSize - 0.5f, paint);
-        canvas.drawLine(cellSize - 0.5f, 0, cellSize - 0.5f, cellSize, paint);
+        float line = Math.max(1f, cellSize * 0.02f);
+        paint.setStrokeWidth(line);
+        canvas.drawLine(0, cellSize - line / 2f, cellSize, cellSize - line / 2f, paint);
+        canvas.drawLine(cellSize - line / 2f, 0, cellSize - line / 2f, cellSize, paint);
         if (number > 0) {
             paint.setAntiAlias(true);
             paint.setColor(NUM_COLORS[number - 1]);
@@ -946,7 +1211,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         drawCovered(canvas);
         var paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         paint.setColor(POLE_COLOR);
-        paint.setStrokeWidth(Math.max(1.5f, dp2px(1.2f)));
+        paint.setStrokeWidth(Math.max(1f, cellSize * 0.035f));
         float px = cellSize * 0.38f;
         canvas.drawLine(px, cellSize * 0.22f, px, cellSize * 0.78f, paint);
         paint.setColor(FLAG_COLOR);
@@ -963,7 +1228,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         drawFlag(canvas);
         var paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         paint.setColor(BOOM_COLOR);
-        paint.setStrokeWidth(Math.max(2f, dp2px(2.5f)));
+        paint.setStrokeWidth(Math.max(1f, cellSize * 0.06f));
         float a = cellSize * 0.18f;
         float b = cellSize * 0.82f;
         canvas.drawLine(a, a, b, b, paint);
@@ -978,7 +1243,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         float cx = cellSize / 2f;
         float cy = cellSize / 2f;
         paint.setColor(MINE_COLOR);
-        paint.setStrokeWidth(Math.max(1.5f, dp2px(1.2f)));
+        paint.setStrokeWidth(Math.max(1f, cellSize * 0.035f));
         for (int i = 0; i < 8; i++) {
             double ang = Math.PI / 4 * i;
             canvas.drawLine(cx, cy,
@@ -1022,6 +1287,9 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
 
         @Override
         public void onClick() {
+            if (aiOn) {
+                return; // 托管中忽略玩家操作
+            }
             if (flagMode) {
                 flagAt(getCol(), getRow());
                 return;
@@ -1031,6 +1299,9 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
 
         @Override
         public void onLongClick() {
+            if (aiOn) {
+                return; // 托管中忽略玩家操作
+            }
             flagAt(getCol(), getRow());
         }
 

@@ -6,6 +6,7 @@ material = "1.13.0"
 hdsl = "26.11.2"
 blurview = "version-4.0.0"
 univocity-parsers = "2.9.1"
+recyclerview = "1.1.0"
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
@@ -16,6 +17,7 @@ androidx-core = { group = "androidx.core", name = "core", version.ref = "core" }
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
 material = { group = "com.google.android.material", name = "material", version.ref = "material" }
 viewpager = { group = "androidx.viewpager", name = "viewpager", version = "1.0.0" }
+recyclerview = { group = "androidx.recyclerview", name = "recyclerview", version.ref = "recyclerview" }
 hdsl = { group = "com.github.kkaHeng", name = "hdsl", version.ref = "hdsl" }
 blurview = { group = "com.github.Dimezis", name = "BlurView", version.ref = "blurview" }
 univocity-parsers = { group = "com.univocity", name = "univocity-parsers", version.ref = "univocity-parsers" }

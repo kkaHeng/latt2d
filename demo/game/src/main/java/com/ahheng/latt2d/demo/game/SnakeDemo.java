@@ -27,11 +27,9 @@ import com.ahheng.latt2d.demo.util.android.ShotSaver;
 import com.ahheng.latt2d.demo.game.drawable.BoardBorderDrawable;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
+import com.ahheng.latt2d.demo.settings.SettingsPage;
 import com.ahheng.latt2d.render.canvas.LattView;
 import com.ahheng.latt2d.service.LayoutEngine;
-import com.google.android.material.chip.Chip;
-import com.google.android.material.chip.ChipGroup;
-import com.google.android.material.slider.Slider;
 
 import org.json.JSONObject;
 
@@ -96,7 +94,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 子页:实例复用，内容首次进入时创建；游戏子页出栈时收尾对局
     private final UiPage.SubUiPage settingsScreen = new UiPage.SubUiPage() {
-        @Override protected View onCreateContentView() { return buildSettingsPage(); }
+        @Override protected View onCreateContentView() { return settingsPage.build(); }
         @Override public CharSequence getTitle() { return "设置"; }
     };
     private final UiPage.SubUiPage gameScreen = new UiPage.SubUiPage() {
@@ -118,6 +116,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
     private int settingFood = DEFAULT_FOOD; // 场上常驻苹果数
     private boolean settingWallDeath = true; // 撞墙是否死亡(关闭则穿墙)
     private int settingTouch = TOUCH_HOLD; // 操控方式
+    private SettingsPage settingsPage; // 设置页(RecyclerView 基础设施)
 
     private float swipeX; // 划动起点
     private float swipeY;
@@ -204,6 +203,19 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         setTitle("贪吃蛇");
         boardPad = dp2px(1.5f); // 与边框描边同宽
         loadSettings();
+        settingsPage = new SettingsPage(this)
+            .title("设置")
+            .reset(this::resetSettings)
+            .slider("初始速度间隔", 100, 500, "毫秒", () -> settingSpeed,
+                v -> { settingSpeed = v; saveSettings(); })
+            .slider("难度(每果提速)", 0, 30, "毫秒", () -> settingStep,
+                v -> { settingStep = v; saveSettings(); })
+            .slider("场上苹果数", 1, 10, "个", () -> settingFood,
+                v -> { settingFood = v; saveSettings(); })
+            .toggle("撞墙死亡(关闭则穿墙)", () -> settingWallDeath,
+                v -> { settingWallDeath = v; saveSettings(); })
+            .choice("操控方式", new String[]{"按住", "划动"}, () -> settingTouch,
+                v -> { settingTouch = v; saveSettings(); applyTouchMode(); });
         arrowBitmap = makeArrowBitmap();
         shotSaver.register(); // 截图权限回调(挂载后注册)
         homePage = buildHomePage();
@@ -226,6 +238,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         pageVisible = false;
         timer.removeCallbacks(tick);
         timer.removeCallbacks(countdown);
+        hideBubble(); // 气泡的帧回调/收起定时器一并停,后台不逐帧空转
         syncKeepScreenOn(); // 离开页面立刻关掉常亮
         super.onPause();
     }
@@ -295,7 +308,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
     }
 
-    // 恢复默认设置并重建设置页(滑条/开关回显默认)
+    // 恢复默认设置(页面刷新回显由设置页负责)
     private void resetSettings() {
         settingSpeed = DEFAULT_SPEED;
         settingStep = DEFAULT_STEP;
@@ -303,32 +316,7 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         settingWallDeath = true;
         settingTouch = TOUCH_HOLD;
         saveSettings();
-        settingsScreen.setContentView(buildSettingsPage()); // 换掉子页存的旧视图
-        refreshSubUiPage(); // 回显重建后的设置页
-    }
-
-    // 设置页:速度 / 难度 / 苹果数 / 撞墙开关(返回走 Toolbar/系统返回键)
-    private View buildSettingsPage() {
-        return Linear(s -> {
-            s.size(-1, -1);
-            s.vertical();
-            s.paddingDp(20);
-            s.add(Text(t -> {
-                t.text("设置");
-                t.textSize(26);
-                t.textColor(color(M_COLOR_ON_SURFACE));
-            }), -2, -2);
-            s.add(Button(com.google.android.material.button.MaterialButton.class, null,
-                com.google.android.material.R.attr.materialButtonOutlinedStyle, btn -> {
-                btn.text("恢复默认");
-                btn.onClick(v -> resetSettings());
-            }), -1, -2);
-            s.view(buildSlider("初始速度间隔", 100, 500, "毫秒", () -> settingSpeed, v -> { settingSpeed = v; saveSettings(); }), -1, -2);
-            s.view(buildSlider("难度(每果提速)", 0, 30, "毫秒", () -> settingStep, v -> { settingStep = v; saveSettings(); }), -1, -2);
-            s.view(buildSlider("场上苹果数", 1, 10, "个", () -> settingFood, v -> { settingFood = v; saveSettings(); }), -1, -2);
-            s.view(buildSwitch("撞墙死亡(关闭则穿墙)", () -> settingWallDeath, v -> { settingWallDeath = v; saveSettings(); }), -1, -2);
-            s.view(buildChoice("操控方式", new String[]{"按住", "划动"}, settingTouch, v -> { settingTouch = v; saveSettings(); applyTouchMode(); }), -1, -2);
-        }).get();
+        applyTouchMode();
     }
 
     // 设置文件(app 私有目录)
@@ -375,99 +363,6 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         } catch (Exception e) {
             // 设置读取失败保持默认
         }
-    }
-
-    // 设置回调
-    private interface IntCallback {
-        void run(int value);
-    }
-
-    private interface BoolCallback {
-        void run(boolean value);
-    }
-
-    private interface IntSupplier {
-        int get();
-    }
-
-    private interface BoolSupplier {
-        boolean get();
-    }
-
-    // 设置行:名称 + 当前值 + 滑条(M3)
-    private View buildSlider(String label, int min, int max, String unit, IntSupplier getter, IntCallback setter) {
-        var slider = new Slider(myContext());
-        slider.setValueFrom(min);
-        slider.setValueTo(max);
-        slider.setStepSize(1);
-        slider.setValue(getter.get());
-        var labelView = Text(t -> {
-            t.text(label + ": " + getter.get() + " " + unit);
-            t.textSize(15);
-            t.textColor(color(M_COLOR_ON_SURFACE));
-        }).get();
-        return Linear(r -> {
-            r.size(-1, -2);
-            r.vertical();
-            r.paddingDp(4, 10, 4, 2);
-            r.view(labelView, -1, -2);
-            r.view(slider, -1, -2);
-            slider.addOnChangeListener((s, value, fromUser) -> {
-                int v = (int) value;
-                setter.run(v);
-                ((android.widget.TextView) labelView).setText(label + ": " + v + " " + unit);
-            });
-        }).get();
-    }
-
-    // 设置行:名称 + 开关
-    private View buildSwitch(String label, BoolSupplier getter, BoolCallback setter) {
-        var sw = new com.google.android.material.materialswitch.MaterialSwitch(myContext());
-        sw.setChecked(getter.get());
-        sw.setOnCheckedChangeListener((b, checked) -> setter.run(checked));
-        return Linear(r -> {
-            r.size(-1, -2);
-            r.gravity(Gravity.CENTER_VERTICAL);
-            r.paddingDp(4, 10, 4, 10);
-            r.add(Text(t -> {
-                t.text(label);
-                t.textSize(15);
-                t.textColor(color(M_COLOR_ON_SURFACE));
-            }), new android.widget.LinearLayout.LayoutParams(0, -2, 1));
-            r.view(sw, -2, -2);
-        }).get();
-    }
-
-    // 设置行:名称 + 单选 Chip 组
-    private View buildChoice(String label, String[] names, int selected, IntCallback setter) {
-        var group = new ChipGroup(myContext());
-        group.setSingleSelection(true);
-        group.setSelectionRequired(true);
-        for (int i = 0; i < names.length; i++) {
-            var chip = new Chip(myContext());
-            chip.setText(names[i]);
-            chip.setCheckable(true);
-            chip.setCheckedIconVisible(true);
-            final int index = i;
-            chip.setOnCheckedChangeListener((c, checked) -> {
-                if (checked) {
-                    setter.run(index);
-                }
-            });
-            group.addView(chip);
-        }
-        ((Chip) group.getChildAt(selected)).setChecked(true); // 回显当前值
-        return Linear(r -> {
-            r.size(-1, -2);
-            r.vertical();
-            r.paddingDp(4, 10, 4, 2);
-            r.add(Text(t -> {
-                t.text(label);
-                t.textSize(15);
-                t.textColor(color(M_COLOR_ON_SURFACE));
-            }), -2, -2);
-            r.view(group, -2, -2);
-        }).get();
     }
 
     // 清盘重置
@@ -1016,6 +911,9 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         params.gravity = Gravity.CENTER;
         lattView.setLayoutParams(params);
         lattView.post(() -> {
+            if (lattView == null) {
+                return; // 页面已销毁,回调作废
+            }
             // 可用空间先扣掉四边描边带,不然棋盘比可视区宽、框线被格子压住
             int cell = Math.min((lattView.getWidth() - boardPad * 2) / grid,
                     (lattView.getHeight() - boardPad * 2) / grid);

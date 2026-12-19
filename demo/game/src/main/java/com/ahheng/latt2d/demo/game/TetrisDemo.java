@@ -23,6 +23,7 @@ import com.ahheng.latt2d.demo.UiPage;
 import com.ahheng.latt2d.demo.game.drawable.BoardBorderDrawable;
 import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
+import com.ahheng.latt2d.demo.settings.SettingsPage;
 import com.ahheng.latt2d.demo.util.android.ShotSaver;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
@@ -203,12 +204,13 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
     {
         Arrays.fill(settingWeights, WEIGHT_DEFAULT);
     }
+    private SettingsPage settingsPage; // 设置页(RecyclerView 基础设施)
 
     // 设置子页:速度与部件权重
     private final UiPage.SubUiPage settingsScreen = new UiPage.SubUiPage() {
         @Override
         protected View onCreateContentView() {
-            return buildSettingsPage();
+            return settingsPage.build();
         }
 
         @Override
@@ -267,6 +269,17 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
         setTitle("俄罗斯方块");
         boardPad = dp2px(1.5f); // 与边框描边同宽
         loadSettings();
+        settingsPage = new SettingsPage(this)
+            .title("设置")
+            .reset(this::resetSettings)
+            .slider("初始下落间隔", 100, 800, "毫秒", () -> settingSpeed,
+                v -> { settingSpeed = v; saveSettings(); });
+        for (int t = 0; t < 7; t++) {
+            final int type = t;
+            settingsPage.slider(TYPE_NAMES[t] + " 件权重", 0, WEIGHT_MAX, "",
+                () -> settingWeights[type],
+                v -> { settingWeights[type] = v; saveSettings(); });
+        }
         arrowBitmap = makeIconBitmap(ICON_ARROW);
         shotSaver.register(); // 截图权限回调(挂载后注册)
         rotateBitmap = makeIconBitmap(ICON_ROTATE);
@@ -730,7 +743,10 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
         timer.removeCallbacks(tick);
         timer.removeCallbacks(aiDrive);
         timer.removeCallbacks(countdown);
+        hideResumeOverlay();
         repeating = null;
+        keyAction = null;
+        repeatTimer.removeCallbacks(repeatStart);
         repeatTimer.removeCallbacks(repeatTick);
         syncKeepScreenOn();
         if (lattView != null) {
@@ -986,6 +1002,9 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
             lattView.setVerticalScrollEnabled(false);
             // 布局完成后按真实可视空间定格子,再收缩到棋盘宽高(居中生效)
             lattView.post(() -> {
+                if (lattView == null) {
+                    return; // 页面已销毁,回调作废
+                }
                 // 可用空间先扣掉四边描边带,不然棋盘比可视区宽、框线被格子压住
                 int cell = Math.min((lattView.getWidth() - boardPad * 2) / COLS,
                         (lattView.getHeight() - boardPad * 2) / ROWS);
@@ -1045,76 +1064,11 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // ===== 设置 =====
 
-    // 设置回调
-    private interface IntCallback {
-        void run(int value);
-    }
-
-    private interface IntSupplier {
-        int get();
-    }
-
-    // 设置页:速度 + 各部件权重
-    private View buildSettingsPage() {
-        var sheet = Linear(s -> {
-            s.size(-1, -1);
-            s.vertical();
-            s.paddingDp(20);
-            s.add(Text(t -> {
-                t.text("设置");
-                t.textSize(26);
-                t.textColor(color(M_COLOR_ON_SURFACE));
-            }), -2, -2);
-            s.add(Button(com.google.android.material.button.MaterialButton.class, null,
-                com.google.android.material.R.attr.materialButtonOutlinedStyle, btn -> {
-                btn.text("恢复默认");
-                btn.onClick(v -> resetSettings());
-            }), -1, -2);
-            s.view(buildSlider("初始下落间隔", 100, 800, "毫秒", () -> settingSpeed,
-                v -> { settingSpeed = v; saveSettings(); }), -1, -2);
-            for (int t = 0; t < 7; t++) {
-                final int type = t;
-                s.view(buildSlider(TYPE_NAMES[t] + " 件权重", 0, WEIGHT_MAX, "",
-                    () -> settingWeights[type],
-                    v -> { settingWeights[type] = v; saveSettings(); }), -1, -2);
-            }
-        }).get();
-        return sheet;
-    }
-
-    // 恢复默认设置并重建设置页(滑条回显默认)
+    // 恢复默认设置(页面刷新回显由设置页负责)
     private void resetSettings() {
         settingSpeed = BASE_INTERVAL;
         Arrays.fill(settingWeights, WEIGHT_DEFAULT);
         saveSettings();
-        settingsScreen.setContentView(buildSettingsPage()); // 换掉子页存的旧视图
-        refreshSubUiPage(); // 回显重建后的设置页
-    }
-
-    // 设置行:名称 + 当前值 + 滑条(M3)
-    private View buildSlider(String label, int min, int max, String unit, IntSupplier getter, IntCallback setter) {
-        var slider = new com.google.android.material.slider.Slider(myContext());
-        slider.setValueFrom(min);
-        slider.setValueTo(max);
-        slider.setStepSize(1);
-        slider.setValue(getter.get());
-        var labelView = Text(t -> {
-            t.text(label + ": " + getter.get() + " " + unit);
-            t.textSize(15);
-            t.textColor(color(M_COLOR_ON_SURFACE));
-        }).get();
-        return Linear(r -> {
-            r.size(-1, -2);
-            r.vertical();
-            r.paddingDp(4, 10, 4, 2);
-            r.view(labelView, -1, -2);
-            r.view(slider, -1, -2);
-            slider.addOnChangeListener((s, value, fromUser) -> {
-                int v = (int) value;
-                setter.run(v);
-                ((android.widget.TextView) labelView).setText(label + ": " + v + " " + unit);
-            });
-        }).get();
     }
 
     // 设置文件(app 私有目录)

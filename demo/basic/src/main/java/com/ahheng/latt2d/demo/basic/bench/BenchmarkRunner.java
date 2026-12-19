@@ -139,6 +139,7 @@ public final class BenchmarkRunner {
         var wall = 0;
         var start = System.nanoTime();
         for (var i = 0; i < iterations; i++) {
+            if (Thread.currentThread().isInterrupted()) break; // 页面销毁时被打断,尽快收工
             var step = SCROLL_STEPS[rnd.nextInt(SCROLL_STEPS.length)];
             var sign = rnd.nextBoolean() ? 1 : -1;
             var t0 = System.nanoTime();
@@ -163,6 +164,7 @@ public final class BenchmarkRunner {
         var wall = 0;
         var start = System.nanoTime();
         for (var i = 0; i < iterations; i++) {
+            if (Thread.currentThread().isInterrupted()) break; // 页面销毁时被打断,尽快收工
             var col = RandomUtils.nextInt(rnd, env.leftBound(), env.rightBound());
             var row = RandomUtils.nextInt(rnd, env.topBound(), env.bottomBound());
             var t0 = System.nanoTime();

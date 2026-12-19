@@ -148,6 +148,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
     private LattLayout lattLayout; // 网格布局
     private MaterialButtonToggleGroup formatGroup; // 格式开关
     private BottomSheetDialog editorDialog; // 当前编辑面板
+    private PopupMenu popupMenu; // 当前弹出的菜单(页面销毁时兜底关掉)
     private InputMethodManager imm; // 输入法管理器
 
     // 文件通道
@@ -245,6 +246,20 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
         group.check(ID_CSV);
     }
 
+    // 弹出并记住当前菜单,销毁时兜底关掉
+    private void showPopup(PopupMenu menu) {
+        if (popupMenu != null) {
+            popupMenu.dismiss();
+        }
+        popupMenu = menu;
+        menu.setOnDismissListener(m -> {
+            if (popupMenu == m) {
+                popupMenu = null;
+            }
+        });
+        menu.show();
+    }
+
     // 加载菜单
     private void showLoadMenu(View anchor) {
         var menu = new PopupMenu(this, anchor, 0, X_POPUP_MENU_STYLE, 0);
@@ -258,7 +273,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
             }
             return true;
         });
-        menu.show();
+        showPopup(menu);
     }
 
     // 保存菜单
@@ -274,7 +289,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
             }
             return true;
         });
-        menu.show();
+        showPopup(menu);
     }
 
     // 长按操作菜单
@@ -314,7 +329,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
             }
             return true;
         });
-        menu.show();
+        showPopup(menu);
     }
 
     // 移动列(与目标列交换内容)
@@ -411,6 +426,10 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
         if (editorDialog != null) {
             editorDialog.dismiss();
             editorDialog = null;
+        }
+        if (popupMenu != null) {
+            popupMenu.dismiss();
+            popupMenu = null;
         }
         if (lattLayout != null) {
             lattLayout.setAdapter(null);

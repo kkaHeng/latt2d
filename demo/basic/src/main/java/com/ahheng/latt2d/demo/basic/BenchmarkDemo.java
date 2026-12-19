@@ -71,6 +71,11 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
     private TextView logView; // 日志输出
     private final SpannableStringBuilder logBuffer = new SpannableStringBuilder(); // 日志缓冲(带样式)
     private TextInputEditText countEditor; // 迭代次数
+    private BottomSheetDialog runningDialog; // 运行中的测试面板(页面销毁时兜底关掉)
+    private PopupMenu travelMenu; // 挂着的快速旅行菜单
+    private volatile boolean destroyed; // 页面已销毁:后台线程收工后不再碰界面
+    private Thread benchThread; // 当前基准线程(销毁时打断)
+    private Thread initThread; // 当前初始化线程(销毁时打断)
 
     // 日志配色
     private int colorTitle; // 标题
@@ -96,6 +101,29 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
             buildControlArea(page);
         }).get());
         initEnvironment();
+    }
+
+    @Override
+    protected void onDestroy() {
+        destroyed = true; // 后台线程收工后不再回写界面
+        if (runningDialog != null) {
+            runningDialog.dismiss();
+            runningDialog = null;
+        }
+        if (travelMenu != null) {
+            travelMenu.dismiss();
+            travelMenu = null;
+        }
+        if (benchThread != null) {
+            benchThread.interrupt(); // 打断正在跑的枚举循环
+        }
+        if (initThread != null) {
+            initThread.interrupt();
+        }
+        benchThread = null;
+        initThread = null;
+        logView = null;
+        super.onDestroy();
     }
 
     // ===== 界面 =====
@@ -255,6 +283,15 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
             travel(item.getItemId());
             return true;
         });
+        if (travelMenu != null) {
+            travelMenu.dismiss();
+        }
+        travelMenu = menu;
+        menu.setOnDismissListener(m -> {
+            if (travelMenu == m) {
+                travelMenu = null;
+            }
+        });
         menu.show();
     }
 
@@ -308,6 +345,9 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 统一入口:先清空日志,子线程跑引擎,前台转圈
     private void runTest(String title, TestTask task) {
+        if (destroyed || runningDialog != null) {
+            return; // 已销毁/已有测试在跑,不重复开线程
+        }
         clearLog();
         var dialog = new BottomSheetDialog(this,
             com.ahheng.latt2d.demo.R.style.Theme_App_BottomSheetDialog);
@@ -328,8 +368,9 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
         }).get());
         dialog.setCancelable(false);
         dialog.show();
+        runningDialog = dialog;
         var env = env();
-        new Thread(() -> {
+        var worker = new Thread(() -> {
             var out = new SpannableStringBuilder();
             try {
                 span(out, "===== " + title + " =====\n\n", colorTitle, true);
@@ -341,17 +382,28 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
                 span(out, "测试异常: " + e + "\n", colorText, false);
             }
             var result = new SpannableStringBuilder(out);
+            if (destroyed) {
+                return; // 页面已关,不往主线程投递了
+            }
             runOnUI(() -> {
+                if (destroyed) {
+                    return; // 页面已关,结果作废(对话框已在 onDestroy 收掉)
+                }
                 dialog.dismiss();
+                if (runningDialog == dialog) {
+                    runningDialog = null;
+                }
                 appendLog(result);
             });
-        }, "latt-bench").start();
+        }, "latt-bench");
+        benchThread = worker;
+        worker.start();
     }
 
     // 初始状态:环境 + 一次 sync(0,0) + 布局模型
     private void initEnvironment() {
         var env = env();
-        new Thread(() -> {
+        var worker = new Thread(() -> {
             var out = new SpannableStringBuilder();
             try {
                 var engine = new BenchmarkRunner(env).createEngine();
@@ -362,8 +414,17 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
                 span(out, "初始化异常: " + e + "\n", colorText, false);
             }
             var result = new SpannableStringBuilder(out);
-            runOnUI(() -> appendLog(result));
-        }, "latt-init").start();
+            if (destroyed) {
+                return;
+            }
+            runOnUI(() -> {
+                if (!destroyed) {
+                    appendLog(result);
+                }
+            });
+        }, "latt-init");
+        initThread = worker;
+        worker.start();
     }
 
     // 当前测试环境

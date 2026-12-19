@@ -111,18 +111,21 @@ public class AiMatchController<S, A> {
         generation++;
         thinking.set(false);
         cancel(tick);
-        if (running && !disposed) post(tick, 0);
+        if (running && !disposed && !paused) post(tick, 0);
     }
 
-    // 暂停(页面不可见)
+    // 暂停(页面不可见):轮询一起停,别在后台空转
     public void pause() {
         paused = true;
+        cancel(tick);
     }
 
-    // 恢复(页面可见)
+    // 恢复(页面可见):重新挂上轮询
     public void resume() {
         if (!running || disposed) return;
         paused = false;
+        cancel(tick);
+        post(tick, 0);
     }
 
     // 销毁(页面关闭时调用)

@@ -27,6 +27,7 @@ public final class AiControlPanel implements HDSL, UiMod, MResMod {
     private LinearLayout optionHost; // 配置项容器
     private Map<String, String> values = new LinkedHashMap<>(); // 选择结果
     private boolean running; // 是否正在对战
+    private BottomSheetDialog dialog; // 当前面板(页面销毁时关掉)
 
     public AiControlPanel(Context context, AiConfigProvider provider) {
         this.context = context;
@@ -104,10 +105,24 @@ public final class AiControlPanel implements HDSL, UiMod, MResMod {
         if (optionHost != null) buildOptions(optionHost, values);
     }
 
+    // 关掉挂着的面板(页面销毁时调用,避免窗口泄漏)
+    public void dismiss() {
+        if (dialog != null) {
+            dialog.dismiss();
+            dialog = null;
+        }
+    }
+
     // 弹出面板
     public void show() {
         var dialog = new BottomSheetDialog(context,
             com.ahheng.latt2d.demo.R.style.Theme_App_BottomSheetDialog);
+        this.dialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (this.dialog == d) {
+                this.dialog = null;
+            }
+        });
         values.clear();
         var options = provider.options();
 

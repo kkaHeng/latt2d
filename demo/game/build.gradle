@@ -21,5 +21,6 @@ dependencies {
     implementation project(":latt2d")
     implementation libs.hdsl
     implementation libs.material
+    implementation libs.recyclerview
     implementation libs.viewpager
 }

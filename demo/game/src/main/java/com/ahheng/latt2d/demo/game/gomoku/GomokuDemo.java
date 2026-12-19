@@ -147,13 +147,18 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         choreographer.postFrameCallback(followCallback);
     }
 
-    // 收掉跟随:清掉目标,已排的帧回调空转一圈自停
+    // 收掉跟随:清掉目标,已排的帧回调也直接摘掉
     private void stopFollow() {
         hasFollowTarget = false;
+        if (followScheduled) {
+            followScheduled = false;
+            choreographer.removeFrameCallback(followCallback);
+        }
     }
 
     // AI 对战
     private AiMatchController<GomokuBoard, GomokuMove> controller;
+    private AiControlPanel aiPanel; // 挂着的 AI 面板(页面销毁时关掉)
     private GameAi<GomokuBoard> aiA; // 黑方 AI(null 表示人类)
     private GameAi<GomokuBoard> aiB; // 白方 AI
     private boolean aiRunning;
@@ -570,6 +575,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
                 lastAiValues = null;
             }
         });
+        aiPanel = panel;
         panel.setRunning(aiRunning);
         panel.show();
     }
@@ -733,6 +739,11 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         syncKeepScreenOn();
         choreographer.removeFrameCallback(followCallback);
         controller.dispose();
+        if (aiPanel != null) {
+            aiPanel.dismiss();
+            aiPanel = null;
+        }
+        ui.removeCallbacksAndMessages(null); // 清掉控制器留在主线程的未决回调
         if (store != null) {
             store.flush(); // 存档保留,重开可续可观察(结束局只读)
             store = null;
@@ -860,6 +871,9 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         params.gravity = Gravity.CENTER;
         lattView.setLayoutParams(params);
         lattView.post(() -> {
+            if (lattView == null) {
+                return; // 页面已销毁,回调作废
+            }
             // 可用空间要扣掉外边距(16dp)与描边带,不然棋盘会比父容器宽、边距被挤出屏幕
             int inset = boardPad * 2 + dp2px(16);
             int cell = Math.min((lattView.getWidth() - inset) / size,

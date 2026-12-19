@@ -184,6 +184,7 @@ public class QuoridorDemo extends UiPage implements HDSL, UiMod, MResMod {
     private GameAi<QuoridorBoard> aiA; // 玩家 A 的 AI
     private GameAi<QuoridorBoard> aiB; // 玩家 B 的 AI
     private AiMatchController<QuoridorBoard, QuoridorMove> controller; // AI 对战控制器
+    private AiControlPanel aiPanel; // 挂着的 AI 面板(页面销毁时关掉)
     private AiMatchMode lastAiMode; // 上次的 AI 配置(重开自动续)
     private Map<String, String> lastAiValues;
     private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
@@ -335,6 +336,10 @@ public class QuoridorDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (controller != null) {
             controller.dispose();
             controller = null;
+        }
+        if (aiPanel != null) {
+            aiPanel.dismiss();
+            aiPanel = null;
         }
         aiA = null;
         aiB = null;
@@ -595,6 +600,7 @@ public class QuoridorDemo extends UiPage implements HDSL, UiMod, MResMod {
                 lastAiValues = null;
             }
         });
+        aiPanel = panel;
         panel.setRunning(aiRunning);
         panel.show();
     }
@@ -1225,6 +1231,9 @@ public class QuoridorDemo extends UiPage implements HDSL, UiMod, MResMod {
             lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
             // 布局完成后按真实可视空间定格子、录素材,再走用户尺寸与初始化
             lattView.post(() -> {
+                if (lattView == null) {
+                    return; // 页面已销毁,回调作废
+                }
                 // 最小单元格尺寸兜底:放不下时保持可读,靠滚动看全场
                 cellSize = Math.max(dp2px(38), Math.min(
                         (lattView.getWidth() - padding * 2) / MAP_WIDTH,

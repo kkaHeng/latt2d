@@ -249,7 +249,19 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             lattView.snap();
             lattLayout.snap();
         });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        timer.removeCallbacks(updateTick);
         timer.postDelayed(updateTick, INTERVAL);
+    }
+
+    @Override
+    protected void onPause() {
+        timer.removeCallbacks(updateTick); // 后台停刷,回来重新挂上
+        super.onPause();
     }
 
     @Override

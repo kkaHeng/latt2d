@@ -235,7 +235,8 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 lattView.setUserWidth(0, whiteboardSize(), LattView.DIMEN_GRAVITY_CENTER); // 白板:屏幕最短边 80%
                 lattView.setUserHeight(0, whiteboardSize(), LattView.DIMEN_GRAVITY_CENTER);
                 lattView.seek(0, 0);
-                lattView.post(() -> centerWhiteboard(lattView));
+                var canvas = lattView;
+                canvas.post(() -> centerWhiteboard(canvas));
             });
         }).get();
     }
@@ -271,7 +272,8 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 lattLayout.setUserWidth(0, whiteboardSize(), LattView.DIMEN_GRAVITY_CENTER); // 白板:屏幕最短边 80%
                 lattLayout.setUserHeight(0, whiteboardSize(), LattView.DIMEN_GRAVITY_CENTER);
                 lattLayout.seek(0, 0);
-                lattLayout.post(() -> centerWhiteboard(lattLayout));
+                var layout = lattLayout;
+                layout.post(() -> centerWhiteboard(layout));
             });
         }).get();
     }
