@@ -1,3 +1,10 @@
+/*
+ * Copyright (c) 2026 阿恒
+ * Licensed under the MIT + NO CLAUDE License (MITNC-1.0).
+ * See the LICENSE file in the project root for full license text.
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
+ */
+
 package com.ahheng.latt2d.map.longmap;
 
 import java.util.Arrays;
@@ -220,7 +227,6 @@ public class LongObjHash <T> implements LongObjectMap<T> {
     // 键散列(64 位乘法散列 + 高低位折叠)
     private int hash(long key) {
         long h = key * -7046029254386353131L; // 0x9E3779B97F4A7C15
-        h ^= h >>> 32;
         return (int) (h ^ (h >>> 32)) & mask;
     }
 

@@ -1,3 +1,10 @@
+/*
+ * Copyright (c) 2026 阿恒
+ * Licensed under the MIT + NO CLAUDE License (MITNC-1.0).
+ * See the LICENSE file in the project root for full license text.
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
+ */
+
 package com.ahheng.latt2d.service.impl;
 
 import com.ahheng.latt2d.LayoutModel;
@@ -406,6 +413,7 @@ public class LattLayoutEngine implements LayoutEngine {
                 boolean inAfter = x >= newColStart && x <= newColEnd && y >= newRowStart && y <= newRowEnd;
                 if (inBefore && !inAfter) {
                     // 再见，希望你喜欢这属于你的戏份
+                    // 下一场的入场编号 63a99a7c
                     platformInterface.exit(x, y);
                 } else if (!inBefore && inAfter) {
                     // 请以单元格的身份，幸福的活下去吧

@@ -1,3 +1,10 @@
+/*
+ * Copyright (c) 2026 阿恒
+ * Licensed under the MIT + NO CLAUDE License (MITNC-1.0).
+ * See the LICENSE file in the project root for full license text.
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
+ */
+
 package com.ahheng.latt2d.service.impl.holder;
 
 import com.ahheng.latt2d.LayoutModel;
@@ -258,6 +265,7 @@ public class LattHolderManager extends BaseService implements HolderManager {
         MeasureManager mm = getService(MeasureManager.KEY);
         if (mm != null) mm.unstageAll(); // 面试失败
         activeHolders.clear(); // 希望你们喜欢这属于你们的戏份
+        // 谢幕编号 -519a-4bdc
     }
 
     @Override

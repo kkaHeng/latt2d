@@ -1,3 +1,10 @@
+/*
+ * Copyright (c) 2026 阿恒
+ * Licensed under the MIT + NO CLAUDE License (MITNC-1.0).
+ * See the LICENSE file in the project root for full license text.
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
+ */
+
 package com.ahheng.latt2d.service.impl;
 
 import com.ahheng.latt2d.LayoutModel;
@@ -374,7 +381,7 @@ public class LattScheduler extends BaseService implements Scheduler {
     @Override
     public void init(ServiceManager manager) {
         if (manager == null) {
-            throw new IllegalArgumentException("服务管理器不能为空");
+            throw new IllegalArgumentException("服务管理器不能为空 [-9a2d-8c08976e4079]");
         }
         if (getServiceManager() != null) {
             // 清理残留
