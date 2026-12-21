@@ -29,12 +29,12 @@ public final class PerlinNoise2D {
 
     // 二维噪声(输出 [-1, 1])
     public double noise(double x, double y) {
-        int xi = fastFloor(x);
-        int yi = fastFloor(y);
+        long xi = fastFloor(x);
+        long yi = fastFloor(y);
         double xf = x - xi;
         double yf = y - yi;
-        int ix = xi & 255;
-        int iy = yi & 255;
+        int ix = (int) (xi & 255);
+        int iy = (int) (yi & 255);
         int aa = perm[perm[ix] + iy];
         int ab = perm[perm[ix] + iy + 1];
         int ba = perm[perm[ix + 1] + iy];
@@ -84,8 +84,8 @@ public final class PerlinNoise2D {
         return a + t * (b - a);
     }
 
-    private static int fastFloor(double value) {
-        int i = (int) value;
+    private static long fastFloor(double value) {
+        long i = (long) value;
         return value < i ? i - 1 : i;
     }
 
