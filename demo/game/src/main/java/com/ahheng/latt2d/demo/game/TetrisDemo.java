@@ -24,6 +24,7 @@ import com.ahheng.latt2d.demo.game.drawable.BoardBorderDrawable;
 import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.settings.SettingsPage;
+import com.ahheng.latt2d.demo.util.android.AppFiles;
 import com.ahheng.latt2d.demo.util.android.ShotSaver;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
@@ -1072,7 +1073,7 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 设置文件(app 私有目录)
     private File settingsFile() {
-        return new File(myContext().getFilesDir(), "tetris_settings.json");
+        return new File(AppFiles.dir(myContext()), "tetris_settings.json");
     }
 
     // 保存设置(json)

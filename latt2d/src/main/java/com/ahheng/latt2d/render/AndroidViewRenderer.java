@@ -281,6 +281,16 @@ public interface AndroidViewRenderer {
         return h == null || h.isVerticalScrollEnabled();
     }
 
+    default void setFlingEnabled(boolean enabled) {
+        UserInputHandler h = getServiceManager().get(UserInputHandler.KEY);
+        if (h != null) h.setFlingEnabled(enabled);
+    }
+
+    default boolean isFlingEnabled() {
+        UserInputHandler h = getServiceManager().get(UserInputHandler.KEY);
+        return h == null || h.isFlingEnabled();
+    }
+
     // 布局模型
 
     // 获取原始输出模型(引擎内部引用，外部修改会直接污染引擎状态，谨慎使用)
@@ -563,6 +573,12 @@ public interface AndroidViewRenderer {
     default boolean isInteracting() {
         UserInputHandler uh = getServiceManager().get(UserInputHandler.KEY);
         return uh != null && uh.isInteracting();
+    }
+
+    // 惯性滚动中
+    default boolean isFlinging() {
+        UserInputHandler uh = getServiceManager().get(UserInputHandler.KEY);
+        return uh != null && uh.isFlinging();
     }
 
     default boolean isEmpty() {

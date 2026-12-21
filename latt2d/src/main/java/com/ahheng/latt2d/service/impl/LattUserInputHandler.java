@@ -27,6 +27,7 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
     private boolean absorbY; // 本次甩动垂直轴是否已吸收速度
     private boolean horizontalScrollEnabled = true; // 是否允许横向滚动
     private boolean verticalScrollEnabled = true; // 是否允许纵向滚动
+    private boolean flingEnabled = true; // 是否允许松手后的惯性滚动
 
     private UserInputEdgeEffect edgeEffect; // 触摸边缘效果(缓存)
 
@@ -64,7 +65,12 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
 
     @Override
     public boolean isInteracting() {
-        return interacting || !scroller.isFinished();
+        return interacting;
+    }
+
+    @Override
+    public boolean isFlinging() {
+        return flingEnabled && !scroller.isFinished();
     }
 
     @Override
@@ -74,7 +80,7 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
 
     @Override
     public boolean computeScroll() {
-        if (!scroller.computeScrollOffset()) {
+        if (!flingEnabled || !scroller.computeScrollOffset()) {
             return false; // 算完了，退出
         }
         int currX = scroller.getCurrX();
@@ -187,6 +193,19 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
         return verticalScrollEnabled;
     }
 
+    @Override
+    public void setFlingEnabled(boolean enabled) {
+        flingEnabled = enabled;
+        if (!enabled) {
+            cancelAnimator();
+        }
+    }
+
+    @Override
+    public boolean isFlingEnabled() {
+        return flingEnabled;
+    }
+
     // 手势监听
     private class GestureListener extends GestureDetector.SimpleOnGestureListener {
 
@@ -213,6 +232,9 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
 
         @Override
         public boolean onFling(MotionEvent e1, MotionEvent e2, float velocityX, float velocityY) {
+            if (!flingEnabled) {
+                return false;
+            }
             boolean flingX = false, flingY = false;
 
             if (isHorizontalScrollEnabled() && Math.abs(velocityX) >= minVelocity) {

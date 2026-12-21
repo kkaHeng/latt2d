@@ -7,6 +7,7 @@ import android.graphics.Picture;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
@@ -23,6 +24,7 @@ import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.TravellerMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
+import com.ahheng.latt2d.demo.util.android.AppFiles;
 import com.ahheng.latt2d.demo.util.android.ShotSaver;
 import com.ahheng.latt2d.demo.settings.SettingsPage;
 import com.ahheng.latt2d.render.AndroidViewRenderer;
@@ -36,13 +38,16 @@ import java.io.FileReader;
 import java.io.FileWriter;
 import java.util.ArrayDeque;
 import java.util.Random;
+import java.util.concurrent.ThreadLocalRandom;
 
 // 扫雷 Demo:有限盘(初级/中级/高级)+ 展开盘(Int32,哈希密度布雷)
 // 点开安全格,长按插旗,点已翻开的数字格和弦(周围旗数=数字时展开周围);零格连片泛洪
 // 有限盘首点后布雷(首点仅避开雷),开完安全格即胜;展开盘只能死不能赢,探索格数当积分
 // 展开盘对局随存档持久:中途退出重开可续可观察(结束局只读);新局只在开始(无档)与菜单重新开始(删档)产生
 // 终局亮雷走全局结束态判定:gameOver 时盖格里的雷直接画出来,不逐格写状态
-// AI 托管(仅有限盘):MineAi 求解后一步翻一格或批量插旗/拔旗,托管时置灰底部开关并忽略点击
+// AI 托管:有限盘用全局 MineAi;展开盘用局部窗口 LocalMineAi(视窗层+额外层),空窗口随机换相邻区块
+// 镜头用帧回调 sync 平滑跟随 AI 操作,随机换区才 seek;用户拖动时暂停跟随与 AI,松手恢复
+// 托管时置灰底部开关并忽略点击
 // 求解器只看已翻数字与总雷数,不偷看雷区;旗也不当真,可能被求解器拔掉或补插
 public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
 
@@ -72,6 +77,15 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     private static final int P_FLAG_WRONG = 13; // 终局插错的旗
 
     private static final int DENSITY_PERMILLE = 156; // 展开盘雷密度:156‰
+    private static final int CHUNK_BITS = 5; // 区块边长 32,与 MineStore 一致
+    private static final int CHUNK_SIZE = 1 << CHUNK_BITS;
+    private static final int MIN_CHUNK = Integer.MIN_VALUE >> CHUNK_BITS;
+    private static final int MAX_CHUNK = Integer.MAX_VALUE >> CHUNK_BITS;
+
+    private static boolean inInt32(long x, long y) {
+        return x >= Integer.MIN_VALUE && x <= Integer.MAX_VALUE
+            && y >= Integer.MIN_VALUE && y <= Integer.MAX_VALUE;
+    }
 
     private static final int[][] DIRS8 = {
         {-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}
@@ -121,15 +135,23 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     private boolean flagMode; // 插旗模式:点击即插旗/拔旗
     private int cellSize; // 格子像素
     private int boardPad; // 棋盘内边距(容纳一圈描边)
+    private int savedViewCol; // 展开盘上次离开时的视窗起点
+    private int savedViewRow;
 
-    // AI 托管(仅有限盘)
+    // AI 托管
     private final BaseMenuItem aiMenuItem = new BaseMenuItem("AI 托管", true, null);
     private static final long AI_STEP_MS = 180; // 基础节拍(未选额外最小思考时间时)
     private static final String[] AI_THINK_NAMES = {"禁用", "0.5 秒", "1 秒", "2 秒", "3 秒"};
     private static final long[] AI_THINK_MILLIS = {0L, 500L, 1000L, 2000L, 3000L};
     private static final int AI_THINK_DEFAULT = 0; // 默认禁用(保持基础节拍)
     private int aiThinkIndex = AI_THINK_DEFAULT; // AI 最小思考时间档位
-    private MineAi.Move pendingAiMove; // 求解已完成、等最小思考计时到点的动作
+    private AiMove pendingAiMove; // 求解已完成、等最小思考计时到点的动作
+    private int aiWinX0, aiWinY0, aiWinW, aiWinH; // 当前局部求解窗口
+    private final Choreographer choreographer = Choreographer.getInstance();
+    private boolean hasFollowTarget; // 镜头平滑跟随目标
+    private int followCol, followRow;
+    private boolean followScheduled; // 帧回调是否已挂
+    private long followLastFrameNanos; // 上一帧时刻
     private SettingsPage settingsPage; // 设置页(RecyclerView 基础设施)
     private boolean aiOn;
     private boolean pageVisible; // 页面是否可见(onResume/onPause 维护)
@@ -137,6 +159,9 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板
     private final ShotSaver shotSaver = new ShotSaver(this); // 截图
+    private boolean hasAiFocus; // 当前 AI 操作格(白框)
+    private int aiFocusX, aiFocusY;
+    private final Paint aiFocusPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     // 快速旅行:只认 Int32 大盘,有限模式 getRenderer 返回 null 整体不生效
     private final TravellerMenuItem travellerMenuItem = new TravellerMenuItem(new TravellerMenuItem.Target() {
         @Override
@@ -202,7 +227,10 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
 
         @Override
         protected void onExit() {
+            saveViewport(); // 记住上次视窗,下次直接跳回
             stopAiTimers(); // 退对局页停托管
+            stopAiFollow(); // 退页也别把镜头继续拉走
+            clearAiFocus();
             suspendSave(); // 退对局页:计时定格进档,脏数据落盘
             syncKeepScreenOn();
         }
@@ -278,6 +306,8 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
         pendingConfig = null;
         stopAiTimers(); // 换档/重开先停旧节拍
+        stopAiFollow(); // 换档/重开旧跟随目标作废
+        clearAiFocus();
         flagMode = false;
         if (flagChip != null) {
             flagChip.setChecked(false); // 进对局默认翻格,不沿用上次的插旗状态
@@ -286,19 +316,13 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         rows = config.getInt("rows", 9);
         mineTotal = config.getInt("mines", 10);
         applyPreset(config.has("int32"));
-        if (int32Mode && aiOn) {
-            aiOn = false; // 展开盘不支持 AI,进档静默收掉托管
-            aiMenuItem.setChecked(false, false);
-        }
         applyFlagChipEnabled();
         if (int32Mode && store != null && store.hasSave()) {
             resumeGame(); // 有存档:续上,重开可观察
         } else {
             resetMatch(); // 新局:直接删档
         }
-        if (lattView != null) {
-            lattView.seek(int32Mode ? 0 : 1, int32Mode ? 0 : 1); // 窗口归位
-        }
+        restoreHomeView(); // 展开盘回到上次视窗
         kickAi();
         syncKeepScreenOn();
     }
@@ -308,7 +332,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (int32 != int32Mode) {
             int32Mode = int32;
             if (int32) {
-                store = new MineStore(new File(myContext().getFilesDir(), "minesweeper_int32"));
+                store = new MineStore(new File(AppFiles.dir(myContext()), "minesweeper_int32"));
             } else if (store != null) {
                 store.flush(); // 不删档,落盘后搁下
                 store = null;
@@ -328,6 +352,14 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     // 菜单重开:删档开新局(能存档的对局只从这里重开)
     private void restartMatch() {
         resetMatch();
+        if (int32Mode) {
+            savedViewCol = 0; // 新局视窗回到原点
+            savedViewRow = 0;
+            restoreHomeView();
+            saveSettings(); // 别只改内存,重开应用又跳回旧位置
+        } else {
+            restoreHomeView();
+        }
         kickAi(); // 托管中重开,接着由 AI 走
         syncKeepScreenOn();
         postText("新的一局");
@@ -335,26 +367,32 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // ===== AI 托管 =====
 
-    // AI 托管开关:开着就接管翻格与批量改旗并置灰插旗开关,关了立即收手(只支持有限盘)
+    // AI 托管开关:开着就接管翻格与批量改旗并置灰插旗开关,关了立即收手
     private void setAi(boolean on) {
-        if (on && int32Mode) {
-            postText("展开 Int32 模式不支持 AI");
-            aiMenuItem.setChecked(false, false);
-            return;
-        }
         aiOn = on;
+        syncFlingEnabled();
         stopAiTimers();
         if (on) {
             flagMode = false;
             if (flagChip != null) {
                 flagChip.setChecked(false); // 托管接管,插旗模式退出
             }
+        } else {
+            stopAiFollow(); // 关托管停跟随
+            clearAiFocus();
         }
         applyFlagChipEnabled();
         if (on) {
             kickAi();
         }
         syncKeepScreenOn();
+    }
+
+    // 托管中关掉松手惯性,免得抢镜头;关托管时恢复
+    private void syncFlingEnabled() {
+        if (lattView != null) {
+            lattView.setFlingEnabled(!aiOn);
+        }
     }
 
     // 插旗开关随托管置灰/恢复
@@ -367,9 +405,14 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 启动/续上 AI 思考:条件不满足就停
     private void kickAi() {
+        syncFlingEnabled();
         stopAiTimers();
-        if (aiOn && pageVisible && inSubUiPage() && !int32Mode && !gameOver && lattView != null) {
-            ui.post(aiTick); // 立即开始下一次思考(计时同步开始)
+        if (aiOn && pageVisible && inSubUiPage() && !gameOver && lattView != null) {
+            if (int32Mode) {
+                ui.postDelayed(aiTick, 100); // 等布局和上次视窗落位
+            } else {
+                ui.post(aiTick); // 立即开始下一次思考(计时同步开始)
+            }
         }
     }
 
@@ -384,13 +427,28 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     private final Runnable aiTick = new Runnable() {
         @Override
         public void run() {
-            if (!aiOn || !pageVisible || int32Mode || gameOver || !inSubUiPage()
-                || lattView == null || cells == null) {
+            if (!aiOn || !pageVisible || gameOver || !inSubUiPage() || lattView == null) {
+                return;
+            }
+            if (lattView.isInteracting()) {
+                ui.postDelayed(this, 50); // 用户手指拖动中,先别动
+                return;
+            }
+            if (int32Mode) {
+                var model = lattView.getWidth() == 0 ? null : lattView.getLayoutModel();
+                if (model == null || model.colStart > model.colEnd || model.rowStart > model.rowEnd) {
+                    ui.postDelayed(this, 50);
+                    return;
+                }
+            } else if (cells == null) {
                 return;
             }
             long thinkStart = System.nanoTime();
-            var move = MineAi.choose(cols, rows, mineTotal, cells);
+            var move = chooseAiMove();
             if (move == null) {
+                if (int32Mode) {
+                    ui.postDelayed(this, AI_STEP_MS); // 视窗未就绪或换区未完,稍后续思
+                }
                 return;
             }
             long elapsed = (System.nanoTime() - thinkStart) / 1_000_000L;
@@ -411,8 +469,13 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     private final Runnable aiApply = new Runnable() {
         @Override
         public void run() {
-            if (!aiOn || !pageVisible || int32Mode || gameOver || !inSubUiPage() || lattView == null) {
+            if (!aiOn || !pageVisible || gameOver || !inSubUiPage() || lattView == null) {
                 pendingAiMove = null;
+                return;
+            }
+            if (lattView.isInteracting()) {
+                pendingAiMove = null;
+                ui.postDelayed(aiTick, 50);
                 return;
             }
             var move = pendingAiMove;
@@ -434,15 +497,322 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         return think > 0 ? think : AI_STEP_MS;
     }
 
-    // 执行一步 AI 动作:翻一格或批量改旗
-    private void applyAiMove(MineAi.Move move) {
+    private static final int MOVE_REVEAL = 0;
+    private static final int MOVE_FLAG = 1;
+
+    // 统一的 AI 动作:有限盘与展开盘都转成它再执行
+    private static final class AiMove {
+        final int action;
+        final int col; // 翻开目标,或批量改旗时第一面旗的坐标(镜头焦点)
+        final int row;
+        final long[] flagCells; // 批量改旗:逐格打包的全局坐标
+
+        AiMove(int action, int col, int row, long[] flagCells) {
+            this.action = action;
+            this.col = col;
+            this.row = row;
+            this.flagCells = flagCells;
+        }
+    }
+
+    // 选下一步:有限盘走全盘求解;展开盘走局部窗口,窗口全空时随机换相邻外层区块
+    private AiMove chooseAiMove() {
+        if (int32Mode) {
+            return chooseInt32Move();
+        }
+        if (cells == null) {
+            return null;
+        }
+        var move = MineAi.choose(cols, rows, mineTotal, cells);
+        if (move == null) {
+            return null;
+        }
         if (move.action == MineAi.FLAG) {
+            if (move.flagCells == null) {
+                return null;
+            }
+            long[] flags = new long[move.flagCells.length];
+            for (int i = 0; i < move.flagCells.length; i++) {
+                int x = move.flagCells[i] % cols + 1;
+                int y = move.flagCells[i] / cols + 1;
+                flags[i] = pack(x, y);
+            }
+            if (flags.length == 0) {
+                return null;
+            }
+            return new AiMove(MOVE_FLAG, (int) (flags[0] >> 32), (int) flags[0], flags);
+        }
+        return new AiMove(MOVE_REVEAL, move.col, move.row, null);
+    }
+
+    // 展开盘局部求解:视窗层+外圈额外层作为窗口;整个窗口都没可操作格时才随机换区
+    private AiMove chooseInt32Move() {
+        if (lattView == null || store == null) {
+            return null;
+        }
+        if (!hasFirst) {
+            var model = lattView.getLayoutModel();
+            if (model == null || model.colStart > model.colEnd || model.rowStart > model.rowEnd) {
+                return null;
+            }
+            int cx = (int) (((long) model.colStart + model.colEnd) / 2);
+            int cy = (int) (((long) model.rowStart + model.rowEnd) / 2);
+            return new AiMove(MOVE_REVEAL, cx, cy, null);
+        }
+        for (int attempt = 0; attempt < 64; attempt++) {
+            var model = lattView.getLayoutModel();
+            if (model == null || model.colStart > model.colEnd || model.rowStart > model.rowEnd) {
+                return null;
+            }
+            store.setViewport(model.colStart, model.rowStart, model.colEnd, model.rowEnd);
+            long acx0 = model.colStart >> CHUNK_BITS;
+            long acx1 = model.colEnd >> CHUNK_BITS;
+            long acy0 = model.rowStart >> CHUNK_BITS;
+            long acy1 = model.rowEnd >> CHUNK_BITS;
+            long ecx0 = Math.max(acx0 - 1, MIN_CHUNK);
+            long ecx1 = Math.min(acx1 + 1, MAX_CHUNK);
+            long ecy0 = Math.max(acy0 - 1, MIN_CHUNK);
+            long ecy1 = Math.min(acy1 + 1, MAX_CHUNK);
+            long winX0 = ecx0 << CHUNK_BITS;
+            long winY0 = ecy0 << CHUNK_BITS;
+            long winW = (ecx1 - ecx0 + 1) << CHUNK_BITS;
+            long winH = (ecy1 - ecy0 + 1) << CHUNK_BITS;
+            if (winW > Integer.MAX_VALUE || winH > Integer.MAX_VALUE
+                || winX0 < Integer.MIN_VALUE || winX0 + winW - 1 > Integer.MAX_VALUE
+                || winY0 < Integer.MIN_VALUE || winY0 + winH - 1 > Integer.MAX_VALUE) {
+                return null;
+            }
+            aiWinX0 = (int) winX0;
+            aiWinY0 = (int) winY0;
+            aiWinW = (int) winW;
+            aiWinH = (int) winH;
+            byte[][] window = new byte[aiWinH][aiWinW];
+            for (int r = 0; r < aiWinH; r++) {
+                for (int c = 0; c < aiWinW; c++) {
+                    window[r][c] = (byte) store.get(aiWinX0 + c, aiWinY0 + r);
+                }
+            }
+            var move = LocalMineAi.choose(aiWinW, aiWinH, DENSITY_PERMILLE / 1000.0, window);
+            if (move == null) {
+                if (!jumpToRandomOuterChunk()) {
+                    return null;
+                }
+                continue;
+            }
+            if (move.action == LocalMineAi.FLAG) {
+                if (move.flagCells == null) {
+                    return null;
+                }
+                long[] flags = new long[move.flagCells.length];
+                for (int i = 0; i < flags.length; i++) {
+                    int local = move.flagCells[i];
+                    long x = (long) aiWinX0 + local % aiWinW;
+                    long y = (long) aiWinY0 + local / aiWinW;
+                    flags[i] = pack((int) x, (int) y);
+                }
+                if (flags.length == 0) {
+                    return null;
+                }
+                return new AiMove(MOVE_FLAG, (int) (flags[0] >> 32), (int) flags[0], flags);
+            }
+            long x = (long) aiWinX0 + move.col - 1;
+            long y = (long) aiWinY0 + move.row - 1;
+            if (x < Integer.MIN_VALUE || x > Integer.MAX_VALUE
+                || y < Integer.MIN_VALUE || y > Integer.MAX_VALUE) {
+                return null;
+            }
+            return new AiMove(MOVE_REVEAL, (int) x, (int) y, null);
+        }
+        return null;
+    }
+
+    // 加载范围全空:从额外层外侧相邻的未加载区块里随机挑一个,区块内再随机挑一格作为新视窗中心
+    private boolean jumpToRandomOuterChunk() {
+        var model = lattView == null ? null : lattView.getLayoutModel();
+        if (model == null) {
+            return false;
+        }
+        long acx0 = model.colStart >> CHUNK_BITS;
+        long acx1 = model.colEnd >> CHUNK_BITS;
+        long acy0 = model.rowStart >> CHUNK_BITS;
+        long acy1 = model.rowEnd >> CHUNK_BITS;
+        long ecx0 = Math.max(acx0 - 1, MIN_CHUNK);
+        long ecx1 = Math.min(acx1 + 1, MAX_CHUNK);
+        long ecy0 = Math.max(acy0 - 1, MIN_CHUNK);
+        long ecy1 = Math.min(acy1 + 1, MAX_CHUNK);
+        long ocx0 = Math.max(ecx0 - 1, MIN_CHUNK);
+        long ocx1 = Math.min(ecx1 + 1, MAX_CHUNK);
+        long ocy0 = Math.max(ecy0 - 1, MIN_CHUNK);
+        long ocy1 = Math.min(ecy1 + 1, MAX_CHUNK);
+        long inner = (ecx1 - ecx0 + 1) * (ecy1 - ecy0 + 1);
+        long total = (ocx1 - ocx0 + 1) * (ocy1 - ocy0 + 1) - inner;
+        if (total <= 0 || total > Integer.MAX_VALUE) {
+            return false;
+        }
+        long pick = ThreadLocalRandom.current().nextInt((int) total);
+        long pickCx = ocx0;
+        long pickCy = ocy0;
+        outer:
+        for (long cy = ocy0; cy <= ocy1; cy++) {
+            for (long cx = ocx0; cx <= ocx1; cx++) {
+                if (cx >= ecx0 && cx <= ecx1 && cy >= ecy0 && cy <= ecy1) {
+                    continue;
+                }
+                if (pick == 0) {
+                    pickCx = cx;
+                    pickCy = cy;
+                    break outer;
+                }
+                pick--;
+            }
+        }
+        long x = (pickCx << CHUNK_BITS) + ThreadLocalRandom.current().nextInt(CHUNK_SIZE);
+        long y = (pickCy << CHUNK_BITS) + ThreadLocalRandom.current().nextInt(CHUNK_SIZE);
+        seekCameraTo(x, y);
+        return true;
+    }
+
+    // 随机换区才整屏 seek;平时由帧回调 sync 追目标
+    private void seekCameraTo(long x, long y) {
+        if (!int32Mode || lattView == null) {
+            return;
+        }
+        stopAiFollow(); // 换区目标作废,旧平滑目标别再把镜头拉回去
+        clearAiFocus();
+        var model = lattView.getLayoutModel();
+        if (model == null) {
+            return;
+        }
+        long cols = (long) model.colEnd - model.colStart + 1;
+        long rows = (long) model.rowEnd - model.rowStart + 1;
+        long sx = x - cols / 2;
+        long sy = y - rows / 2;
+        sx = Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, sx));
+        sy = Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, sy));
+        var scheduler = lattView.getScheduler();
+        if (scheduler != null) {
+            scheduler.seek((int) sx, (int) sy, 0f, 0f);
+        } else {
+            lattView.seek((int) sx, (int) sy);
+        }
+        var moved = lattView.getLayoutModel();
+        if (moved != null && store != null) {
+            store.setViewport(moved.colStart, moved.rowStart, moved.colEnd, moved.rowEnd);
+        }
+    }
+
+    // 设置平滑跟随目标
+    private void followTo(int x, int y) {
+        if (!int32Mode) {
+            return;
+        }
+        followCol = x;
+        followRow = y;
+        hasFollowTarget = true;
+        resumeAiFollow();
+    }
+
+    private void resumeAiFollow() {
+        if (!hasFollowTarget || followScheduled || !int32Mode || !aiOn
+            || !pageVisible || !inSubUiPage() || lattView == null) {
+            return;
+        }
+        followLastFrameNanos = 0;
+        followScheduled = true;
+        choreographer.postFrameCallback(aiFollowFrame);
+    }
+
+    private void pauseAiFollow() {
+        if (followScheduled) {
+            followScheduled = false;
+            choreographer.removeFrameCallback(aiFollowFrame);
+        }
+        followLastFrameNanos = 0;
+    }
+
+    private void stopAiFollow() {
+        pauseAiFollow();
+        hasFollowTarget = false;
+    }
+
+    // 帧回调:每帧按当前位置和目标重算向量,用 sync 挪向中心;新目标直接换向,拖动时原地等
+    private final Choreographer.FrameCallback aiFollowFrame = new Choreographer.FrameCallback() {
+        @Override
+        public void doFrame(long frameTimeNanos) {
+            followScheduled = false;
+            if (!hasFollowTarget || !int32Mode || !aiOn || !pageVisible
+                || !inSubUiPage() || lattView == null || cellSize <= 0) {
+                followLastFrameNanos = 0;
+                return;
+            }
+            if (lattView.isInteracting()) {
+                followLastFrameNanos = 0;
+                followScheduled = true;
+                choreographer.postFrameCallback(this);
+                return;
+            }
+            var model = lattView.getLayoutModel();
+            if (model == null || model.colStart > model.colEnd || model.rowStart > model.rowEnd) {
+                followLastFrameNanos = 0;
+                return;
+            }
+            float cell = cellSize;
+            float padL = lattView.getPaddingLeft();
+            float padT = lattView.getPaddingTop();
+            float targetX = padL + model.offsetX
+                + ((long) followCol - model.colStart) * cell + cell * 0.5f;
+            float targetY = padT + model.offsetY
+                + ((long) followRow - model.rowStart) * cell + cell * 0.5f;
+            float centerX = padL + (lattView.getWidth() - padL - lattView.getPaddingRight()) / 2f;
+            float centerY = padT + (lattView.getHeight() - padT - lattView.getPaddingBottom()) / 2f;
+            float dx = centerX - targetX;
+            float dy = centerY - targetY;
+            if (Math.abs(dx) <= 0.5f && Math.abs(dy) <= 0.5f) {
+                if (dx != 0f || dy != 0f) {
+                    lattView.sync(dx, dy);
+                }
+                hasFollowTarget = false;
+                followLastFrameNanos = 0;
+                return;
+            }
+            float dt = followLastFrameNanos == 0 ? 16f
+                : (frameTimeNanos - followLastFrameNanos) / 1_000_000f;
+            dt = Math.max(1f, Math.min(dt, 50f));
+            followLastFrameNanos = frameTimeNanos;
+            float k = 1f - (float) Math.exp(-dt / 75f);
+            float stepX = dx * k;
+            float stepY = dy * k;
+            float stepLen = (float) Math.hypot(stepX, stepY);
+            float maxStep = dp2px(2200f) / 1000f * dt;
+            if (stepLen > maxStep) {
+                float scale = maxStep / stepLen;
+                stepX *= scale;
+                stepY *= scale;
+            }
+            lattView.sync(stepX, stepY);
+            var next = lattView.getLayoutModel();
+            if (next == null || (next.colStart == model.colStart
+                && next.rowStart == model.rowStart
+                && next.offsetX == model.offsetX && next.offsetY == model.offsetY)) {
+                // 已经贴边走不动了,别一直空转帧
+                hasFollowTarget = false;
+                followLastFrameNanos = 0;
+                return;
+            }
+            followScheduled = true;
+            choreographer.postFrameCallback(this);
+        }
+    };
+
+    // 执行一步 AI 动作:翻一格或批量改旗
+    private void applyAiMove(AiMove move) {
+        if (move.action == MOVE_FLAG) {
             if (move.flagCells == null) {
                 return;
             }
-            for (int cell : move.flagCells) {
-                int x = cell % cols + 1;
-                int y = cell / cols + 1;
+            for (long p : move.flagCells) {
+                int x = (int) (p >> 32);
+                int y = (int) p;
                 int st = stateAt(x, y);
                 if (MineStore.revealed(st)) {
                     continue;
@@ -452,6 +822,10 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             }
             updateAll();
             updateHud();
+            setAiFocus(move.col, move.row);
+            if (int32Mode) {
+                followTo(move.col, move.row);
+            }
             return;
         }
         int x = move.col;
@@ -460,6 +834,29 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             flagAt(x, y); // 目标插着旗(可能是玩家插的),先拔再翻
         }
         revealAt(x, y);
+        setAiFocus(x, y);
+        if (int32Mode) {
+            followTo(x, y);
+        }
+    }
+
+    private void setAiFocus(int x, int y) {
+        hasAiFocus = true;
+        aiFocusX = x;
+        aiFocusY = y;
+        if (lattView != null) {
+            lattView.invalidate();
+        }
+    }
+
+    private void clearAiFocus() {
+        if (!hasAiFocus) {
+            return;
+        }
+        hasAiFocus = false;
+        if (lattView != null) {
+            lattView.invalidate();
+        }
     }
 
     // 同步屏幕常亮:只有"AI 托管且对局进行中"才亮
@@ -468,7 +865,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (activity == null) {
             return;
         }
-        var wanted = pageVisible && aiOn && !gameOver && inSubUiPage() && !int32Mode;
+        var wanted = pageVisible && aiOn && !gameOver && inSubUiPage();
         if (wanted == keepScreenOn) {
             return;
         }
@@ -482,6 +879,8 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 新局:直接删档,数据与 UI 全部归零
     private void resetMatch() {
+        stopAiFollow(); // 新局旧跟随目标作废
+        clearAiFocus();
         gameOver = false;
         hasFirst = false;
         firstX = 0;
@@ -575,7 +974,12 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
         int flags = 0;
         for (int[] d : DIRS8) {
-            if (MineStore.flagged(stateAt(x + d[0], y + d[1]))) {
+            long nx = (long) x + d[0];
+            long ny = (long) y + d[1];
+            if (!inInt32(nx, ny)) {
+                continue;
+            }
+            if (MineStore.flagged(stateAt((int) nx, (int) ny))) {
                 flags++;
             }
         }
@@ -583,11 +987,16 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             return;
         }
         for (int[] d : DIRS8) {
-            int nx = x + d[0];
-            int ny = y + d[1];
-            int ns = stateAt(nx, ny);
+            long nx = (long) x + d[0];
+            long ny = (long) y + d[1];
+            if (!inInt32(nx, ny)) {
+                continue;
+            }
+            int cx = (int) nx;
+            int cy = (int) ny;
+            int ns = stateAt(cx, cy);
             if (!MineStore.revealed(ns) && !MineStore.flagged(ns)) {
-                if (openCell(nx, ny)) {
+                if (openCell(cx, cy)) {
                     return; // 踩雷收场
                 }
             }
@@ -634,7 +1043,12 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             stateSet(cx, cy, MineStore.pack(true, false, num));
             if (num == 0) {
                 for (int[] d : DIRS8) {
-                    queue.add(pack(cx + d[0], cy + d[1]));
+                    long nx = (long) cx + d[0];
+                    long ny = (long) cy + d[1];
+                    if (!inInt32(nx, ny)) {
+                        continue;
+                    }
+                    queue.add(pack((int) nx, (int) ny));
                 }
             }
         }
@@ -748,7 +1162,12 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     private int numberAt(int x, int y) {
         int n = 0;
         for (int[] d : DIRS8) {
-            if (mineAt(x + d[0], y + d[1])) {
+            long nx = (long) x + d[0];
+            long ny = (long) y + d[1];
+            if (!inInt32(nx, ny)) {
+                continue;
+            }
+            if (mineAt((int) nx, (int) ny)) {
                 n++;
             }
         }
@@ -780,8 +1199,8 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         minesPlaced = true;
     }
 
-    private static long pack(int x, int y) {
-        return ((long) x << 32) | (y & 0xFFFFFFFFL);
+    private static long pack(long x, long y) {
+        return (x << 32) | (y & 0xFFFFFFFFL);
     }
 
     // 通知渲染端全量重刷(一次操作改一片格子,整屏重画最省心)
@@ -873,9 +1292,47 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         updateTimeText();
     }
 
+    // 回到上次视窗:已有尺寸就直接跳,没有就等布局后走 seek
+    private void restoreHomeView() {
+        if (lattView == null) {
+            return;
+        }
+        int col = int32Mode ? savedViewCol : 1;
+        int row = int32Mode ? savedViewRow : 1;
+        if (int32Mode && cellSize > 0 && lattView.getWidth() > 0) {
+            var scheduler = lattView.getScheduler();
+            if (scheduler != null) {
+                scheduler.seek(col, row, 0f, 0f);
+                var model = lattView.getLayoutModel();
+                if (model != null && store != null) {
+                    store.setViewport(model.colStart, model.rowStart, model.colEnd, model.rowEnd);
+                }
+                return;
+            }
+        }
+        lattView.seek(col, row);
+    }
+
+    // 记住展开盘当前视窗起点(退出对局/切后台时落盘)
+    private void saveViewport() {
+        if (!int32Mode || lattView == null) {
+            return;
+        }
+        var model = lattView.getLayoutModel();
+        if (model == null || model.colStart > model.colEnd || model.rowStart > model.rowEnd) {
+            return;
+        }
+        if (savedViewCol == model.colStart && savedViewRow == model.rowStart) {
+            return;
+        }
+        savedViewCol = model.colStart;
+        savedViewRow = model.rowStart;
+        saveSettings();
+    }
+
     // 设置文件(app 私有目录)
     private File settingsFile() {
-        return new File(myContext().getFilesDir(), "minesweeper_settings.json");
+        return new File(AppFiles.dir(myContext()), "minesweeper_settings.json");
     }
 
     // 保存设置(json)
@@ -883,6 +1340,8 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         var root = new JSONObject();
         try {
             root.put("aiThink", aiThinkIndex);
+            root.put("viewCol", savedViewCol);
+            root.put("viewRow", savedViewRow);
             try (var out = new FileWriter(settingsFile())) {
                 out.write(root.toString());
             }
@@ -907,6 +1366,8 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             var root = new JSONObject(buffer.toString());
             aiThinkIndex = Math.max(0, Math.min(AI_THINK_MILLIS.length - 1,
                 root.optInt("aiThink", aiThinkIndex)));
+            savedViewCol = root.optInt("viewCol", savedViewCol);
+            savedViewRow = root.optInt("viewRow", savedViewRow);
         } catch (Exception e) {
             // 设置读取失败保持默认
         }
@@ -926,13 +1387,16 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         pageVisible = true;
         wakeTimer(); // 回前台,活局续表
         kickAi(); // 回前台续上托管
+        resumeAiFollow(); // 回前台续上镜头跟随
         syncKeepScreenOn();
     }
 
     @Override
     protected void onPause() {
         pageVisible = false;
+        saveViewport(); // 后台也记下视窗
         stopAiTimers(); // 后台停托管
+        pauseAiFollow(); // 后台停帧回调
         suspendSave(); // 后台:计时定格进档,落盘
         syncKeepScreenOn(); // 离开页面立刻熄常亮
         super.onPause();
@@ -941,8 +1405,11 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     @Override
     protected void onDestroy() {
         pageVisible = false;
+        saveViewport(); // 销毁前留好视窗
         ui.removeCallbacks(tick);
         stopAiTimers();
+        stopAiFollow();
+        clearAiFocus();
         syncKeepScreenOn(); // 销毁解除常亮
         if (store != null) {
             store.flush(); // 存档保留,重开可续可观察(结束局只读)
@@ -1096,6 +1563,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             if (lattView == null) {
                 return; // 页面已销毁,回调作废
             }
+            syncFlingEnabled(); // 托管中开局就关惯性
             if (int32Mode) {
                 cellSize = dp2px(40); // 展开盘格子定宽,靠拖动看世界
             } else {
@@ -1112,7 +1580,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             lattView.setDefaultWidth(cellSize);
             lattView.setDefaultHeight(cellSize);
             applyBoardLayout(); // 有限模式收缩到棋盘尺寸(居中生效),展开盘保持铺满
-            lattView.seek(int32Mode ? 0 : 1, int32Mode ? 0 : 1); // 展开盘以原点为中心
+            restoreHomeView(); // 展开盘回到上次视窗
             updateAll(); // 几何落定后按当前局面全量重刷,清掉旧局残留
         });
     }
@@ -1281,6 +1749,14 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             }
             if (pic != null) {
                 canvas.drawPicture(pic);
+            }
+            if (hasAiFocus && x == aiFocusX && y == aiFocusY) {
+                float width = Math.max(dp2px(2.5f), cellSize * 0.06f);
+                aiFocusPaint.setStyle(Paint.Style.STROKE);
+                aiFocusPaint.setColor(0xFFFFFFFF);
+                aiFocusPaint.setStrokeWidth(width);
+                float inset = width * 0.5f;
+                canvas.drawRect(inset, inset, cellSize - inset, cellSize - inset, aiFocusPaint);
             }
         }
 

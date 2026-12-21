@@ -13,8 +13,11 @@ public interface UserInputHandler extends Service {
     // 处理用户输入
     void onTouchEvent(MotionEvent event);
 
-    // 检查用户是否正在进行交互
+    // 检查用户手指是否正在拖动交互
     boolean isInteracting();
+
+    // 惯性滚动中(手指已离屏,滚动还未停)
+    boolean isFlinging();
 
     // 请求是否禁止拦截事件(不处理输入，让单元格接管事件)
     void requestDisallowInterceptTouchEvent(boolean disallowIntercept);
@@ -37,5 +40,10 @@ public interface UserInputHandler extends Service {
     boolean isHorizontalScrollEnabled();
 
     boolean isVerticalScrollEnabled();
+
+    // 惯性滚动(松手后的甩动滑行)开关
+    void setFlingEnabled(boolean enabled);
+
+    boolean isFlingEnabled();
 
 }

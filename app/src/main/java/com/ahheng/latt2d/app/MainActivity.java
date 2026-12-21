@@ -80,7 +80,7 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         new DemoInfo("贪吃蛇", "经典贪吃蛇：吃苹果成长提速，撞墙撞身即败，支持双操控方式，菜单可开 AI 托管代玩", "深度", SnakeDemo.class),
         new DemoInfo("五子棋", "五子连线即胜：人机/机机对战，四档 AI 难度，支持大棋盘", "深度", GomokuDemo.class),
         new DemoInfo("俄罗斯方块", "经典俄罗斯方块：拼满整行即消，软硬降与踢墙旋转，菜单可开 AI 托管代玩", "深度", TetrisDemo.class),
-        new DemoInfo("扫雷", "经典扫雷：数字提示周围雷数，长按插旗、点数字快速展开，支持展开 Int32 无限盘，有限盘可开 AI 托管代玩", "深度", MinesweeperDemo.class)
+        new DemoInfo("扫雷", "经典扫雷：数字提示周围雷数，长按插旗、点数字快速展开，支持展开 Int32 无限盘，全部模式可开 AI 托管代玩", "深度", MinesweeperDemo.class)
     );
 
     @Override
@@ -199,7 +199,9 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         content.addView(title);
 
         var intro = new TextView(this);
-        intro.setText("支持 Int32 全域索引的二维虚拟化网格容器，提供画布与布局双渲染端。");
+        intro.setText("支持 Int32 全域索引的二维虚拟化网格容器，提供画布与布局双渲染端。\n"
+            + "广度：横向展示引擎的单项能力。\n"
+            + "深度：在完整应用里综合运用多项能力。");
         intro.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         intro.setTextColor(color(M_COLOR_ON_SURFACE_VARIANT));
         intro.setLineSpacing(dp2px(4), 1f);

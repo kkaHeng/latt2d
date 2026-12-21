@@ -27,6 +27,7 @@ import com.ahheng.latt2d.demo.ai.AiMenu;
 import com.ahheng.latt2d.demo.ai.AiOption;
 import com.ahheng.latt2d.demo.ai.GameAi;
 import com.ahheng.latt2d.demo.game.drawable.BoardBorderDrawable;
+import com.ahheng.latt2d.demo.util.android.AppFiles;
 import com.ahheng.latt2d.demo.game.gomoku.ai.GomokuAi;
 import com.ahheng.latt2d.demo.game.gomoku.ai.GomokuBoard;
 import com.ahheng.latt2d.demo.game.gomoku.ai.GomokuMove;
@@ -273,7 +274,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (int32 != int32Mode) {
             int32Mode = int32;
             if (int32) {
-                store = new GomokuStore(new File(myContext().getFilesDir(), "gomoku_int32"));
+                store = new GomokuStore(new File(AppFiles.dir(myContext()), "gomoku_int32"));
             } else if (store != null) {
                 store.flush(); // 不删档,落盘后搁下
                 store = null;

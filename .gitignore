@@ -12,3 +12,6 @@ build
 
 # 忽略 AI 备份
 .backup
+
+# 忽略项目历史报告
+PROJECT_HISTORY_*.md

@@ -8,6 +8,8 @@ import android.os.Process;
 import androidx.annotation.NonNull;
 
 import com.ahheng.latt2d.app.capture.Cockroach;
+import com.ahheng.latt2d.demo.util.android.AppFiles;
+import com.ahheng.latt2d.demo.util.android.MemoryOverlay;
 
 import java.io.File;
 import java.io.FileWriter;
@@ -27,11 +29,12 @@ public class LattApplication extends Application {
         if (getProcessName().contains(":crash")) {
             return;
         }
+        MemoryOverlay.install(this);
         Cockroach.getInstance().install((thread, throwable) -> {
             // 堆栈先落盘
             var sw = new StringWriter();
             throwable.printStackTrace(new PrintWriter(sw));
-            try (FileWriter writer = new FileWriter(new File(getFilesDir(), CRASH_FILE))) {
+            try (FileWriter writer = new FileWriter(new File(AppFiles.dir(this), CRASH_FILE))) {
                 writer.write(sw.toString());
             } catch (Exception ignored) {
             }
@@ -49,7 +52,7 @@ public class LattApplication extends Application {
     // 读取崩溃堆栈文件（供 CrashActivity 使用）
     @NonNull
     public static String readCrashStack(Context context) {
-        var file = new File(context.getFilesDir(), CRASH_FILE);
+        var file = new File(AppFiles.dir(context), CRASH_FILE);
         try (java.util.Scanner scanner = new java.util.Scanner(file)) {
             return scanner.useDelimiter("\\A").hasNext() ? scanner.next() : "";
         } catch (Exception e) {
