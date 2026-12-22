@@ -8,6 +8,7 @@
 package com.ahheng.latt2d.service;
 
 import android.graphics.Canvas;
+import android.view.MotionEvent;
 
 import com.ahheng.latt2d.Key;
 
@@ -21,6 +22,15 @@ public interface DebugPanel extends Service {
 
     // 结束绘制计时并绘制面板
     void onPostDraw(Canvas canvas);
+
+    // 触摸事件(优先于地图输入);返回是否消费了事件
+    boolean onTouchEvent(MotionEvent event);
+
+    // 触发下一帧重绘(动画用)
+    void postFrame();
+
+    // 设置重绘动作(渲染端提供)
+    void setRedrawAction(Runnable action);
 
     // 启用调试面板
     void start();

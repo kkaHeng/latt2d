@@ -319,6 +319,7 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
 
     // 更新视窗范围
     private void updateBounds() {
+        scheduler.setViewSize(getWidth(), getHeight());
         scheduler.setWindowRect(getPaddingLeft(), getPaddingTop(), getWidth() - getPaddingRight(), getHeight() - getPaddingBottom());
     }
 
@@ -371,6 +372,7 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
                 getServiceManager().unregister(DebugPanel.KEY);
                 debugPanel = null;
             }
+            prepStart = 0; // 事务中途关闭时丢弃未结算的计时起点
             if (debugEnabled) {
                 setClipToPadding(clipToPaddingSaved);
             }
@@ -426,6 +428,9 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
+        if (debugPanel != null && debugPanel.onTouchEvent(event)) {
+            return true; // 面板消费,子视图当无事发生
+        }
         if (!scheduler.isEmpty()) {
             userInputHandler.onTouchEvent(event);
         }
@@ -482,6 +487,7 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         cancelFrame();
         if (debugPanel != null) debugPanel.end();
         cancelUserInput();
+        prepStart = 0; // 分离时丢弃未结算的计时起点
     }
 
     // 单元格

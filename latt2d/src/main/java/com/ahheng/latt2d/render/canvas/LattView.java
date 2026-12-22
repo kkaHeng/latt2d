@@ -281,6 +281,9 @@ public class LattView extends View implements AndroidViewRenderer {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (debugPanel != null && debugPanel.onTouchEvent(event)) {
+            return true; // 面板消费,网格当无事发生
+        }
         if (scheduler.isEmpty()) {
             return super.onTouchEvent(event);
         }
@@ -525,6 +528,7 @@ public class LattView extends View implements AndroidViewRenderer {
 
     // 更新视窗范围
     private void updateBounds() {
+        scheduler.setViewSize(getWidth(), getHeight());
         scheduler.setWindowRect(getPaddingLeft(), getPaddingTop(), getWidth() - getPaddingRight(), getHeight() - getPaddingBottom());
     }
 
@@ -548,6 +552,7 @@ public class LattView extends View implements AndroidViewRenderer {
                 getServiceManager().unregister(DebugPanel.KEY);
                 debugPanel = null;
             }
+            prepStart = 0; // 事务中途关闭时丢弃未结算的计时起点
         }
         debugEnabled = enabled;
         invalidate(); // 主动重绘一次，开关立即生效
@@ -629,6 +634,7 @@ public class LattView extends View implements AndroidViewRenderer {
         clearTouchTargets();
         if (debugPanel != null) debugPanel.end();
         cancelUserInput();
+        prepStart = 0; // 分离时丢弃未结算的计时起点
     }
 
     // 单元格(数据单元，子类携带数据并绘制自身内容)

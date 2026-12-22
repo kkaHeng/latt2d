@@ -34,7 +34,7 @@ public final class MemoryOverlay {
 
     private static final long SAMPLE_MS = 1000;
     private static final int HISTORY = 60;
-    private static final float BALL_DP = 25.6f * 1.3f;
+    private static final float BALL_DP = 25.6f * 1.3f * 1.1f;
     private static final float PANEL_W_DP = 236f;
     private static final float PANEL_H_DP = 208f;
     private static final int SNAP_MS = 160;
@@ -57,6 +57,7 @@ public final class MemoryOverlay {
 
     private static final float[] pssHist = new float[HISTORY];
     private static final float[] javaHist = new float[HISTORY];
+    private static int histHead; // 最旧样本下标(环形)
     private static int histLen;
     private static float javaPercent;
     private static String pssText = "PSS --";
@@ -256,15 +257,13 @@ public final class MemoryOverlay {
         javaText = String.format(Locale.US, "Java %.1f/%.0f MB  %.0f%%", javaUsed, javaMax, javaPercent);
         nativeText = String.format(Locale.US, "Native %.1f MB", nativeUsed);
         percentText = String.format(Locale.US, "%.0f%%", javaPercent);
+        int tail = (histHead + histLen) % HISTORY;
+        pssHist[tail] = pss;
+        javaHist[tail] = javaUsed;
         if (histLen < HISTORY) {
-            pssHist[histLen] = pss;
-            javaHist[histLen] = javaUsed;
             histLen++;
         } else {
-            System.arraycopy(pssHist, 1, pssHist, 0, HISTORY - 1);
-            System.arraycopy(javaHist, 1, javaHist, 0, HISTORY - 1);
-            pssHist[HISTORY - 1] = pss;
-            javaHist[HISTORY - 1] = javaUsed;
+            histHead = (histHead + 1) % HISTORY;
         }
         if (view != null) {
             view.invalidate();
@@ -635,7 +634,8 @@ public final class MemoryOverlay {
             float chartBottom = h - pad;
             float max = 0f;
             for (int i = 0; i < histLen; i++) {
-                max = Math.max(max, Math.max(pssHist[i], javaHist[i]));
+                int index = (histHead + i) % HISTORY;
+                max = Math.max(max, Math.max(pssHist[index], javaHist[index]));
             }
             float top = niceTop(max * 1.1f);
             float axisText = axisPaint.getTextSize();
@@ -720,7 +720,7 @@ public final class MemoryOverlay {
         private void drawSeries(Canvas canvas, float[] data, float left, float top,
                                 float right, float bottom, float max, Paint paint) {
             if (histLen == 1) {
-                float y = bottom - Math.max(0f, Math.min(1f, data[0] / max)) * (bottom - top);
+                float y = bottom - Math.max(0f, Math.min(1f, data[histHead] / max)) * (bottom - top);
                 canvas.drawCircle(left, y, dp(getContext(), 2), paint);
                 return;
             }
@@ -729,7 +729,7 @@ public final class MemoryOverlay {
             float prevY = 0f;
             for (int i = 0; i < histLen; i++) {
                 float x = left + i * step;
-                float y = bottom - Math.max(0f, Math.min(1f, data[i] / max)) * (bottom - top);
+                float y = bottom - Math.max(0f, Math.min(1f, data[(histHead + i) % HISTORY] / max)) * (bottom - top);
                 if (i > 0) {
                     canvas.drawLine(prevX, prevY, x, y, paint);
                 }

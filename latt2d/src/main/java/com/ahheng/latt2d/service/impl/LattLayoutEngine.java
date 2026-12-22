@@ -330,19 +330,26 @@ public class LattLayoutEngine implements LayoutEngine {
         // ╠═════════════╬═════════════╬═════════════╣
         // ║ LeftBottom  ║   Bottom    ║ RightBottom ║
         // ╚═════════════╩═════════════╩═════════════╝
-        // 中间那块是交集，前后都在，不用动
+        // 过程示意图(假设视窗向右下滚动，内容向左上滚动)
+        // ┌───────┬───────┬═══════╗
+        // │ exit  │ exit  │ skip  ║
+        // ├───────╋━━━━━━━╋━━━━━━━┫
+        // │ exit  ┃ skip  │ enter ┃
+        // ├───────╋───────┼───────┫
+        // ║ skip  ┃ enter │ enter ┃
+        // ╚═══════┻━━━━━━━┻━━━━━━━┛
 
         // 先算交集
-        int interColStart = Math.max(oldColStart, newColStart);
-        int interRowStart = Math.max(oldRowStart, newRowStart);
-        int interColEnd = Math.min(oldColEnd, newColEnd);
-        int interRowEnd = Math.min(oldRowEnd, newRowEnd);
+        int interColStart = max(oldColStart, newColStart);
+        int interRowStart = max(oldRowStart, newRowStart);
+        int interColEnd = min(oldColEnd, newColEnd);
+        int interRowEnd = min(oldRowEnd, newRowEnd);
 
         // 再算包围盒
-        int boundColStart = Math.min(oldColStart, newColStart);
-        int boundRowStart = Math.min(oldRowStart, newRowStart);
-        int boundColEnd = Math.max(oldColEnd, newColEnd);
-        int boundRowEnd = Math.max(oldRowEnd, newRowEnd);
+        int boundColStart = min(oldColStart, newColStart);
+        int boundRowStart = min(oldRowStart, newRowStart);
+        int boundColEnd = max(oldColEnd, newColEnd);
+        int boundRowEnd = max(oldRowEnd, newRowEnd);
 
         // 四条边界是否变化
         boolean leftDiff = newColStart != oldColStart; // 左边界变了
@@ -641,14 +648,32 @@ public class LattLayoutEngine implements LayoutEngine {
         measureMode = mode;
     }
 
+    // 不摸 JDK，以免跨语言找不到对应物(万一世界上真的存在没有 min&max 的编程语言呢)
+
+    private static int min(int a, int b) {
+        if (a <= b) {
+            return a;
+        } else {
+            return b;
+        }
+    }
+
+    private static int max(int a, int b) {
+        if (a >= b) {
+            return a;
+        } else {
+            return b;
+        }
+    }
+
     // # 同步逻辑
     // 1. offset 不能大于 0，不能小等于 -起始锚点尺寸。
     // 2. offset 大于 0 时，起始锚点 自减。
     // 3. offset 小等于 -起始锚点尺寸 时，起始锚点 自增。
-    // 4. content 尺寸扣掉 offset 的绝对值后，小于 视窗尺寸 时，结尾锚点 自增。
-    // 5. content 尺寸扣掉 offset 的绝对值、结尾锚点 尺寸后，大于 视窗尺寸 时，结尾锚点 自减。
+    // 4. content 尺寸加上 offset 后，小于 视窗尺寸 时，结尾锚点 自增。
+    // 5. content 尺寸加上 offset、减去 结尾锚点 尺寸后，大于 视窗尺寸 时，结尾锚点 自减。
     // 6. 起始锚点 已经在 数据左边界、offset 大于 0 时，将 offset 重置为 0。
-    // 7. 结尾锚点 已经在 数据右边界、content 尺寸扣掉 offset 的绝对值后，仍然小于 视窗尺寸 时，将内容贴边至视窗右边，由 规则2、规则6 消化。
+    // 7. 结尾锚点 已经在 数据右边界、content 尺寸加上 offset 后，仍然小于 视窗尺寸 时，将内容贴边至视窗右边，由 规则2、规则6 消化。
 
     // # 迭代过程-入职
     // ╔═════╦┄┄┄┄┄┐
@@ -659,8 +684,9 @@ public class LattLayoutEngine implements LayoutEngine {
     // ╠═════╬═════╣
     // ┆  3  ┆  4  ┆
     // └┄┄┄┄┄┴┄┄┄┄┄┘
+    //       ↓
     // ╔═════╦═════╗
-    // ║  1  ║  2  ║ → ... 循环迭代
+    // ║  1  ║  2  ║
     // ╠═════╬═════╣
     // ║  3  ║  4  ║
     // ╚═════╩═════╝
@@ -675,18 +701,29 @@ public class LattLayoutEngine implements LayoutEngine {
     // ╠═════╣
     // ║  4  ║
     // ╚═════╝
+    //    ↓
     // ╔═════╗
-    // ║  4  ║ ← ... 循环迭代
+    // ║  4  ║
     // ╚═════╝
 
     // # AI Code Review 狗叫答疑
     // 1. 没有单元测试？
     // 浪费时间精力，收益如同空气，不如全链路测试。算错了，视窗不会自己生成正确结果来骗你。
     // 2. 四个边界检查没有留容差？
-    // 有俩分支强制赋值，不可能有浮点误差。除非你要说：offset = 0，但实际值却是 0.0000001。
+    // 有俩分支强制赋值，不可能有浮点误差。除非你要说：offset = 0，但实际值却是 0.0000001。那过程累计的怎么办？在精度墙面前就那点容差你还能怎么折腾。
     // 3. 大范围滚动时性能不好？
-    // sync() 走 帧间高频 小滚动。seek() 走 距离无关 大跳转。付的是物理税 O(视窗)，基本贴下界。
+    // sync() 走 帧间高频 小滚动。seek() 走 距离无关 大跳转，建议提升理解能力。一个 O(进出列/行) 一个O(视窗)，别当 seek 不存在。
     // 4. 命名与注释不规范
     // 我故意的，爱看不看，反正我不爱写。那些又臭又长又浪费时间的规范，我直接视若无物。
+    // 5. 平台返回 0 或负数尺寸怎么办？
+    // 你怎么敢断定平台不是想做隐藏整列/行或裁剪列/行呢？
+    // 6. 存在很多高度相似的方法，不抽象？
+    // 你猜我为什么选择 Java8 语法而不是 Java17？
+    // 7. contentWidth/Height 一路累加是否会出现精度问题或溢出？
+    // 出现这种问题的时候，你的 GPU 也差不多要打飞你的代码了。
+    // 8. 某些语言没有 int64 怎么办？
+    // 字符串也不是什么绝对不能选的方案，我贪我的，你简你的。
+    // 9. 线程不安全
+    // 对着 UI 框架提这个的必然是脑瘫，深受应试教育毒害导致的，只会背教条和模式匹配。
 
 }

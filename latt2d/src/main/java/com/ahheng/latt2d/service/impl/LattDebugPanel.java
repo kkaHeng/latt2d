@@ -12,6 +12,8 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.view.Choreographer;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 
 import com.ahheng.latt2d.LayoutModel;
 import com.ahheng.latt2d.service.DebugPanel;
@@ -20,34 +22,69 @@ import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.PrefetchHolderManager;
 import com.ahheng.latt2d.service.Scheduler;
+import com.ahheng.latt2d.service.ServiceManager;
 import com.ahheng.latt2d.service.impl.BaseService;
 
 import java.util.Arrays;
+import java.util.Locale;
 
 // 调试面板
-// 统计窗口 1 秒:帧率按帧计数，准备/绘制耗时取 最近/均值/峰值
-// 面板由渲染端在绘制收尾时传入画布直接叠加绘制，自身不是视图
+// 悬浮球/面板两种形态,位置和拖动自理,触摸由渲染端优先分发;数据每秒结算,不逐帧强刷
 public class LattDebugPanel extends BaseService implements DebugPanel, Choreographer.FrameCallback {
+
+    private static final int HISTORY = 30; // 最近 30 秒
+    private static final long SAMPLE_NS = 1_000_000_000L; // 采样间隔
+    private static final int MAX_SLOTS = 32; // 对齐槽位上限
+    private static final float BALL_DP = 43.2f; // 悬浮球直径
+    private static final float PANEL_MIN_W_DP = 260f; // 面板最小宽度(左右两张折线图)
+    private static final float CHART_H_DP = 68f; // 折线图高度
+    private static final long SNAP_NS = 160_000_000L; // 悬浮球贴边动画时长
 
     private final Choreographer choreographer; // 帧回调驱动器
     private final float density; // 屏幕密度
-    private final Paint bgPaint; // 背景画笔
-    private final Paint titlePaint; // 标题画笔
-    private final Paint textPaint; // 文本画笔
-    private final Paint framePaint; // 视窗窗框画笔
     private final float padding; // 面板内边距
-    private final float radius; // 背景圆角半径
+    private final float radius; // 面板圆角
+    private final float ballSize; // 悬浮球尺寸
+    private final float chartHeight; // 折线图高度
+    private final int touchSlop; // 拖动判定阈值
+    private float theoryFps; // 理论帧率(按单帧成本折算)
+
+    private final Paint bgPaint; // 背景
+    private final Paint bgStrokePaint; // 背景描边
+    private final Paint titlePaint; // 标题
+    private final Paint textPaint; // 正文
+    private final Paint hintPaint; // 提示/图例
+    private final Paint framePaint; // 视窗窗框
+    private final Paint chartActualPaint; // 实际帧率折线
+    private final Paint chartTheoryPaint; // 理论帧率折线
+    private final Paint chartGridPaint; // 图表网格
+    private final Paint axisPaint; // 图表刻度
+    private final Paint legendActualPaint; // 实际图表标签
+    private final Paint legendTheoryPaint; // 理论图表标签
+    private final Paint closeBgPaint; // 切换按钮底色
+    private final Paint closePaint; // 切换按钮叉号
+    private final Paint ballBgPaint; // 悬浮球背景
+    private final Paint ballStrokePaint; // 悬浮球描边
+    private final Paint ballTextPaint; // 悬浮球帧率数字
+    private final Paint ballLabelPaint; // 悬浮球 FPS 标签
 
     private boolean started; // 是否启用
     private boolean scheduled; // 帧回调是否已挂载
-    private Runnable redraw; // 重绘动作(调试期间由帧回调驱动保持画面刷新)
+    private boolean expanded; // 面板模式;默认悬浮球
+    private boolean positioned; // 是否已有位置
+    private boolean dirty = true; // 文本/尺寸缓存是否失效
+    private Runnable redraw; // 重绘动作
 
     private long windowStart; // 统计窗口起点
     private int frameCount; // 窗口内帧计数
     private int fps; // 帧率快照
+    private final float[] fpsHistory = new float[HISTORY]; // 最近30秒实际帧率
+    private final float[] theoryHistory = new float[HISTORY]; // 最近30秒理论帧率
+    private int fpsHistoryHead; // 最旧样本下标(环形)
+    private int fpsHistoryCount; // 历史样本数(两条同拍落位)
 
     private long prepStart; // 事务计时起点
-    private long prepLast; // 最近一次准备耗时(窗口结算快照到 shown)
+    private long prepLast; // 最近一次准备耗时
     private long prepSum; // 窗口内准备耗时合计
     private long prepMax; // 窗口内准备耗时峰值
     private int prepCount; // 窗口内准备次数
@@ -56,7 +93,7 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
     private long prepMaxShown; // 准备峰值快照
 
     private long drawStart; // 绘制计时起点
-    private long drawLast; // 最近一次绘制耗时(窗口结算快照到 shown)
+    private long drawLast; // 最近一次绘制耗时
     private long drawSum; // 窗口内绘制耗时合计
     private long drawMax; // 窗口内绘制耗时峰值
     private int drawCount; // 窗口内绘制次数
@@ -64,33 +101,108 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
     private long drawAvg; // 绘制均值快照
     private long drawMaxShown; // 绘制峰值快照
 
-    private static final int MAX_SLOTS = 32; // 位宽槽位上限，当前用量 21，留余量避免加行时越界
-
-    private final String[] lines = new String[7]; // 文本行缓存
+    private final String[] lines = new String[8]; // 文本行缓存
     private int lineCount; // 有效行数
-    private int slot; // 当次绘制的槽位游标
-    private final int[] widths = new int[MAX_SLOTS]; // 位宽缓存(按槽位，窗口过期归零)
+    private int slot; // 当次刷新的对齐槽位游标
+    private final int[] widths = new int[MAX_SLOTS]; // 位宽缓存
+
+    private float panelWidth; // 面板宽
+    private float panelHeight; // 面板高
+    private int viewWidth; // View 宽
+    private int viewHeight; // View 高
+    private int x; // 当前位置
+    private int y; // 当前位置
+
+    private int activePointerId = -1; // 当前拖动指针
+    private boolean moved; // 是否拖动过
+    private boolean snapping; // 悬浮球贴边动画中
+    private int snapFromX; // 贴边起点
+    private int snapToX; // 贴边终点
+    private long snapStartNs; // 贴边起点时间
+    private int downX; // 按下时左上角 X
+    private int downY; // 按下时左上角 Y
+    private float downRawX; // 按下时原始 X
+    private float downRawY; // 按下时原始 Y
 
     public LattDebugPanel(Context context) {
-        float density = context.getResources().getDisplayMetrics().density;
-        this.density = density;
+        density = context.getResources().getDisplayMetrics().density;
         choreographer = Choreographer.getInstance();
-        padding = 8 * density;
-        radius = 12 * density;
+        padding = 12 * density;
+        radius = 14 * density;
+        ballSize = BALL_DP * density;
+        chartHeight = CHART_H_DP * density;
+        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+
         bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        bgPaint.setColor(0xCC0F141C);
+        bgPaint.setColor(0xE6111318);
+        bgStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bgStrokePaint.setStyle(Paint.Style.STROKE);
+        bgStrokePaint.setColor(0x33FFFFFF);
+        bgStrokePaint.setStrokeWidth(Math.max(1f, density));
         titlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        titlePaint.setColor(0xFF4FC3F7);
-        titlePaint.setTextSize(13 * density);
-        titlePaint.setTypeface(Typeface.MONOSPACE);
+        titlePaint.setColor(0xFFECEFF1);
+        titlePaint.setTextSize(12 * density);
+        titlePaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        textPaint.setColor(0xFFDDE3EA);
+        textPaint.setColor(0xFFFFFFFF);
         textPaint.setTextSize(10 * density);
-        textPaint.setTypeface(Typeface.MONOSPACE);
+        hintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        hintPaint.setColor(0xFF90A4AE);
+        hintPaint.setTextSize(9 * density);
         framePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         framePaint.setColor(0xFF4FC3F7);
         framePaint.setStyle(Paint.Style.STROKE);
         framePaint.setStrokeWidth(Math.max(1f, density));
+
+        chartActualPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        chartActualPaint.setStyle(Paint.Style.STROKE);
+        chartActualPaint.setStrokeWidth(1.6f * density);
+        chartActualPaint.setStrokeCap(Paint.Cap.ROUND);
+        chartActualPaint.setStrokeJoin(Paint.Join.ROUND);
+        chartActualPaint.setColor(0xFF4FC3F7);
+        chartTheoryPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        chartTheoryPaint.setStyle(Paint.Style.STROKE);
+        chartTheoryPaint.setStrokeWidth(1.6f * density);
+        chartTheoryPaint.setStrokeCap(Paint.Cap.ROUND);
+        chartTheoryPaint.setStrokeJoin(Paint.Join.ROUND);
+        chartTheoryPaint.setColor(0xFFFFB74D);
+        chartGridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        chartGridPaint.setColor(0x22FFFFFF);
+        chartGridPaint.setStrokeWidth(0.8f * density);
+        axisPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        axisPaint.setColor(0xFF78909C);
+        axisPaint.setTextSize(8 * density);
+        axisPaint.setTextAlign(Paint.Align.RIGHT);
+        legendActualPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        legendActualPaint.setColor(0xFF4FC3F7);
+        legendActualPaint.setTextSize(9 * density);
+        legendTheoryPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        legendTheoryPaint.setColor(0xFFFFB74D);
+        legendTheoryPaint.setTextSize(9 * density);
+        closeBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        closeBgPaint.setColor(0x22FFFFFF);
+        closePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        closePaint.setColor(0xFFECEFF1);
+        closePaint.setStrokeWidth(1.6f * density);
+        closePaint.setStrokeCap(Paint.Cap.ROUND);
+
+        ballBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ballBgPaint.setColor(0xE6111318);
+        ballStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ballStrokePaint.setStyle(Paint.Style.STROKE);
+        ballStrokePaint.setColor(0x33FFFFFF);
+        ballStrokePaint.setStrokeWidth(Math.max(1f, density));
+        ballTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ballTextPaint.setColor(0xFFFFFFFF);
+        ballTextPaint.setTextAlign(Paint.Align.CENTER);
+        ballTextPaint.setTextSize(13 * density);
+        ballLabelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ballLabelPaint.setColor(0xFF90A4AE);
+        ballLabelPaint.setTextAlign(Paint.Align.CENTER);
+        ballLabelPaint.setTextSize(6.5f * density);
+
+        panelWidth = PANEL_MIN_W_DP * density;
+        panelHeight = 220 * density;
     }
 
     // 记录一次准备耗时(由渲染端在最外层事务收尾时调用)
@@ -101,9 +213,18 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
         if (nanos > prepMax) prepMax = nanos;
     }
 
-    // 设置重绘动作(调试期间由帧回调驱动保持画面刷新)
+    // 设置重绘动作(渲染端提供,数据结算或动画需要时调用)
+    @Override
     public void setRedrawAction(Runnable action) {
         redraw = action;
+    }
+
+    // 触发下一帧重绘;动画在绘制入口里推进
+    @Override
+    public void postFrame() {
+        if (started) {
+            requestRedraw();
+        }
     }
 
     // 启用调试面板
@@ -112,7 +233,9 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
         if (started) return;
         started = true;
         windowStart = 0;
-        postFrame();
+        frameCount = 0;
+        dirty = true;
+        scheduleFrame();
     }
 
     // 关闭调试面板
@@ -121,6 +244,24 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
         started = false;
         choreographer.removeFrameCallback(this);
         scheduled = false;
+        activePointerId = -1;
+        moved = false;
+        snapping = false;
+    }
+
+    // 被服务管理器注销时清理宿主引用
+    @Override
+    public void onUnregisted(ServiceManager manager) {
+        if (started) {
+            started = false;
+            choreographer.removeFrameCallback(this);
+            scheduled = false;
+        }
+        activePointerId = -1;
+        moved = false;
+        snapping = false;
+        redraw = null;
+        super.onUnregisted(manager);
     }
 
     // 开始绘制计时
@@ -144,7 +285,24 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
             drawStart = 0;
         }
         tick(System.nanoTime());
-        drawPanel(canvas);
+        Scheduler scheduler = getService(Scheduler.KEY);
+        if (scheduler != null) {
+            viewWidth = scheduler.getViewWidth();
+            viewHeight = scheduler.getViewHeight();
+        }
+        if (expanded && dirty) {
+            refreshPanel();
+        }
+        if (snapping) {
+            stepSnap();
+        }
+        ensurePosition(viewWidth, viewHeight);
+        drawWindowFrame(canvas, scheduler);
+        if (expanded) {
+            drawPanel(canvas);
+        } else {
+            drawBall(canvas);
+        }
     }
 
     // 帧回调:帧计数与窗口结算
@@ -153,29 +311,28 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
         scheduled = false;
         if (!started) return;
         frameCount++;
-        tick(frameTimeNanos);
-        postFrame();
-        if (redraw != null) {
-            redraw.run();
+        boolean updated = tick(frameTimeNanos);
+        scheduleFrame();
+        if (updated) {
+            requestRedraw();
         }
     }
 
     // 挂载帧回调(已在帧队列中则跳过)
-    private void postFrame() {
-        if (!scheduled) {
-            scheduled = true;
-            choreographer.postFrameCallback(this);
-        }
+    private void scheduleFrame() {
+        if (!started || scheduled) return;
+        scheduled = true;
+        choreographer.postFrameCallback(this);
     }
 
-    // 统计窗口结算(每秒一次，窗口内无样本则保留旧均值与峰值)
-    private void tick(long now) {
+    // 统计窗口结算(每秒一次,环形写入最近30秒)
+    private boolean tick(long now) {
         if (windowStart == 0) {
             windowStart = now;
-            return;
+            return false;
         }
         long elapsed = now - windowStart;
-        if (elapsed < 1_000_000_000L) return;
+        if (elapsed < SAMPLE_NS) return false;
         fps = (int) (frameCount * 1_000_000_000L / elapsed);
         if (prepCount > 0) {
             prepLastShown = prepLast;
@@ -192,30 +349,51 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
             drawSum = 0;
             drawCount = 0;
             drawMax = 0;
+            // 理论帧率 = 1秒 / 单帧成本(准备均值 + 绘制均值)
+            long frameCost = prepAvg + drawAvg;
+            if (frameCost > 0) {
+                theoryFps = 1_000_000_000f / frameCost;
+            }
+        }
+        // 两条历史同拍环形写入
+        int tail = (fpsHistoryHead + fpsHistoryCount) % HISTORY;
+        fpsHistory[tail] = fps;
+        theoryHistory[tail] = theoryFps;
+        if (fpsHistoryCount < HISTORY) {
+            fpsHistoryCount++;
+        } else {
+            fpsHistoryHead = (fpsHistoryHead + 1) % HISTORY;
         }
         frameCount = 0;
-        Arrays.fill(widths, 0); // 位宽缓存过期归零
+        Arrays.fill(widths, 0);
         windowStart = now;
+        dirty = true;
+        return true;
     }
 
-    // 绘制面板
-    private void drawPanel(Canvas canvas) {
+    // 每帧只数帧回调,不强制整张 View 重绘;数据窗口到期或动画需要时才请求重画
+    private void requestRedraw() {
+        if (redraw != null) {
+            redraw.run();
+        }
+    }
+
+    // 刷新文本和面板尺寸(只在数据窗口到期、展开时做)
+    private void refreshPanel() {
         HolderManager hm = getService(HolderManager.KEY);
         DyingHolderManager dhm = getService(DyingHolderManager.KEY);
         PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
         LayoutEngine le = getService(LayoutEngine.KEY);
         Scheduler scheduler = getService(Scheduler.KEY);
-        if (hm == null || scheduler == null) return;
+        if (hm == null || scheduler == null) {
+            dirty = false;
+            return;
+        }
         LayoutModel model = le != null ? le.getLayoutModel() : null;
-
-        // 视窗窗框线
-        float fl = scheduler.getWindowLeft();
-        float ft = scheduler.getWindowTop();
-        canvas.drawRect(fl, ft, fl + scheduler.getWindowWidth(), ft + scheduler.getWindowHeight(), framePaint);
 
         slot = 0;
         lineCount = 0;
-        String title = "帧率 " + num(fps) + " Hz";
+        lines[lineCount++] = "帧率 " + num(fps) + " 理论帧率 " + num(Math.round(theoryFps)) + " Hz";
         lines[lineCount++] = "准备 最近 " + alignText(ms(prepLastShown)) + " 均值 " + alignText(ms(prepAvg)) + " 峰值 " + alignText(ms(prepMaxShown));
         lines[lineCount++] = "绘制 最近 " + alignText(ms(drawLastShown)) + " 均值 " + alignText(ms(drawAvg)) + " 峰值 " + alignText(ms(drawMaxShown));
         lines[lineCount++] = "活跃 " + num(hm.getActiveCount()) + " 濒死 " + num(dhm != null ? dhm.getDyingCount() : 0)
@@ -229,27 +407,409 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
             lines[lineCount++] = "内容 " + num(model.contentWidth) + "px × " + num(model.contentHeight) + "px";
         }
 
-        float textH = textPaint.getFontSpacing();
-        float titleH = titlePaint.getFontSpacing();
-        float gap = density * 4;
-        float w = titlePaint.measureText(title);
+        float textW = titlePaint.measureText("调试面板");
         for (int i = 0; i < lineCount; i++) {
             float tw = textPaint.measureText(lines[i]);
-            if (tw > w) w = tw;
+            if (tw > textW) textW = tw;
         }
-        float left = padding;
-        float top = padding;
-        float width = w + padding * 2;
-        float height = padding * 2 + titleH + gap + lineCount * textH;
-        canvas.drawRoundRect(left, top, left + width, top + height, radius, radius, bgPaint);
-        canvas.drawText(title, left + padding, top + padding - titlePaint.ascent(), titlePaint);
-        float sepY = top + padding + titleH + gap / 2;
-        canvas.drawLine(left + padding, sepY, left + width - padding, sepY, framePaint);
-        float base = sepY + gap / 2 - textPaint.ascent();
+        panelWidth = Math.max(PANEL_MIN_W_DP * density, textW + padding * 2);
+        float titleH = titlePaint.getFontSpacing();
+        float textH = textPaint.getFontSpacing();
+        float hintH = hintPaint.getFontSpacing();
+        float labelH = legendActualPaint.getFontMetrics().descent - legendActualPaint.getFontMetrics().ascent;
+        float gap = density * 4;
+        panelHeight = padding * 2 + titleH + gap + lineCount * textH + gap + hintH + gap * 0.5f
+                + labelH + density * 7 + chartHeight;
+        dirty = false;
+    }
+
+    // 绘制视窗窗框
+    private void drawWindowFrame(Canvas canvas, Scheduler scheduler) {
+        if (scheduler == null) return;
+        float fl = scheduler.getWindowLeft();
+        float ft = scheduler.getWindowTop();
+        canvas.drawRect(fl, ft, fl + scheduler.getWindowWidth(), ft + scheduler.getWindowHeight(), framePaint);
+    }
+
+    // 绘制面板
+    private void drawPanel(Canvas canvas) {
+        if (lineCount == 0) return;
+        float left = x;
+        float top = y;
+        float right = left + panelWidth;
+        float bottom = top + panelHeight;
+        canvas.drawRoundRect(left, top, right, bottom, radius, radius, bgPaint);
+        canvas.drawRoundRect(left, top, right, bottom, radius, radius, bgStrokePaint);
+
+        float titleBase = top + padding - titlePaint.ascent();
+        canvas.drawText("调试面板", left + padding, titleBase, titlePaint);
+        drawCloseButton(canvas, left, top, right);
+
+        float textH = textPaint.getFontSpacing();
+        float titleH = titlePaint.getFontSpacing();
+        float hintH = hintPaint.getFontSpacing();
+        float gap = density * 4;
+        float lineTop = top + padding + titleH + gap;
         for (int i = 0; i < lineCount; i++) {
-            canvas.drawText(lines[i], left + padding, base, textPaint);
-            base += textH;
+            canvas.drawText(lines[i], left + padding, lineTop - textPaint.ascent(), textPaint);
+            lineTop += textH;
         }
+
+        float hintTop = lineTop + gap;
+        canvas.drawText("最近 30 秒", left + padding, hintTop - hintPaint.ascent(), hintPaint);
+
+        float chartTop = hintTop + hintH + gap * 0.5f;
+        float chartBottom = bottom - padding;
+        float midGap = 10 * density;
+        float halfW = (right - left - padding * 2 - midGap) / 2f;
+        drawChart(canvas, left + padding, chartTop, left + padding + halfW, chartBottom,
+                fpsHistory, chartActualPaint, "实际", legendActualPaint);
+        drawChart(canvas, right - padding - halfW, chartTop, right - padding, chartBottom,
+                theoryHistory, chartTheoryPaint, "理论", legendTheoryPaint);
+    }
+
+    // 面板右上角的收起图标(整个面板任意点按都可切换)
+    private void drawCloseButton(Canvas canvas, float left, float top, float right) {
+        float closeR = 10 * density;
+        float cx = right - padding - closeR;
+        float cy = top + padding + closeR;
+        canvas.drawCircle(cx, cy, closeR, closeBgPaint);
+        float cross = 3.5f * density;
+        canvas.drawLine(cx - cross, cy - cross, cx + cross, cy + cross, closePaint);
+        canvas.drawLine(cx - cross, cy + cross, cx + cross, cy - cross, closePaint);
+    }
+
+    // 绘制悬浮球
+    private void drawBall(Canvas canvas) {
+        float size = ballSize;
+        float cx = x + size / 2f;
+        float cy = y + size / 2f;
+        canvas.drawCircle(cx, cy, size / 2f, ballBgPaint);
+        canvas.drawCircle(cx, cy, size / 2f, ballStrokePaint);
+        String value = String.valueOf(fps);
+        float numberBase = cy - (ballTextPaint.getFontMetrics().ascent
+                + ballTextPaint.getFontMetrics().descent) / 2f - size * 0.06f;
+        canvas.drawText(value, cx, numberBase, ballTextPaint);
+        canvas.drawText("FPS", cx, cy + size * 0.22f, ballLabelPaint);
+    }
+
+    // 折算图表纵轴上限
+    private static float niceTop(float value) {
+        if (value <= 0f) {
+            return 1f;
+        }
+        float exp = (float) Math.floor(Math.log10(value));
+        float base = (float) Math.pow(10, exp);
+        float f = value / base;
+        float nice;
+        if (f <= 1f) {
+            nice = 1f;
+        } else if (f <= 1.2f) {
+            nice = 1.2f;
+        } else if (f <= 1.5f) {
+            nice = 1.5f;
+        } else if (f <= 2f) {
+            nice = 2f;
+        } else if (f <= 2.5f) {
+            nice = 2.5f;
+        } else if (f <= 3f) {
+            nice = 3f;
+        } else if (f <= 4f) {
+            nice = 4f;
+        } else if (f <= 5f) {
+            nice = 5f;
+        } else if (f <= 6f) {
+            nice = 6f;
+        } else if (f <= 8f) {
+            nice = 8f;
+        } else {
+            nice = 10f;
+        }
+        return nice * base;
+    }
+
+    private static String axisLabel(float value) {
+        if (Math.abs(value) < 0.05f) {
+            return "0";
+        }
+        return value >= 10f
+                ? String.format(Locale.US, "%.0f", value)
+                : String.format(Locale.US, "%.1f", value);
+    }
+
+    // 绘制单张折线图(左上角标签,网格刻度,纵轴按数据自动升降档)
+    private void drawChart(Canvas canvas, float left, float top, float right, float bottom,
+                           float[] data, Paint linePaint, String label, Paint labelPaint) {
+        canvas.drawText(label, left, top - labelPaint.ascent(), labelPaint);
+        float labelH = labelPaint.getFontMetrics().descent - labelPaint.getFontMetrics().ascent;
+        float plotTop = top + labelH + density * 7;
+
+        float max = 0f;
+        for (int i = 0; i < fpsHistoryCount; i++) {
+            float v = data[(fpsHistoryHead + i) % HISTORY];
+            if (v > max) {
+                max = v;
+            }
+        }
+        max = niceTop(max * 1.1f);
+
+        // 轴刻度最宽的一项决定绘图区左缘
+        float axisText = axisPaint.getTextSize();
+        float gutter = 0f;
+        for (int i = 0; i < 3; i++) {
+            float tw = axisPaint.measureText(axisLabel(max * (2 - i) / 2f));
+            if (tw > gutter) {
+                gutter = tw;
+            }
+        }
+        float plotLeft = left + gutter + 4 * density;
+        for (int i = 0; i < 3; i++) {
+            float gy = plotTop + (bottom - plotTop) * i / 2f;
+            canvas.drawLine(plotLeft, gy, right, gy, chartGridPaint);
+            canvas.drawText(axisLabel(max * (2 - i) / 2f), plotLeft - 4 * density,
+                    gy + axisText * 0.35f, axisPaint);
+        }
+        if (fpsHistoryCount > 0) {
+            drawSeries(canvas, data, fpsHistoryHead, fpsHistoryCount, plotLeft, plotTop, right, bottom, max, linePaint);
+        }
+    }
+
+    // 从最旧样本起按时间顺序连线
+    private void drawSeries(Canvas canvas, float[] data, int head, int count, float left, float top,
+                            float right, float bottom, float max, Paint paint) {
+        if (count == 1) {
+            float y = bottom - Math.max(0f, Math.min(1f, data[head] / max)) * (bottom - top);
+            canvas.drawCircle(left, y, 2 * density, paint);
+            return;
+        }
+        float step = (right - left) / (HISTORY - 1);
+        float prevX = 0f;
+        float prevY = 0f;
+        for (int i = 0; i < count; i++) {
+            int index = (head + i) % HISTORY;
+            float px = left + i * step;
+            float py = bottom - Math.max(0f, Math.min(1f, data[index] / max)) * (bottom - top);
+            if (i > 0) {
+                canvas.drawLine(prevX, prevY, px, py, paint);
+            }
+            prevX = px;
+            prevY = py;
+        }
+    }
+
+    // 触摸处理;抓住指针后本次手势的事件全部消费,网格当无事发生
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        if (!started) return false;
+        Scheduler scheduler = getService(Scheduler.KEY);
+        if (scheduler == null) return false;
+        viewWidth = scheduler.getViewWidth();
+        viewHeight = scheduler.getViewHeight();
+        ensurePosition(viewWidth, viewHeight);
+
+        int action = event.getActionMasked();
+        if (activePointerId < 0) {
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+                int index = event.getActionIndex();
+                if (hit(event.getX(index), event.getY(index))) {
+                    activePointerId = event.getPointerId(index);
+                    moved = false;
+                    snapping = false;
+                    downX = x;
+                    downY = y;
+                    downRawX = event.getRawX(index);
+                    downRawY = event.getRawY(index);
+                    return true;
+                }
+            }
+            return false;
+        }
+        int index = findPointerIndex(event, activePointerId);
+        if (index < 0) {
+            if (action == MotionEvent.ACTION_CANCEL) {
+                finishCancel();
+            }
+            return true;
+        }
+        if (action == MotionEvent.ACTION_MOVE) {
+            float dx = event.getRawX(index) - downRawX;
+            float dy = event.getRawY(index) - downRawY;
+            if (!moved) {
+                if (Math.abs(dx) <= touchSlop && Math.abs(dy) <= touchSlop) {
+                    return true;
+                }
+                moved = true;
+            }
+            int w = currentWidth();
+            int h = currentHeight();
+            if (w < viewWidth) {
+                x = clamp(downX + Math.round(dx), 0, viewWidth - w);
+            }
+            if (h < viewHeight) {
+                y = clamp(downY + Math.round(dy), 0, viewHeight - h);
+            }
+            requestRedraw();
+            return true;
+        }
+        if (action == MotionEvent.ACTION_POINTER_UP) {
+            if (event.getPointerId(event.getActionIndex()) == activePointerId) {
+                finishTouch();
+            }
+            return true;
+        }
+        if (action == MotionEvent.ACTION_UP) {
+            finishTouch();
+            return true;
+        }
+        if (action == MotionEvent.ACTION_CANCEL) {
+            finishCancel();
+        }
+        return true;
+    }
+
+    private boolean hit(float ex, float ey) {
+        int w = currentWidth();
+        int h = currentHeight();
+        return ex >= x && ex < x + w && ey >= y && ey < y + h;
+    }
+
+    private int findPointerIndex(MotionEvent event, int pointerId) {
+        for (int i = 0; i < event.getPointerCount(); i++) {
+            if (event.getPointerId(i) == pointerId) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void finishTouch() {
+        activePointerId = -1;
+        if (moved) {
+            snapToEdge();
+        } else {
+            toggleMode();
+        }
+        moved = false;
+        requestRedraw();
+    }
+
+    private void finishCancel() {
+        activePointerId = -1;
+        if (moved) {
+            snapToEdge();
+        }
+        moved = false;
+        requestRedraw();
+    }
+
+    // 面板/悬浮球切换;面板保持位置,收起成球时靠向最近的水平边
+    private void toggleMode() {
+        int oldWidth = currentWidth();
+        boolean toRight = viewWidth > 0 && x + oldWidth * 0.5f >= viewWidth * 0.5f;
+        expanded = !expanded;
+        if (expanded) {
+            refreshPanel();
+        }
+        int w = currentWidth();
+        int h = currentHeight();
+        if (viewWidth > 0) {
+            if (w >= viewWidth) {
+                x = 0;
+            } else if (expanded) {
+                x = clamp(x, 0, viewWidth - w);
+            } else {
+                x = toRight ? viewWidth - w : 0;
+            }
+        }
+        if (viewHeight > 0) {
+            if (h >= viewHeight) {
+                y = 0;
+            } else {
+                y = clamp(y, 0, viewHeight - h);
+            }
+        }
+        positioned = true;
+        requestRedraw();
+    }
+
+    // 悬浮球松手后横向贴边;面板只夹边界,某一维已铺满时固定不动
+    private void snapToEdge() {
+        int w = currentWidth();
+        int h = currentHeight();
+        if (expanded) {
+            // 面板只做边界约束,不自动贴边
+            if (viewWidth > 0) {
+                x = w >= viewWidth ? 0 : clamp(x, 0, viewWidth - w);
+            }
+            if (viewHeight > 0) {
+                y = h >= viewHeight ? 0 : clamp(y, 0, viewHeight - h);
+            }
+            return;
+        }
+        if (viewWidth > 0) {
+            int targetX;
+            if (w >= viewWidth) {
+                targetX = 0;
+            } else {
+                targetX = x + w * 0.5f >= viewWidth * 0.5f ? viewWidth - w : 0;
+            }
+            if (targetX != x) {
+                snapFromX = x;
+                snapToX = targetX;
+                snapStartNs = System.nanoTime();
+                snapping = true;
+                postFrame();
+            }
+        }
+        if (viewHeight > 0) {
+            y = h >= viewHeight ? 0 : clamp(y, 0, viewHeight - h);
+        }
+    }
+
+    // 悬浮球贴边动画;在绘制入口推进
+    private void stepSnap() {
+        if (!snapping || !started) return;
+        long elapsed = System.nanoTime() - snapStartNs;
+        float t = Math.min(1f, elapsed / (float) SNAP_NS);
+        float eased = 1f - (1f - t) * (1f - t);
+        x = Math.round(snapFromX + (snapToX - snapFromX) * eased);
+        if (t >= 1f) {
+            x = snapToX;
+            snapping = false;
+        } else {
+            postFrame();
+        }
+    }
+
+    // 首次摆放到左上角,之后只做边界约束
+    private void ensurePosition(int vw, int vh) {
+        viewWidth = vw;
+        viewHeight = vh;
+        if (!positioned) {
+            x = 0;
+            y = 0;
+            positioned = true;
+        }
+        if (viewWidth > 0) {
+            int w = currentWidth();
+            x = w >= viewWidth ? 0 : clamp(x, 0, viewWidth - w);
+        }
+        if (viewHeight > 0) {
+            int h = currentHeight();
+            y = h >= viewHeight ? 0 : clamp(y, 0, viewHeight - h);
+        }
+    }
+
+    private int currentWidth() {
+        return Math.max(1, Math.round(expanded ? panelWidth : ballSize));
+    }
+
+    private int currentHeight() {
+        return Math.max(1, Math.round(expanded ? panelHeight : ballSize));
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     // 纳秒转毫秒文本(两位小数，带单位)

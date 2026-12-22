@@ -81,6 +81,15 @@ public interface Scheduler extends Service {
     // 获取视窗下缘(视图高度 - 下内边距)
     int getWindowBottom();
 
+    // 设置整个 View 的宽高(含 padding)
+    void setViewSize(int width, int height);
+
+    // 获取整个 View 的宽度(含 padding)
+    int getViewWidth();
+
+    // 获取整个 View 的高度(含 padding)
+    int getViewHeight();
+
     // 设置视窗范围
     void setWindowRect(int left, int top, int right, int bottom);
 

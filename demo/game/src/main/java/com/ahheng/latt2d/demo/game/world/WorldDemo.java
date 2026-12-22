@@ -20,6 +20,7 @@ import com.ahheng.latt2d.render.AndroidViewRenderer;
 import com.ahheng.latt2d.render.canvas.LattView;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -44,6 +45,12 @@ public class WorldDemo extends UiPage implements HDSL, UiMod, MResMod {
     private static final double LATITUDE_SPAN = (double) Integer.MAX_VALUE * RENDER_SIZE; // 世界行到纬度的跨度
     private static final float CONTOUR_STEP = 0.04f; // 陆地等高线间距
     private static final int MAX_POOLED_CHUNKS = 32; // 复用渲染区块池上限
+
+    // 后台线程复用的临时缓冲区,避免每个视觉区块都分配半兆数组
+    private static final ThreadLocal<float[]> HEIGHT_SCRATCH = ThreadLocal.withInitial(
+        () -> new float[(RENDER_SIZE + 2) * (RENDER_SIZE + 2)]);
+    private static final ThreadLocal<int[]> COLOR_SCRATCH = ThreadLocal.withInitial(
+        () -> new int[RENDER_BLOCK_COUNT]);
 
     // 区块任务状态
     private static final int JOB_QUEUED = 0;
@@ -348,19 +355,40 @@ public class WorldDemo extends UiPage implements HDSL, UiMod, MResMod {
             }
             if (visiblePending) {
                 cancelRingJobs();
+                ArrayList<WorldJob> visible = new ArrayList<>();
                 for (WorldJob job : jobs.values()) {
                     if (job.visible) {
-                        submit(job);
+                        visible.add(job);
                     }
+                }
+                sortByDistance(visible);
+                for (WorldJob job : visible) {
+                    submit(job);
                 }
                 return;
             }
             ensureRingJobs();
+            ArrayList<WorldJob> queued = new ArrayList<>();
             for (WorldJob job : jobs.values()) {
                 if (job.state == JOB_QUEUED) {
-                    submit(job);
+                    queued.add(job);
                 }
             }
+            sortByDistance(queued);
+            for (WorldJob job : queued) {
+                submit(job);
+            }
+        }
+
+        // 把距离视窗中心近的区块排在前面,先出画面中间
+        private void sortByDistance(ArrayList<WorldJob> list) {
+            double centerX = (viewLeft + (double) viewRight) * 0.5;
+            double centerY = (viewTop + (double) viewBottom) * 0.5;
+            list.sort((a, b) -> Double.compare(
+                (a.chunkX - centerX) * (a.chunkX - centerX)
+                    + (a.chunkY - centerY) * (a.chunkY - centerY),
+                (b.chunkX - centerX) * (b.chunkX - centerX)
+                    + (b.chunkY - centerY) * (b.chunkY - centerY)));
         }
 
         private void ensureVisibleJobs() {
@@ -586,7 +614,7 @@ public class WorldDemo extends UiPage implements HDSL, UiMod, MResMod {
             long baseX = (long) chunkX * RENDER_SIZE;
             long baseZ = (long) chunkY * RENDER_SIZE;
             int stride = RENDER_SIZE + 2;
-            float[] borderHeights = new float[stride * stride];
+            float[] borderHeights = HEIGHT_SCRATCH.get();
 
             // 多采一圈高程,用来算坡度,免得区块接缝处露馅
             for (int z = -1; z <= RENDER_SIZE; z++) {
@@ -604,7 +632,7 @@ public class WorldDemo extends UiPage implements HDSL, UiMod, MResMod {
                     raws[i] = new RawChunk();
                 }
             }
-            int[] colors = new int[RENDER_BLOCK_COUNT];
+            int[] colors = COLOR_SCRATCH.get();
             for (int rawZ = 0; rawZ < RAW_PER_RENDER; rawZ++) {
                 for (int rawX = 0; rawX < RAW_PER_RENDER; rawX++) {
                     RawChunk raw = raws[rawZ * RAW_PER_RENDER + rawX];

@@ -11,7 +11,7 @@ import com.ahheng.latt2d.Key;
 import com.ahheng.latt2d.LayoutModel;
 
 // 布局引擎接口
-// offset 的取值范围：[-起始锚点尺寸, 0]
+// offset 的取值范围：(-起始锚点尺寸, 0]
 public interface LayoutEngine extends Service {
 
     Key<LayoutEngine> KEY = Key.of("layout.engine", LayoutEngine.class);
@@ -120,52 +120,6 @@ public interface LayoutEngine extends Service {
         // 单元格处理完毕(新模型)
         void onPostDiff(LayoutModel model);
 
-    }
-
-    // 跨平台跨语言兼容方法
-
-    static int min(int a, int b) {
-        if (a <= b) {
-            return a;
-        } else {
-            return b;
-        }
-    }
-
-    static int max(int a, int b) {
-        if (a >= b) {
-            return a;
-        } else {
-            return b;
-        }
-    }
-
-    static float min(float a, float b) {
-        if (a != a) {
-            return a;
-        }
-        if (b != b) {
-            return b;
-        }
-        if (a <= b) {
-            return a;
-        } else {
-            return b;
-        }
-    }
-
-    static float max(float a, float b) {
-        if (a != a) {
-            return a;
-        }
-        if (b != b) {
-            return b;
-        }
-        if (a >= b) {
-            return a;
-        } else {
-            return b;
-        }
     }
 
     // 降维打击！

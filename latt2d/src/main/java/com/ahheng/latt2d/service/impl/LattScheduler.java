@@ -44,6 +44,8 @@ public class LattScheduler extends BaseService implements Scheduler {
     private int windowTop;
     private int windowRight;
     private int windowBottom;
+    private int viewWidth;
+    private int viewHeight;
 
     public LattScheduler() {
         layoutEngine = new LattLayoutEngine(
@@ -194,7 +196,7 @@ public class LattScheduler extends BaseService implements Scheduler {
         LayoutModel model = layoutEngine.getLayoutModel();
         DyingHolderManager dhm = getService(DyingHolderManager.KEY);
         PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
-        return LayoutEngine.min(model.colStart, LayoutEngine.min(
+        return Math.min(model.colStart, Math.min(
             dhm != null ? dhm.getDyingLeft() : model.colStart,
             phm != null ? phm.getPrefetchLeft() : model.colStart
         ));
@@ -205,7 +207,7 @@ public class LattScheduler extends BaseService implements Scheduler {
         LayoutModel model = layoutEngine.getLayoutModel();
         DyingHolderManager dhm = getService(DyingHolderManager.KEY);
         PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
-        return LayoutEngine.min(model.rowStart, LayoutEngine.min(
+        return Math.min(model.rowStart, Math.min(
             dhm != null ? dhm.getDyingTop() : model.rowStart,
             phm != null ? phm.getPrefetchTop() : model.rowStart
         ));
@@ -216,7 +218,7 @@ public class LattScheduler extends BaseService implements Scheduler {
         LayoutModel model = layoutEngine.getLayoutModel();
         DyingHolderManager dhm = getService(DyingHolderManager.KEY);
         PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
-        return LayoutEngine.max(model.colEnd, LayoutEngine.max(
+        return Math.max(model.colEnd, Math.max(
             dhm != null ? dhm.getDyingRight() : model.colEnd,
             phm != null ? phm.getPrefetchRight() : model.colEnd
         ));
@@ -227,7 +229,7 @@ public class LattScheduler extends BaseService implements Scheduler {
         LayoutModel model = layoutEngine.getLayoutModel();
         DyingHolderManager dhm = getService(DyingHolderManager.KEY);
         PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
-        return LayoutEngine.max(model.rowEnd, LayoutEngine.max(
+        return Math.max(model.rowEnd, Math.max(
             dhm != null ? dhm.getDyingBottom() : model.rowEnd,
             phm != null ? phm.getPrefetchBottom() : model.rowEnd
         ));
@@ -279,10 +281,10 @@ public class LattScheduler extends BaseService implements Scheduler {
     @Override
     public void updateRange(int colStart, int rowStart, int colEnd, int rowEnd) {
         if (colStart > colEnd || rowStart > rowEnd) return;
-        int left = LayoutEngine.max(colStart, getRefreshLeft());
-        int right = LayoutEngine.min(colEnd, getRefreshRight());
-        int top = LayoutEngine.max(rowStart, getRefreshTop());
-        int bottom = LayoutEngine.min(rowEnd, getRefreshBottom());
+        int left = Math.max(colStart, getRefreshLeft());
+        int right = Math.min(colEnd, getRefreshRight());
+        int top = Math.max(rowStart, getRefreshTop());
+        int bottom = Math.min(rowEnd, getRefreshBottom());
         if (left > right || top > bottom) return;
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
         if (adp == null) return;
@@ -435,6 +437,22 @@ public class LattScheduler extends BaseService implements Scheduler {
     @Override
     public int getWindowBottom() {
         return windowBottom;
+    }
+
+    @Override
+    public void setViewSize(int width, int height) {
+        viewWidth = width;
+        viewHeight = height;
+    }
+
+    @Override
+    public int getViewWidth() {
+        return viewWidth;
+    }
+
+    @Override
+    public int getViewHeight() {
+        return viewHeight;
     }
 
     @Override

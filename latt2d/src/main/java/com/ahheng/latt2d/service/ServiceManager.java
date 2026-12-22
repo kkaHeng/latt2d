@@ -30,7 +30,7 @@ public class ServiceManager {
         rebuildSlots(SLOT_MIN);
     }
 
-    // 获取服务(直接映射缓存:键哈希定槽，命中直接读，未命中查表回填，不搬移其他槽)
+    // 获取服务(直接映射缓存:键哈希定槽，命中直接读，未命中查表回填，不搬移其他槽;类型一致性只在注册时校验)
     public <T extends Service> T get(Key<T> key) {
         Objects.requireNonNull(key, "键不能为空");
         int slot = key.hash & slotMask;
@@ -40,10 +40,6 @@ public class ServiceManager {
         Service service = services.get(key);
         if (service == null) {
             return null;
-        }
-        if (!key.clazz.isInstance(service)) {
-            // 动态一致性验证不通过
-            throw new IllegalArgumentException("服务类型错误，期望 " + key.clazz.getName() + "，实际为 " + service.getClass().getName());
         }
         slotKeys[slot] = key;
         slotServices[slot] = service;
