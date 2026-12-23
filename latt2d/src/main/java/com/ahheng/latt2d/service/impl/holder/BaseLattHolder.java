@@ -17,9 +17,10 @@ public abstract class BaseLattHolder {
     private float left; // 布局横坐标
     private float top; // 布局纵坐标
 
-    protected int col; // 列号
-    protected int row; // 行号
+    protected int col; // 列号(合并块内恒为主格列号)
+    protected int row; // 行号(合并块内恒为主格行号)
     protected int type; // 类型
+    private int renderStamp; // 排版/绘制去重戳(合并块跨多轨道槽位时一轮只处理一次)
 
     // 测量单元格
     // hasFixedWidth / hasFixedHeight 为 true 时表示 确定性 测量，width / height 为固定单元格尺寸
@@ -111,6 +112,16 @@ public abstract class BaseLattHolder {
     // 获取单元格在视窗中的纵坐标(基于视窗坐标系，含基础偏移，如边距)
     public float getTop() {
     	return top;
+    }
+
+    // 获取排版/绘制去重戳
+    public int getRenderStamp() {
+        return renderStamp;
+    }
+
+    // 设置排版/绘制去重戳
+    public void setRenderStamp(int renderStamp) {
+        this.renderStamp = renderStamp;
     }
 
 }

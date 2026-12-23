@@ -16,6 +16,8 @@ import com.ahheng.latt2d.service.EventListenerManager;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.MeasureManager;
+import com.ahheng.latt2d.service.MergeManager;
+import com.ahheng.latt2d.service.MergeRect;
 import com.ahheng.latt2d.service.PrefetchHolderManager;
 import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.ServiceManager;
@@ -165,6 +167,60 @@ public interface AndroidViewRenderer {
     default void deleteUserHeight(int row, int gravity) {
         SizeManager sm = getServiceManager().get(SizeManager.KEY);
         if (sm != null) sm.deleteUserHeight(row, gravity);
+    }
+
+    // 合并单元格(所有合并拓扑变更仅允许在布局空闲时调用，内部自动全量重刷)
+
+    default MergeManager getMergeManager() {
+        return getServiceManager().get(MergeManager.KEY);
+    }
+
+    // 合并以 (col, row) 为左上角、跨 spanCols 列 spanRows 行的矩形，返回合并块(1x1 返回 null)
+    default MergeRect merge(int col, int row, int spanCols, int spanRows) {
+        MergeManager mm = getMergeManager();
+        return mm != null ? mm.merge(col, row, spanCols, spanRows) : null;
+    }
+
+    // 合并指定轨道闭区间
+    default MergeRect mergeRect(int colStart, int rowStart, int colEnd, int rowEnd) {
+        MergeManager mm = getMergeManager();
+        return mm != null ? mm.mergeRect(colStart, rowStart, colEnd, rowEnd) : null;
+    }
+
+    // 拆分包含轨道坐标 (col, row) 的合并块
+    default boolean unmerge(int col, int row) {
+        MergeManager mm = getMergeManager();
+        return mm != null && mm.unmerge(col, row);
+    }
+
+    // 按主格坐标拆分合并块
+    default boolean unmergeMaster(int masterCol, int masterRow) {
+        MergeManager mm = getMergeManager();
+        return mm != null && mm.unmergeMaster(masterCol, masterRow);
+    }
+
+    // 清空全部合并关系
+    default void clearMerges() {
+        MergeManager mm = getMergeManager();
+        if (mm != null) mm.clearMerges();
+    }
+
+    // 是否存在跨多格的合并关系
+    default boolean hasMerges() {
+        MergeManager mm = getMergeManager();
+        return mm != null && mm.hasMerges();
+    }
+
+    // 合并块数量
+    default int getMergeCount() {
+        MergeManager mm = getMergeManager();
+        return mm != null ? mm.getMergeCount() : 0;
+    }
+
+    // 获取包含轨道坐标的合并矩形，未合并返回 null
+    default MergeRect getMergeAt(int col, int row) {
+        MergeManager mm = getMergeManager();
+        return mm != null ? mm.getMergeAt(col, row) : null;
     }
 
     // 数据更新

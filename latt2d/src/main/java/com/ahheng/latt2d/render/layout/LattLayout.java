@@ -33,6 +33,8 @@ import com.ahheng.latt2d.service.impl.LattScheduler;
 import com.ahheng.latt2d.service.impl.LattUserInputEdgeEffect;
 import com.ahheng.latt2d.service.impl.LattUserInputHandler;
 import com.ahheng.latt2d.service.LayoutScope;
+import com.ahheng.latt2d.service.MergeManager;
+import com.ahheng.latt2d.service.MergeRect;
 import com.ahheng.latt2d.service.impl.holder.BaseLattAdapter;
 import com.ahheng.latt2d.service.impl.holder.BaseLattHolder;
 
@@ -52,6 +54,7 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
     private Choreographer choreographer; // 帧回调驱动器
     private boolean frameScheduled; // 帧回调是否已挂载
     private boolean requestLayout; // 请求布局
+    private int renderStamp; // 排版/测量去重戳计数器
 
     private LattUserInputEdgeEffect edgeEffect; // 边缘触摸效果
 
@@ -252,6 +255,9 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         SizeManager sm = getServiceManager().get(SizeManager.KEY);
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
         if (sm == null || hm == null) return;
+        MergeManager mm = getServiceManager().get(MergeManager.KEY);
+        boolean hasMerge = mm != null && mm.hasMerges();
+        int stamp = ++renderStamp;
         // 小数部分只在原点截断一次，之后网格整体走纯整数，过零格不吸收误差
     	int x = (int) (getPaddingLeft() + model.offsetX);
         int col = model.colStart;
@@ -263,7 +269,25 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
                 int height = sm.getRowHeight(row);
                 LattHolder holder = (LattHolder) hm.getActiveHolder(col, row);
                 if (holder != null) {
-                    holder.layout(x, y, width, height);
+                    if (hasMerge) {
+                        if (holder.getRenderStamp() == stamp) {
+                            y += height;
+                            if (row == model.rowEnd) break;
+                            row++;
+                            continue;
+                        }
+                        holder.setRenderStamp(stamp);
+                        MergeRect rect = mm.getMergeByMaster(LayoutEngine.toId(holder.getCol(), holder.getRow()));
+                        if (rect != null) {
+                            holder.layout(getColX(rect.colStart), getRowY(rect.rowStart),
+                                    mm.sumWidth(rect.colStart, rect.colEnd),
+                                    mm.sumHeight(rect.rowStart, rect.rowEnd));
+                        } else {
+                            holder.layout(x, y, width, height);
+                        }
+                    } else {
+                        holder.layout(x, y, width, height);
+                    }
                 }
                 y += height;
                 if (row == model.rowEnd) break;
@@ -282,6 +306,9 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         SizeManager sm = getServiceManager().get(SizeManager.KEY);
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
         if (sm == null || hm == null) return;
+        MergeManager mm = getServiceManager().get(MergeManager.KEY);
+        boolean hasMerge = mm != null && mm.hasMerges();
+        int stamp = ++renderStamp;
     	int col = model.colStart;
         while (col <= model.colEnd) {
             int width = sm.getColWidth(col);
@@ -290,7 +317,24 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
                 int height = sm.getRowHeight(row);
                 LattHolder holder = (LattHolder) hm.getActiveHolder(col, row);
                 if (holder != null) {
-                    holder.measure(true, true, width, height);
+                    if (hasMerge) {
+                        if (holder.getRenderStamp() == stamp) {
+                            if (row == model.rowEnd) break;
+                            row++;
+                            continue;
+                        }
+                        holder.setRenderStamp(stamp);
+                        MergeRect rect = mm.getMergeByMaster(LayoutEngine.toId(holder.getCol(), holder.getRow()));
+                        if (rect != null) {
+                            holder.measure(true, true,
+                                    mm.sumWidth(rect.colStart, rect.colEnd),
+                                    mm.sumHeight(rect.rowStart, rect.rowEnd));
+                        } else {
+                            holder.measure(true, true, width, height);
+                        }
+                    } else {
+                        holder.measure(true, true, width, height);
+                    }
                 }
                 if (row == model.rowEnd) break;
                 row++;

@@ -12,6 +12,7 @@ import com.ahheng.latt2d.map.longmap.LongObjectMap;
 import com.ahheng.latt2d.service.DyingHolderManager;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
+import com.ahheng.latt2d.service.MergeManager;
 import com.ahheng.latt2d.service.impl.BaseService;
 import com.ahheng.latt2d.util.RangeUtils;
 
@@ -118,6 +119,7 @@ public class LattDyingHolderManager extends BaseService implements DyingHolderMa
 
         HolderManager hm = getService(HolderManager.KEY);
         if (hm == null) return;
+        MergeManager mm = getService(MergeManager.KEY);
 
         // 这才是真正的濒死区
         int left = getDyingLeft();
@@ -126,9 +128,16 @@ public class LattDyingHolderManager extends BaseService implements DyingHolderMa
         int bottom = getDyingBottom();
         for (LongObjectMap.Iterator<BaseLattHolder> it = dyingHolders.it(true); it.next(); ) {
             long id = it.key();
-            int col = LayoutEngine.col(id);
-            int row = LayoutEngine.row(id);
-            if (col < left || col > right || row < top || row > bottom) {
+            boolean outside;
+            if (mm != null) {
+                // 合并块按完整矩形判断，避免主格点远在外围但块边缘仍贴近视窗时被误清
+                outside = !mm.intersectsMerge(id, left, top, right, bottom);
+            } else {
+                int col = LayoutEngine.col(id);
+                int row = LayoutEngine.row(id);
+                outside = col < left || col > right || row < top || row > bottom;
+            }
+            if (outside) {
                 // 直接 呃啊~
                 BaseLattHolder holder = it.value();
                 it.remove();

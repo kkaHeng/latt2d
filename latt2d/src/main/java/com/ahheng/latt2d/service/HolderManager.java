@@ -36,7 +36,10 @@ public interface HolderManager extends Service {
     // 刷新行高
     void updateRowHeight(int row, int newHeight);
 
-    // 获取活跃单元格
+    // 记录本次 diff 的目标视窗轨道范围(闭区间；合并块部分虚格滑出但块仍相交时不离职)
+    default void setTargetWindow(int colStart, int rowStart, int colEnd, int rowEnd) {}
+
+    // 获取活跃单元格(若坐标属于合并块，返回该合并块的主格实例)
     BaseLattHolder getActiveHolder(int col, int row);
 
     // 重建单元格，只重建视窗内的，濒死区/预取区里的直接回收

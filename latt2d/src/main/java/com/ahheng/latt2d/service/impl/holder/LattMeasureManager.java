@@ -15,6 +15,8 @@ import com.ahheng.latt2d.service.DyingHolderManager;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.MeasureManager;
+import com.ahheng.latt2d.service.MergeManager;
+import com.ahheng.latt2d.service.MergeRect;
 import com.ahheng.latt2d.service.PrefetchHolderManager;
 import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.SizeManager;
@@ -36,11 +38,16 @@ public class LattMeasureManager extends BaseService implements MeasureManager {
     @Override
     public void measureCol(int col, int rowStart, int rowEnd) {
         if (getColMeasureMode(col) != LayoutEngine.MEASURE_MODE_WIDTH) return;
+        MergeManager mm = getService(MergeManager.KEY);
         int row = rowStart;
         while (row <= rowEnd) {
-            BaseLattHolder holder = stage(col, row);
-            if (holder != null) {
-                unspecified(holder);
+            // 跨格合并块不参与单列宽测量，避免合并总宽污染单列尺寸
+            MergeRect rect = mm != null ? mm.getMergeAt(col, row) : null;
+            if (rect == null) {
+                BaseLattHolder holder = stage(col, row);
+                if (holder != null) {
+                    unspecified(holder);
+                }
             }
             if (row == rowEnd) break;
             row++;
@@ -50,11 +57,16 @@ public class LattMeasureManager extends BaseService implements MeasureManager {
     @Override
     public void measureRow(int row, int colStart, int colEnd) {
         if (getRowMeasureMode(row) != LayoutEngine.MEASURE_MODE_HEIGHT) return;
+        MergeManager mm = getService(MergeManager.KEY);
         int col = colStart;
         while (col <= colEnd) {
-            BaseLattHolder holder = stage(col, row);
-            if (holder != null) {
-                unspecified(holder);
+            // 跨格合并块不参与单行高测量
+            MergeRect rect = mm != null ? mm.getMergeAt(col, row) : null;
+            if (rect == null) {
+                BaseLattHolder holder = stage(col, row);
+                if (holder != null) {
+                    unspecified(holder);
+                }
             }
             if (col == colEnd) break;
             col++;

@@ -24,6 +24,8 @@ import com.ahheng.latt2d.service.EventListenerManager;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.LayoutScope;
+import com.ahheng.latt2d.service.MergeManager;
+import com.ahheng.latt2d.service.MergeRect;
 import com.ahheng.latt2d.service.PrefetchHolderManager;
 import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.ServiceManager;
@@ -52,6 +54,7 @@ public class LattView extends View implements AndroidViewRenderer {
     private boolean frameScheduled; // 帧回调是否已挂载
     private final Choreographer choreographer = Choreographer.getInstance(); // 帧回调驱动器
     private boolean requestLayout; // 在事务期间请求布局
+    private int renderStamp; // 排版/绘制去重戳计数器
 
     private boolean firstStart = true; // 是否首次启动
     private boolean seekEnabled; // 距离无关跳转
@@ -216,6 +219,9 @@ public class LattView extends View implements AndroidViewRenderer {
         SizeManager sm = getServiceManager().get(SizeManager.KEY);
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
         if (sm == null || hm == null) return;
+        MergeManager mm = getServiceManager().get(MergeManager.KEY);
+        boolean hasMerge = mm != null && mm.hasMerges();
+        int stamp = ++renderStamp;
     	int col = model.colStart;
         float x = getPaddingLeft() + model.offsetX;
         while (col <= model.colEnd) {
@@ -226,7 +232,25 @@ public class LattView extends View implements AndroidViewRenderer {
                 int height = sm.getRowHeight(row);
                 BaseLattHolder holder = hm.getActiveHolder(col, row);
                 if (holder != null) {
-                    holder.layout(x, y, width, height);
+                    if (hasMerge) {
+                        if (holder.getRenderStamp() == stamp) {
+                            y += height;
+                            if (row == model.rowEnd) break;
+                            row++;
+                            continue;
+                        }
+                        holder.setRenderStamp(stamp);
+                        MergeRect rect = mm.getMergeByMaster(LayoutEngine.toId(holder.getCol(), holder.getRow()));
+                        if (rect != null) {
+                            holder.layout(getColX(rect.colStart), getRowY(rect.rowStart),
+                                    mm.sumWidth(rect.colStart, rect.colEnd),
+                                    mm.sumHeight(rect.rowStart, rect.rowEnd));
+                        } else {
+                            holder.layout(x, y, width, height);
+                        }
+                    } else {
+                        holder.layout(x, y, width, height);
+                    }
                 }
                 y += height;
                 if (row == model.rowEnd) break;
@@ -254,12 +278,16 @@ public class LattView extends View implements AndroidViewRenderer {
                     scheduler.getWindowLeft() + scheduler.getWindowWidth(),
                     scheduler.getWindowTop() + scheduler.getWindowHeight());
         }
+        MergeManager mm = getServiceManager().get(MergeManager.KEY);
+        boolean hasMerge = mm != null && mm.hasMerges();
+        int stamp = ++renderStamp;
         int col = model.colStart;
         while (col <= model.colEnd) {
             int row = model.rowStart;
             while (row <= model.rowEnd) {
                 BaseLattHolder holder = hm.getActiveHolder(col, row);
-                if (holder != null) {
+                if (holder != null && (!hasMerge || holder.getRenderStamp() != stamp)) {
+                    holder.setRenderStamp(stamp);
                     LattHolder lattHolder = (LattHolder) holder;
                     float l = lattHolder.getLeft();
                     float t = lattHolder.getTop();

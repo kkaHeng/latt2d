@@ -14,6 +14,8 @@ import com.ahheng.latt2d.map.longqueue.LongQueue;
 import com.ahheng.latt2d.service.DyingHolderManager;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
+import com.ahheng.latt2d.service.MergeManager;
+import com.ahheng.latt2d.service.MergeRect;
 import com.ahheng.latt2d.service.PrefetchHolderManager;
 import com.ahheng.latt2d.service.Viewport;
 import com.ahheng.latt2d.service.impl.BaseService;
@@ -180,11 +182,18 @@ public class LattPrefetchHolderManager extends BaseService implements PrefetchHo
         int pr = getPrefetchRight();
         int pb = getPrefetchBottom();
         HolderManager hm = getService(HolderManager.KEY);
+        MergeManager mm = getService(MergeManager.KEY);
         for (LongObjectMap.Iterator<BaseLattHolder> it = prefetchHolders.it(true); it.next(); ) {
             long id = it.key();
-            int col = LayoutEngine.col(id);
-            int row = LayoutEngine.row(id);
-            if (col < pl || col > pr || row < pt || row > pb) {
+            boolean outside;
+            if (mm != null) {
+                outside = !mm.intersectsMerge(id, pl, pt, pr, pb);
+            } else {
+                int col = LayoutEngine.col(id);
+                int row = LayoutEngine.row(id);
+                outside = col < pl || col > pr || row < pt || row > pb;
+            }
+            if (outside) {
                 // 直接流产
                 BaseLattHolder holder = it.value();
                 it.remove();
@@ -192,19 +201,19 @@ public class LattPrefetchHolderManager extends BaseService implements PrefetchHo
             }
         }
 
-        // 只把运动方向前方条带(预取矩形 - 视窗矩形)内未持有的坐标入队
+        // 只把运动方向前方条带(预取矩形 - 视窗矩形)内未持有的坐标入队(队列与四池均以主格键去重)
         prefetchQueue.clear();
         if (pt < rowStart) {
-            enqueueRegion(pl, pr, pt, rowStart - 1);
+            enqueueRegion(pl, pr, pt, rowStart - 1, mm);
         }
         if (rowEnd < pb) {
-            enqueueRegion(pl, pr, rowEnd + 1, pb);
+            enqueueRegion(pl, pr, rowEnd + 1, pb, mm);
         }
         if (pl < colStart) {
-            enqueueRegion(pl, colStart - 1, rowStart, rowEnd);
+            enqueueRegion(pl, colStart - 1, rowStart, rowEnd, mm);
         }
         if (colEnd < pr) {
-            enqueueRegion(colEnd + 1, pr, rowStart, rowEnd);
+            enqueueRegion(colEnd + 1, pr, rowStart, rowEnd, mm);
         }
         // 记录一下峰值
         prefetchQueuePeak = Math.max(prefetchQueuePeak, prefetchQueue.size());
@@ -217,8 +226,8 @@ public class LattPrefetchHolderManager extends BaseService implements PrefetchHo
         int count = 0;
         while (prefetchQueue.size() > 0 && count < prefetchCount) {
             // 准备怀上了
-            long id = prefetchQueue.dequeue();
-            prefetchOne(hm, LayoutEngine.col(id), LayoutEngine.row(id));
+            long masterId = prefetchQueue.dequeue();
+            prefetchOne(hm, masterId);
             count++;
         }
     }
@@ -231,20 +240,37 @@ public class LattPrefetchHolderManager extends BaseService implements PrefetchHo
     @Override
     public void add(long id) {
         if (!enabled) return;
-        prefetchQueue.enqueue(id);
+        MergeManager mm = getService(MergeManager.KEY);
+        int col = LayoutEngine.col(id);
+        int row = LayoutEngine.row(id);
+        long masterId = mm != null ? mm.getMasterId(col, row) : id;
+        enqueueMaster(masterId, mm);
     }
 
-    // 预取指定单元格
-    private void prefetchOne(HolderManager hm, int col, int row) {
-        long id = LayoutEngine.toId(col, row);
-        DyingHolderManager dhm = getService(DyingHolderManager.KEY);
-        if ((hm != null && hm.getActiveHolder(col, row) != null) ||
-            (dhm != null && dhm.has(id)) ||
-            prefetchHolders.has(id)) {
+    private void enqueueMaster(long masterId, MergeManager mm) {
+        if (hasAnyPool(masterId, mm)) return;
+        MergeRect rect = mm != null ? mm.getMergeByMaster(masterId) : null;
+        if (rect != null) {
+            // 只预取与当前预取保留范围有交集的主格
+            if (!rect.intersects(getPrefetchLeft(), getPrefetchTop(), getPrefetchRight(), getPrefetchBottom())) return;
+        }
+        prefetchQueue.enqueue(masterId);
+    }
+
+    // 预取指定单元格(入参统一按主格解释)
+    private void prefetchOne(HolderManager hm, long masterId) {
+        MergeManager mm = getService(MergeManager.KEY);
+        if (hasAnyPool(masterId, mm)) {
             return; // 早就出生了，跳过
         }
+        int col = LayoutEngine.col(masterId);
+        int row = LayoutEngine.row(masterId);
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
         if (adp == null) return;
+        if (col < adp.getLeftBound() || col > adp.getRightBound()
+                || row < adp.getTopBound() || row > adp.getBottomBound()) {
+            return; // 数据边界外不预取
+        }
         int type = adp.getHolderType(col, row);
         BaseLattHolder holder = hm != null ? hm.obtain(type) : null;
         if (holder == null) return; // 稀疏坐标，跳过
@@ -254,23 +280,25 @@ public class LattPrefetchHolderManager extends BaseService implements PrefetchHo
         if (vp != null) {
             vp.bindHolder(holder, col, row);
         }
-        prefetchHolders.put(id, holder);
+        prefetchHolders.put(masterId, holder);
     }
 
-    // 遍历闭区间矩形，把四池均未持有的坐标入队
-    private void enqueueRegion(int cStart, int cEnd, int rStart, int rEnd) {
+    private boolean hasAnyPool(long masterId, MergeManager mm) {
         HolderManager hm = getService(HolderManager.KEY);
         DyingHolderManager dhm = getService(DyingHolderManager.KEY);
+        if (prefetchHolders.has(masterId)) return true;
+        if (dhm != null && dhm.has(masterId)) return true;
+        return hm != null && hm.getActiveHolder(LayoutEngine.col(masterId), LayoutEngine.row(masterId)) != null;
+    }
+
+    // 遍历闭区间矩形，把四池均未持有的坐标按主格去重后入队
+    private void enqueueRegion(int cStart, int cEnd, int rStart, int rEnd, MergeManager mm) {
         int c = cStart;
         while (c <= cEnd) {
             int r = rStart;
             while (r <= rEnd) {
-                long id = LayoutEngine.toId(c, r);
-                if ((hm == null || hm.getActiveHolder(c, r) == null) &&
-                    (dhm == null || !dhm.has(id)) &&
-                    !prefetchHolders.has(id)) {
-                    prefetchQueue.enqueue(id);
-                }
+                long masterId = mm != null ? mm.getMasterId(c, r) : LayoutEngine.toId(c, r);
+                enqueueMaster(masterId, mm);
                 if (r == rEnd) break;
                 r++;
             }

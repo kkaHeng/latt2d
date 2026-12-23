@@ -34,6 +34,7 @@ import com.ahheng.latt2d.demo.basic.BenchmarkDemo;
 import com.ahheng.latt2d.demo.grid.BaseGridDemo;
 import com.ahheng.latt2d.demo.grid.FreeScrollGridDemo;
 import com.ahheng.latt2d.demo.grid.GridEditor;
+import com.ahheng.latt2d.demo.grid.MergeGridDemo;
 import com.ahheng.latt2d.demo.grid.MultiTypeGridDemo;
 import com.ahheng.latt2d.demo.grid.PaintGridDemo;
 import com.ahheng.latt2d.demo.grid.SizeGridDemo;
@@ -72,6 +73,7 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         new DemoInfo("多类型单元格", "多种颜色的单元格按柏林噪声分布，同色自然成片", "广度", MultiTypeGridDemo.class),
         new DemoInfo("绘画白板", "在网格画布上自由涂鸦，笔迹随时间缓缓淡出", "广度", PaintGridDemo.class),
         new DemoInfo("数据更新", "单元格内容定时变化，可按格子/行/列/区域单独刷新", "广度", UpdateGridDemo.class),
+        new DemoInfo("合并单元格", "严格矩形合并：虚格共享主格实例，跨块滑动不重建，支持随机合并与 Int32 全域", "广度", MergeGridDemo.class),
         new DemoInfo("基准测试", "引擎性能基准：滚动吞吐、索引查找与数据一致性", "广度", BenchmarkDemo.class)
     );
 

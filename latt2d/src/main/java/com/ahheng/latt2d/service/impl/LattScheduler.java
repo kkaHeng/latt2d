@@ -14,6 +14,8 @@ import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.LayoutScope;
 import com.ahheng.latt2d.service.MeasureManager;
+import com.ahheng.latt2d.service.MergeManager;
+import com.ahheng.latt2d.service.MergeRect;
 import com.ahheng.latt2d.service.PrefetchHolderManager;
 import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.ServiceManager;
@@ -24,6 +26,9 @@ import com.ahheng.latt2d.service.impl.holder.LattDyingHolderManager;
 import com.ahheng.latt2d.service.impl.holder.LattHolderManager;
 import com.ahheng.latt2d.service.impl.holder.LattMeasureManager;
 import com.ahheng.latt2d.service.impl.holder.LattPrefetchHolderManager;
+
+import java.util.ArrayList;
+import java.util.List;
 
 // 核心调度器
 // 谷歌会把所有摸多线程的人打飞
@@ -114,6 +119,9 @@ public class LattScheduler extends BaseService implements Scheduler {
 
                     @Override
                     public void onPreDiff(int colStart, int rowStart, int colEnd, int rowEnd) {
+                        // 同步目标视窗给单元格管理器，供合并块判断整格是否离开
+                        HolderManager hm = getService(HolderManager.KEY);
+                        if (hm != null) hm.setTargetWindow(colStart, rowStart, colEnd, rowEnd);
                         // 这里如果不提前裁剪，回收池可能没有能用的单元格，diff 就会去新建，导致多出来一部分幽灵
                         DyingHolderManager dhm = getService(DyingHolderManager.KEY);
                         if (dhm != null) dhm.clip(colStart, rowStart, colEnd, rowEnd);
@@ -263,16 +271,27 @@ public class LattScheduler extends BaseService implements Scheduler {
 
     @Override
     public void update(int col, int row) {
-        if (col < getRefreshLeft() || col > getRefreshRight()
-                || row < getRefreshTop() || row > getRefreshBottom()) {
+        MergeManager mm = getService(MergeManager.KEY);
+        MergeRect rect = mm != null ? mm.getMergeAt(col, row) : null;
+        int left = rect != null ? rect.colStart : col;
+        int right = rect != null ? rect.colEnd : col;
+        int top = rect != null ? rect.rowStart : row;
+        int bottom = rect != null ? rect.rowEnd : row;
+        if (right < getRefreshLeft() || left > getRefreshRight()
+                || bottom < getRefreshTop() || top > getRefreshBottom()) {
+            return;
+        }
+        BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+        if (rect != null && adp != null && !adp.contains(left, top, right, bottom)) {
+            snap();
             return;
         }
         LayoutScope scope = getService(LayoutScope.KEY);
         if (scope != null) scope.enter(TAG_UPDATE);
         try {
             HolderManager hm = getService(HolderManager.KEY);
-            if (hm != null) hm.rebuild(col, row);
-            remeasureRange(col, row, col, row);
+            if (hm != null) hm.rebuild(left, top);
+            remeasureRange(left, top, right, bottom);
         } finally {
             if (scope != null) scope.exit();
         }
@@ -297,11 +316,24 @@ public class LattScheduler extends BaseService implements Scheduler {
         if (scope != null) scope.enter(TAG_UPDATE_RANGE);
         try {
             HolderManager hm = getService(HolderManager.KEY);
+            MergeManager mm = getService(MergeManager.KEY);
+            boolean hasMerge = mm != null && mm.hasMerges();
+            if (hasMerge) {
+                // 先按合并块主格各刷一次，再刷非合并普通槽位，避免一个合并块被重复重建
+                List<MergeRect> rects = new ArrayList<>();
+                mm.collectMergesIn(left, top, right, bottom, rects);
+                for (int i = 0; i < rects.size(); i++) {
+                    MergeRect rect = rects.get(i);
+                    if (hm != null) hm.rebuild(rect.colStart, rect.rowStart);
+                }
+            }
             int col = left;
             while (col <= right) {
                 int row = top;
                 while (row <= bottom) {
-                    if (hm != null) hm.rebuild(col, row);
+                    if (!hasMerge || mm.getMergeAt(col, row) == null) {
+                        if (hm != null) hm.rebuild(col, row);
+                    }
                     if (row == bottom) break;
                     row++;
                 }
@@ -320,16 +352,8 @@ public class LattScheduler extends BaseService implements Scheduler {
         LayoutScope scope = getService(LayoutScope.KEY);
         if (scope != null) scope.enter(TAG_UPDATE_COL);
         try {
-            HolderManager hm = getService(HolderManager.KEY);
-            int top = getRefreshTop();
-            int bottom = getRefreshBottom();
-            int row = top;
-            while (row <= bottom) {
-                if (hm != null) hm.rebuild(col, row);
-                if (row == bottom) break;
-                row++;
-            }
-            remeasureRange(col, top, col, bottom);
+            rebuildLine(true, col);
+            remeasureRange(col, getRefreshTop(), col, getRefreshBottom());
             BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
             if (adp != null && !adp.containsCol(col)) {
                 snap();
@@ -345,22 +369,42 @@ public class LattScheduler extends BaseService implements Scheduler {
         LayoutScope scope = getService(LayoutScope.KEY);
         if (scope != null) scope.enter(TAG_UPDATE_ROW);
         try {
-            HolderManager hm = getService(HolderManager.KEY);
-            int left = getRefreshLeft();
-            int right = getRefreshRight();
-            int col = left;
-            while (col <= right) {
-                if (hm != null) hm.rebuild(col, row);
-                if (col == right) break;
-                col++;
-            }
-            remeasureRange(left, row, right, row);
+            rebuildLine(false, row);
+            remeasureRange(getRefreshLeft(), row, getRefreshRight(), row);
             BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
             if (adp != null && !adp.containsRow(row)) {
                 snap();
             }
         } finally {
             if (scope != null) scope.exit();
+        }
+    }
+
+    // 按列或按行重建刷新范围内的槽位，合并块按主格去重
+    private void rebuildLine(boolean isCol, int fixed) {
+        HolderManager hm = getService(HolderManager.KEY);
+        MergeManager mm = getService(MergeManager.KEY);
+        boolean hasMerge = mm != null && mm.hasMerges();
+        int start = isCol ? getRefreshTop() : getRefreshLeft();
+        int end = isCol ? getRefreshBottom() : getRefreshRight();
+        long lastMaster = 0L;
+        boolean hasLast = false;
+        int pos = start;
+        while (true) {
+            int col = isCol ? fixed : pos;
+            int row = isCol ? pos : fixed;
+            if (hasMerge) {
+                long masterId = mm.getMasterId(col, row);
+                if (!hasLast || masterId != lastMaster) {
+                    if (hm != null) hm.rebuild(col, row);
+                    lastMaster = masterId;
+                    hasLast = true;
+                }
+            } else {
+                if (hm != null) hm.rebuild(col, row);
+            }
+            if (pos == end) break;
+            pos++;
         }
     }
 
@@ -398,6 +442,7 @@ public class LattScheduler extends BaseService implements Scheduler {
         manager.register(PrefetchHolderManager.KEY, new LattPrefetchHolderManager());
         manager.register(MeasureManager.KEY, new LattMeasureManager());
         manager.register(SizeManager.KEY, new LattSizeManager());
+        manager.register(MergeManager.KEY, new LattMergeManager());
     }
 
     // 设置适配器
@@ -481,5 +526,9 @@ public class LattScheduler extends BaseService implements Scheduler {
         if (hm != null) hm.clear();
         SizeManager sm = getService(SizeManager.KEY);
         if (sm != null) sm.clear();
+        MergeManager mm = getService(MergeManager.KEY);
+        if (mm != null) {
+            ((LattMergeManager) mm).clearSilent();
+        }
     }
 }
