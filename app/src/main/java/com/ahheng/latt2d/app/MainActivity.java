@@ -32,6 +32,7 @@ import com.ahheng.latt2d.demo.DemoInfo;
 import com.ahheng.latt2d.demo.ProxyActivity;
 import com.ahheng.latt2d.demo.basic.BenchmarkDemo;
 import com.ahheng.latt2d.demo.grid.BaseGridDemo;
+import com.ahheng.latt2d.demo.grid.ExcelGridDemo;
 import com.ahheng.latt2d.demo.grid.FreeScrollGridDemo;
 import com.ahheng.latt2d.demo.grid.GridEditor;
 import com.ahheng.latt2d.demo.grid.MergeGridDemo;
@@ -79,6 +80,7 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
 
     private final List<DemoInfo> depthDemos = Arrays.asList(
         new DemoInfo("表格编辑", "网格电子表格：CSV/TSV 导入导出、单元格编辑与行列增删排序", "深度", GridEditor.class),
+        new DemoInfo("Excel 表格", "电子表格编辑器（开发中）", "深度", ExcelGridDemo.class),
         new DemoInfo("步步为营", "经典桌游 Quoridor：移动棋子或放挡板拦路，先抵达对边者胜", "深度", QuoridorDemo.class),
         new DemoInfo("贪吃蛇", "经典贪吃蛇：吃苹果成长提速，撞墙撞身即败，支持双操控方式，菜单可开 AI 托管代玩", "深度", SnakeDemo.class),
         new DemoInfo("五子棋", "五子连线即胜：人机/机机对战，四档 AI 难度，支持大棋盘", "深度", GomokuDemo.class),
