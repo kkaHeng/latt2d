@@ -1,9 +1,16 @@
-package com.ahheng.latt2d.demo.util;
+/*
+ * Copyright (c) 2026 阿恒
+ * Licensed under the MIT + NO CLAUDE License (MITNC-1.0).
+ * See the LICENSE file in the project root for full license text.
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
+ */
+
+package com.ahheng.latt2d.map.longmap;
 
 import java.util.Arrays;
 
 // 长整数哈希集合(开放寻址,线性探测)
-public class LongHashSet {
+public class LongHashSet implements LongSet {
 
     private static final byte STATE_EMPTY = 0; // 空槽
     private static final byte STATE_USED = 1; // 占用
@@ -36,6 +43,7 @@ public class LongHashSet {
         deadCount = 0;
     }
 
+    @Override
     public boolean add(long key) {
         int slot = findInsertSlot(key);
         if (slot < 0) {
@@ -54,6 +62,7 @@ public class LongHashSet {
         return true;
     }
 
+    @Override
     public boolean remove(long key) {
         int slot = findSlot(key);
         if (slot < 0) {
@@ -69,23 +78,28 @@ public class LongHashSet {
         return true;
     }
 
+    @Override
     public boolean has(long key) {
         return findSlot(key) >= 0;
     }
 
+    @Override
     public int size() {
         return count;
     }
 
+    @Override
     public boolean isEmpty() {
         return count == 0;
     }
 
     // 迭代(正序)
+    @Override
     public Iterator it() {
-        return it(false);
+        return new TableIterator(false);
     }
 
+    @Override
     public void clear() {
         if (count == 0 && deadCount == 0) {
             return; // 本来就空,省一次整表清扫
@@ -97,7 +111,7 @@ public class LongHashSet {
 
     // 墓碑删除零搬移，遍历方向不影响删除性能
     public Iterator it(boolean reverse) {
-        return new Iterator(reverse);
+        return new TableIterator(reverse);
     }
 
     // 查找键所在槽，未命中返回 -1
@@ -169,17 +183,18 @@ public class LongHashSet {
         return (int) (h ^ (h >>> 32)) & mask;
     }
 
-    public class Iterator {
+    public class TableIterator implements Iterator {
 
         private final boolean reverse; // 遍历方向
         private int cursor; // 游标
         private int slot; // 当前槽
 
-        Iterator(boolean reverse) {
+        TableIterator(boolean reverse) {
             this.reverse = reverse;
             cursor = reverse ? keys.length : 0;
         }
 
+        @Override
         public boolean next() {
             if (reverse) {
                 while (cursor > 0) {
@@ -202,10 +217,12 @@ public class LongHashSet {
             return false;
         }
 
+        @Override
         public long value() {
             return keys[slot];
         }
 
+        @Override
         public void remove() {
             states[slot] = STATE_DEAD;
             keys[slot] = 0L;

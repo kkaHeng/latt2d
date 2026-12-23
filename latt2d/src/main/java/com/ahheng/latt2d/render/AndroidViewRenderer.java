@@ -22,6 +22,7 @@ import com.ahheng.latt2d.service.PrefetchHolderManager;
 import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.ServiceManager;
 import com.ahheng.latt2d.service.SizeManager;
+import com.ahheng.latt2d.service.UpdateService;
 import com.ahheng.latt2d.service.UserInputHandler;
 import com.ahheng.latt2d.service.impl.event.LattHolderEventListener;
 import com.ahheng.latt2d.service.impl.holder.BaseLattAdapter;
@@ -49,7 +50,7 @@ public interface AndroidViewRenderer {
         if (s != null) s.sync(dx, dy);
     }
 
-    // 距离无关跳转
+    // 距离无关跳转(立即执行；未消费的脏区域会在下次 onLayout 按新视窗自动裁剪，不会与之冲突)
     default void seek(int col, int row, float dx, float dy) {
         Scheduler s = getScheduler();
         if (s != null) s.seek(col, row, dx, dy);
@@ -60,7 +61,7 @@ public interface AndroidViewRenderer {
         seek(col, row, 0, 0);
     }
 
-    // 吸附回有效范围
+    // 吸附回有效范围(立即执行)
     default void snap() {
         Scheduler s = getScheduler();
         if (s != null) s.snap();
@@ -223,31 +224,35 @@ public interface AndroidViewRenderer {
         return mm != null ? mm.getMergeAt(col, row) : null;
     }
 
-    // 数据更新
+    // 数据更新(全部合并延迟到下次 onLayout 统一执行)
+
+    default UpdateService getUpdateService() {
+        return getServiceManager().get(UpdateService.KEY);
+    }
 
     default void update(int col, int row) {
-        Scheduler s = getScheduler();
-        if (s != null) s.update(col, row);
+        UpdateService us = getUpdateService();
+        if (us != null) us.update(col, row);
     }
 
     default void updateRange(int colStart, int rowStart, int colEnd, int rowEnd) {
-        Scheduler s = getScheduler();
-        if (s != null) s.updateRange(colStart, rowStart, colEnd, rowEnd);
+        UpdateService us = getUpdateService();
+        if (us != null) us.updateRange(colStart, rowStart, colEnd, rowEnd);
     }
 
     default void updateCol(int col) {
-        Scheduler s = getScheduler();
-        if (s != null) s.updateCol(col);
+        UpdateService us = getUpdateService();
+        if (us != null) us.updateCol(col);
     }
 
     default void updateRow(int row) {
-        Scheduler s = getScheduler();
-        if (s != null) s.updateRow(row);
+        UpdateService us = getUpdateService();
+        if (us != null) us.updateRow(row);
     }
 
     default void updateAll() {
-        Scheduler s = getScheduler();
-        if (s != null) s.updateAll();
+        UpdateService us = getUpdateService();
+        if (us != null) us.updateAll();
     }
 
     // 濒死区与预取区

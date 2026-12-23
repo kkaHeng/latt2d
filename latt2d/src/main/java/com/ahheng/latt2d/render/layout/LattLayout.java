@@ -26,6 +26,7 @@ import com.ahheng.latt2d.service.PrefetchHolderManager;
 import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.ServiceManager;
 import com.ahheng.latt2d.service.SizeManager;
+import com.ahheng.latt2d.service.UpdateService;
 import com.ahheng.latt2d.service.UserInputHandler;
 import com.ahheng.latt2d.service.Viewport;
 import com.ahheng.latt2d.service.impl.LattDebugPanel;
@@ -59,11 +60,12 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
     private LattUserInputEdgeEffect edgeEffect; // 边缘触摸效果
 
     private boolean firstStart = true; // 是否首次启动
-    private boolean seekEnabled; // 距离无关跳转
+    private boolean seekEnabled; // 是否有待 onLayout 执行的距离无关跳转
     private int seekCol; // 冷启动列号
     private int seekRow; // 冷启动行号
     private float seekDx; // 冷启动水平像素偏移
     private float seekDy; // 冷启动垂直像素偏移
+    private boolean snapEnabled; // 是否有待 onLayout 执行的吸附
 
     // 视窗
     private Viewport viewport = new Viewport() {
@@ -171,6 +173,8 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         scheduler.init(new ServiceManager());
         scope = getServiceManager().get(LayoutScope.KEY);
         getServiceManager().register(Viewport.KEY, viewport);
+        UpdateService us = getServiceManager().get(UpdateService.KEY);
+        if (us != null) us.setLayoutRequester(this::requestLayout);
         userInputHandler = new LattUserInputHandler(context);
         getServiceManager().register(UserInputHandler.KEY, userInputHandler);
         getServiceManager().register(LattUserInputEdgeEffect.KEY, (
@@ -190,22 +194,24 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         Adapter adp = getAdapter();
         if (adp != null) {
             if (seekEnabled) {
-                // 用户冷启动
                 seekEnabled = false;
                 scheduler.seek(seekCol, seekRow, seekDx, seekDy);
+                firstStart = false;
             } else if (firstStart) {
                 // 自动冷启动
                 firstStart = false;
                 scheduler.seek(adp.getLeftBound(), adp.getTopBound());
             }
+            if (snapEnabled) {
+                snapEnabled = false;
+                scheduler.snap();
+            }
         }
-        if (requestLayout) {
-            // 单元格可能会被 addView，上次 layout 发生在 requestLayout() 前，这里补一下
-            // 承接 onMeasure(int widthMeasureSpec, int heightMeasureSpec)，听从系统调度
-            requestLayout = false;
-            LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-            if (le != null) layout(le.getLayoutModel());
-        }
+        UpdateService us = getServiceManager().get(UpdateService.KEY);
+        if (us != null) us.flush(); // 统一消费合并后的脏区域更新
+        requestLayout = false;
+        LayoutEngine leNow = getServiceManager().get(LayoutEngine.KEY);
+        if (leNow != null) layout(leNow.getLayoutModel());
     }
 
     @Override
@@ -393,6 +399,9 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
     	scheduler.setAdapter(adapter);
         firstStart = true;
         seekEnabled = false;
+        snapEnabled = false;
+        UpdateService us = getServiceManager().get(UpdateService.KEY);
+        if (us != null) us.discardPending();
         requestLayout();
     }
 
@@ -430,17 +439,16 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         return debugEnabled;
     }
 
-    // 距离无关跳转(冷启动)
+    // 距离无关跳转(立即执行；若窗口尺寸尚未就绪未生效则暂存到 onLayout 补执行)
     @Override
     public void seek(int col, int row) {
         seek(col, row, 0, 0);
     }
 
-    // 距离无关跳转(冷启动，可携带初始像素偏移)
     @Override
     public void seek(int col, int row, float dx, float dy) {
-        firstStart = false;
-    	seekEnabled = true;
+        seekEnabled = true;
+        snapEnabled = false;
         seekCol = col;
         seekRow = row;
         seekDx = dx;
@@ -448,12 +456,11 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         requestLayout();
     }
 
-    // 将视窗吸附回数据边界内
+    // 将视窗吸附回数据边界内(渲染层延迟到 onLayout 执行)
     @Override
     public void snap() {
-        firstStart = false;
+        snapEnabled = true;
         cancelAnimator();
-        scheduler.snap();
         requestLayout();
     }
 
@@ -461,6 +468,9 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
     public boolean onInterceptTouchEvent(MotionEvent ev) {
         if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
             return false;
+        }
+        if (userInputHandler != null && userInputHandler.isDisallowIntercept()) {
+            return false; // 已申请不拦截时父容器绝不拦截
         }
         return !scheduler.isEmpty() && isInteracting();
     }
@@ -476,7 +486,9 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
             return true; // 面板消费,子视图当无事发生
         }
         if (!scheduler.isEmpty()) {
-            userInputHandler.onTouchEvent(event);
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN || !userInputHandler.isDisallowIntercept()) {
+                userInputHandler.onTouchEvent(event);
+            }
         }
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {

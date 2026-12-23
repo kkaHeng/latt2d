@@ -14,6 +14,7 @@ import com.ahheng.latt2d.service.DyingHolderManager;
 import com.ahheng.latt2d.service.EventListenerManager;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
+import com.ahheng.latt2d.service.LayoutScope;
 import com.ahheng.latt2d.service.MeasureManager;
 import com.ahheng.latt2d.service.MergeManager;
 import com.ahheng.latt2d.service.MergeRect;
@@ -25,6 +26,7 @@ import com.ahheng.latt2d.service.impl.BaseService;
 import com.ahheng.latt2d.service.impl.event.LattHolderEventListener;
 
 import java.util.ArrayDeque;
+import java.util.List;
 
 // 单元格管理器
 public class LattHolderManager extends BaseService implements HolderManager {
@@ -72,6 +74,8 @@ public class LattHolderManager extends BaseService implements HolderManager {
                 MergeRect rect = mm != null ? mm.getMergeByMaster(masterId) : null;
                 int w = rect != null && mm != null ? mm.sumWidth(rect.colStart, rect.colEnd) : sm.getColWidth(mc);
                 int h = rect != null && mm != null ? mm.sumHeight(rect.rowStart, rect.rowEnd) : sm.getRowHeight(mr);
+                holder.spanWidth = w;
+                holder.spanHeight = h;
                 holder.measure(true, true, w, h);
             }
             Viewport vp = getService(Viewport.KEY);
@@ -202,21 +206,13 @@ public class LattHolderManager extends BaseService implements HolderManager {
         SizeManager sm = getService(SizeManager.KEY);
         MergeManager mm = getService(MergeManager.KEY);
         if (sc == null || sm == null) return;
+        boolean hasMerge = mm != null && mm.hasMerges();
         int row = sc.getRefreshTop();
         int end = sc.getRefreshBottom();
-        long lastId = 0L;
-        boolean hasLast = false;
         while (row <= end) {
-            int mc = mm != null ? mm.getMasterCol(col, row) : col;
-            int mr = mm != null ? mm.getMasterRow(col, row) : row;
-            long masterId = LayoutEngine.toId(mc, mr);
-            if (!hasLast || masterId != lastId) {
-                MergeRect rect = mm != null ? mm.getMergeByMaster(masterId) : null;
-                int w = rect != null && mm != null ? mm.sumWidth(rect.colStart, rect.colEnd) : newWidth;
-                int h = rect != null && mm != null ? mm.sumHeight(rect.rowStart, rect.rowEnd) : sm.getRowHeight(mr);
-                resize(masterId, w, h);
-                lastId = masterId;
-                hasLast = true;
+            // 合并块不在此按普通列宽重测，其总宽增量补偿由 remeasureMergedOnCol 负责
+            if (!hasMerge || mm.getMergeAt(col, row) == null) {
+                resize(LayoutEngine.toId(col, row), newWidth, sm.getRowHeight(row));
             }
             if (row == end) break;
             row++;
@@ -229,24 +225,62 @@ public class LattHolderManager extends BaseService implements HolderManager {
         SizeManager sm = getService(SizeManager.KEY);
         MergeManager mm = getService(MergeManager.KEY);
         if (sc == null || sm == null) return;
+        boolean hasMerge = mm != null && mm.hasMerges();
         int col = sc.getRefreshLeft();
         int end = sc.getRefreshRight();
-        long lastId = 0L;
-        boolean hasLast = false;
         while (col <= end) {
-            int mc = mm != null ? mm.getMasterCol(col, row) : col;
-            int mr = mm != null ? mm.getMasterRow(col, row) : row;
-            long masterId = LayoutEngine.toId(mc, mr);
-            if (!hasLast || masterId != lastId) {
-                MergeRect rect = mm != null ? mm.getMergeByMaster(masterId) : null;
-                int w = rect != null && mm != null ? mm.sumWidth(rect.colStart, rect.colEnd) : sm.getColWidth(mc);
-                int h = rect != null && mm != null ? mm.sumHeight(rect.rowStart, rect.rowEnd) : newHeight;
-                resize(masterId, w, h);
-                lastId = masterId;
-                hasLast = true;
+            if (!hasMerge || mm.getMergeAt(col, row) == null) {
+                resize(LayoutEngine.toId(col, row), sm.getColWidth(col), newHeight);
             }
             if (col == end) break;
             col++;
+        }
+    }
+
+    @Override
+    public void remeasureMergedOnCol(int col, int oldWidth, int newWidth) {
+        if (oldWidth == newWidth || activeHolders.size() == 0) return;
+        MergeManager mm = getService(MergeManager.KEY);
+        if (mm == null || !mm.hasMerges()) return;
+        int delta = newWidth - oldWidth;
+        java.util.ArrayList<BaseLattHolder> targets = new java.util.ArrayList<>();
+        for (LongObjectMap.Iterator<BaseLattHolder> it = activeHolders.it(); it.next(); ) {
+            MergeRect rect = mm.getMergeByMaster(it.key());
+            // 只收集跨过该列的合并块；用差值替换指定部分的尺寸，与引擎 contentWidth 增量同步一致
+            if (rect != null && col >= rect.colStart && col <= rect.colEnd) {
+                targets.add(it.value());
+            }
+        }
+        for (int i = 0; i < targets.size(); i++) {
+            BaseLattHolder holder = targets.get(i);
+            int newSpanW = holder.spanWidth + delta;
+            if (newSpanW != holder.spanWidth) {
+                holder.spanWidth = newSpanW;
+                holder.measure(true, true, holder.spanWidth, holder.spanHeight);
+            }
+        }
+    }
+
+    @Override
+    public void remeasureMergedOnRow(int row, int oldHeight, int newHeight) {
+        if (oldHeight == newHeight || activeHolders.size() == 0) return;
+        MergeManager mm = getService(MergeManager.KEY);
+        if (mm == null || !mm.hasMerges()) return;
+        int delta = newHeight - oldHeight;
+        java.util.ArrayList<BaseLattHolder> targets = new java.util.ArrayList<>();
+        for (LongObjectMap.Iterator<BaseLattHolder> it = activeHolders.it(); it.next(); ) {
+            MergeRect rect = mm.getMergeByMaster(it.key());
+            if (rect != null && row >= rect.rowStart && row <= rect.rowEnd) {
+                targets.add(it.value());
+            }
+        }
+        for (int i = 0; i < targets.size(); i++) {
+            BaseLattHolder holder = targets.get(i);
+            int newSpanH = holder.spanHeight + delta;
+            if (newSpanH != holder.spanHeight) {
+                holder.spanHeight = newSpanH;
+                holder.measure(true, true, holder.spanWidth, holder.spanHeight);
+            }
         }
     }
 
@@ -310,6 +344,86 @@ public class LattHolderManager extends BaseService implements HolderManager {
         }
         recycle(holder);
     }
+
+    // 带查重的单元格重建/重绑入口：先查 visited，重入直接跳过；未重入先记入坐标再执行
+    public void rebuildCell(int col, int row, com.ahheng.latt2d.map.longmap.LongSet visited) {
+        long id = LayoutEngine.toId(col, row);
+        if (visited != null && !visited.add(id)) return; // 逻辑坐标已处理过，重入直接拒绝
+        rebuild(col, row); // 无论最终数据或结构是否变动，坐标都已标记已处理
+        markCovered(col, row, visited);
+    }
+
+    private void markCovered(int col, int row, com.ahheng.latt2d.map.longmap.LongSet visited) {
+        if (visited == null) return;
+        MergeManager mm = getService(MergeManager.KEY);
+        MergeRect rect = mm != null ? mm.getMergeAt(col, row) : null;
+        if (rect != null) {
+            int c = rect.colStart;
+            while (true) {
+                int r = rect.rowStart;
+                while (true) {
+                    visited.add(LayoutEngine.toId(c, r));
+                    if (r == rect.rowEnd) break;
+                    r++;
+                }
+                if (c == rect.colEnd) break;
+                c++;
+            }
+        }
+    }
+
+    @Override
+    public void updateCell(int col, int row, com.ahheng.latt2d.map.longmap.LongSet visited) {
+        long id = LayoutEngine.toId(col, row);
+        if (visited != null && !visited.add(id)) return; // 先查重，重复直接跳过；未重入先加入集合
+        BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+        MergeManager mm = getService(MergeManager.KEY);
+        SizeManager sm = getService(SizeManager.KEY);
+        Viewport vp = getService(Viewport.KEY);
+        if (adp == null || sm == null) return;
+
+        MergeRect rect = mm != null ? mm.getMergeAt(col, row) : null;
+        int mc = rect != null ? rect.colStart : col;
+        int mr = rect != null ? rect.rowStart : row;
+        long masterKey = LayoutEngine.toId(mc, mr);
+
+        BaseLattHolder active = activeHolders.get(masterKey);
+        if (active != null) {
+            if (adp.getHolderType(mc, mr) != active.type) {
+                rebuild(mc, mr); // 类型改变走销毁重建
+            } else {
+                rebindHolderNow(active, mc, mr, masterKey); // 原地重绑
+            }
+        } else {
+            DyingHolderManager dhm = getService(DyingHolderManager.KEY);
+            PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
+            boolean inPool = (dhm != null && dhm.peek(masterKey) != null) || (phm != null && phm.peek(masterKey) != null);
+            if (inPool) rebuild(mc, mr);
+        }
+        // 合并块覆盖到的虚格坐标也一并记入(避免同块后续坐标重复触发主格刷新)
+        markCovered(col, row, visited);
+    }
+
+    private void rebindHolderNow(BaseLattHolder active, int mc, int mr, long masterKey) {
+        BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+        MergeManager mm = getService(MergeManager.KEY);
+        SizeManager sm = getService(SizeManager.KEY);
+        Viewport vp = getService(Viewport.KEY);
+        if (adp == null || sm == null) return;
+        MergeRect mrect = mm != null ? mm.getMergeByMaster(masterKey) : null;
+        int w = mrect != null && mm != null ? mm.sumWidth(mrect.colStart, mrect.colEnd) : sm.getColWidth(mc);
+        int h = mrect != null && mm != null ? mm.sumHeight(mrect.rowStart, mrect.rowEnd) : sm.getRowHeight(mr);
+        if (vp != null) vp.bindHolder(active, mc, mr);
+        active.spanWidth = w;
+        active.spanHeight = h;
+        active.measure(true, true, w, h);
+        active.invalidate();
+    }
+
+    private int getRefreshL() { Scheduler sc = getService(Scheduler.KEY); return sc != null ? sc.getRefreshLeft() : 0; }
+    private int getRefreshR() { Scheduler sc = getService(Scheduler.KEY); return sc != null ? sc.getRefreshRight() : -1; }
+    private int getRefreshT() { Scheduler sc = getService(Scheduler.KEY); return sc != null ? sc.getRefreshTop() : 0; }
+    private int getRefreshB() { Scheduler sc = getService(Scheduler.KEY); return sc != null ? sc.getRefreshBottom() : -1; }
 
     // 回收全部数据池实例(活跃/濒死/预取/预载，全部转入回收池保留利用价值)
 

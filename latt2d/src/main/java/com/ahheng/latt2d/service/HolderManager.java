@@ -11,7 +11,10 @@ import com.ahheng.latt2d.Key;
 import com.ahheng.latt2d.map.longmap.LongObjectMap;
 import com.ahheng.latt2d.service.impl.holder.BaseLattHolder;
 
+import com.ahheng.latt2d.map.longmap.LongSet;
+
 import java.util.ArrayDeque;
+import java.util.List;
 
 // 单元格管理器
 public interface HolderManager extends Service {
@@ -36,6 +39,12 @@ public interface HolderManager extends Service {
     // 刷新行高
     void updateRowHeight(int row, int newHeight);
 
+    // 列宽从 oldWidth 变为 newWidth 后，对跨过该列的活跃合并块按差值增量补偿总宽并重新测量
+    default void remeasureMergedOnCol(int col, int oldWidth, int newWidth) {}
+
+    // 行高从 oldHeight 变为 newHeight 后，对跨过该行的活跃合并块按差值增量补偿总高并重新测量
+    default void remeasureMergedOnRow(int row, int oldHeight, int newHeight) {}
+
     // 记录本次 diff 的目标视窗轨道范围(闭区间；合并块部分虚格滑出但块仍相交时不离职)
     default void setTargetWindow(int colStart, int rowStart, int colEnd, int rowEnd) {}
 
@@ -44,6 +53,9 @@ public interface HolderManager extends Service {
 
     // 重建单元格，只重建视窗内的，濒死区/预取区里的直接回收
     void rebuild(int col, int row);
+
+    // 更新指定逻辑坐标对应的单元格实例；并把本次更新覆盖到的逻辑坐标ID(如合并块的主格与虚格坐标)加入 visited 集合
+    default void updateCell(int col, int row, LongSet visited) {}
 
     // 回收全部数据池实例
     void recycleData();

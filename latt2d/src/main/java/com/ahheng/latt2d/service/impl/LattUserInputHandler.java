@@ -60,9 +60,8 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
             edgeEffect = getService(UserInputEdgeEffect.KEY);
         }
 
-        if (!disallowIntercept) {
-            gestureDetector.onTouchEvent(event);
-        }
+        if (disallowIntercept) return; // 禁止拦截期间不喂给手势识别器，杜绝网格自行滚动
+        gestureDetector.onTouchEvent(event);
 
         if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_UP) {
             disallowIntercept = false;
@@ -72,17 +71,26 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
 
     @Override
     public boolean isInteracting() {
-        return interacting;
+        return !disallowIntercept && interacting;
     }
 
     @Override
     public boolean isFlinging() {
-        return flingEnabled && !scroller.isFinished();
+        return !disallowIntercept && flingEnabled && !scroller.isFinished();
     }
 
     @Override
     public void requestDisallowInterceptTouchEvent(boolean disallowIntercept) {
         this.disallowIntercept = disallowIntercept;
+        if (disallowIntercept) {
+            interacting = false;
+            cancelAnimator();
+        }
+    }
+
+    @Override
+    public boolean isDisallowIntercept() {
+        return disallowIntercept;
     }
 
     @Override

@@ -21,6 +21,8 @@ public abstract class BaseLattHolder {
     protected int row; // 行号(合并块内恒为主格行号)
     protected int type; // 类型
     private int renderStamp; // 排版/绘制去重戳(合并块跨多轨道槽位时一轮只处理一次)
+    int spanWidth; // 合并块缓存总宽(轨道列宽变化时按增量补偿维护)
+    int spanHeight; // 合并块缓存总高(轨道行高变化时按增量补偿维护)
 
     // 测量单元格
     // hasFixedWidth / hasFixedHeight 为 true 时表示 确定性 测量，width / height 为固定单元格尺寸

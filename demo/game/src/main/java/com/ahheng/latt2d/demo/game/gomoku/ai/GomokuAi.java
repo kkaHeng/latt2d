@@ -2,7 +2,8 @@ package com.ahheng.latt2d.demo.game.gomoku.ai;
 
 import com.ahheng.latt2d.demo.ai.AiCancel;
 import com.ahheng.latt2d.demo.ai.GameAi;
-import com.ahheng.latt2d.demo.util.LongHashSet;
+import com.ahheng.latt2d.map.longmap.LongHashSet;
+import com.ahheng.latt2d.map.longmap.LongSet;
 import com.ahheng.latt2d.service.LayoutEngine;
 
 import java.util.ArrayList;
@@ -216,7 +217,7 @@ public final class GomokuAi implements GameAi<GomokuBoard> {
         if (board.stoneCount == 0) {
             return result;
         }
-        var seen = new LongHashSet();
+        LongSet seen = new LongHashSet();
         for (var it = board.getCells().it(); it.next(); ) {
             int col = LayoutEngine.col(it.key());
             int row = LayoutEngine.row(it.key());

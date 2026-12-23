@@ -14,6 +14,7 @@ import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.LayoutScope;
 import com.ahheng.latt2d.service.MeasureManager;
 import com.ahheng.latt2d.service.SizeManager;
+import com.ahheng.latt2d.service.UpdateService;
 import com.ahheng.latt2d.service.impl.holder.BaseLattAdapter;
 
 // 尺寸管理器
@@ -93,6 +94,7 @@ public class LattSizeManager extends BaseService implements SizeManager {
         if (scope != null) scope.enter(TAG_WIDTH);
         try {
             hm.updateColWidth(col, width);
+            hm.remeasureMergedOnCol(col, oldWidth, width);
             le.updateWidth(col, oldWidth, width, gravity);
         } finally {
             if (scope != null) scope.exit();
@@ -130,6 +132,7 @@ public class LattSizeManager extends BaseService implements SizeManager {
         if (scope != null) scope.enter(TAG_HEIGHT);
         try {
             hm.updateRowHeight(row, height);
+            hm.remeasureMergedOnRow(row, oldHeight, height);
             le.updateHeight(row, oldHeight, height, gravity);
         } finally {
             if (scope != null) scope.exit();
@@ -202,12 +205,23 @@ public class LattSizeManager extends BaseService implements SizeManager {
 
     @Override
     public void setDefaultWidth(int width) {
+        int oldWidth = defaultWidth;
         defaultWidth = width;
+        if (oldWidth != width) scheduleFullRefreshOnDefaultChange();
     }
 
     @Override
     public void setDefaultHeight(int height) {
+        int oldHeight = defaultHeight;
         defaultHeight = height;
+        if (oldHeight != height) scheduleFullRefreshOnDefaultChange();
+    }
+
+    // 默认尺寸变更影响未指定用户宽/高的轨道，在已有适配器时合并入队一次全量刷新
+    private void scheduleFullRefreshOnDefaultChange() {
+        if (getService(BaseLattAdapter.KEY) == null) return;
+        UpdateService us = getService(UpdateService.KEY);
+        if (us != null) us.updateAll();
     }
 
     @Override

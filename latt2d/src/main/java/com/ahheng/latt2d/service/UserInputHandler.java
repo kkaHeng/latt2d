@@ -29,6 +29,9 @@ public interface UserInputHandler extends Service {
     // 请求是否禁止拦截事件(不处理输入，让单元格接管事件)
     void requestDisallowInterceptTouchEvent(boolean disallowIntercept);
 
+    // 当前是否处于禁止拦截状态
+    default boolean isDisallowIntercept() { return false; }
+
     // 处理滚动动画(返回是否续杯)
     boolean computeScroll();
 

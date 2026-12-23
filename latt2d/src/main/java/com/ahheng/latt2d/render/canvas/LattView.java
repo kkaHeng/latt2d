@@ -30,6 +30,7 @@ import com.ahheng.latt2d.service.PrefetchHolderManager;
 import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.ServiceManager;
 import com.ahheng.latt2d.service.SizeManager;
+import com.ahheng.latt2d.service.UpdateService;
 import com.ahheng.latt2d.service.UserInputHandler;
 import com.ahheng.latt2d.service.Viewport;
 import com.ahheng.latt2d.service.impl.LattDebugPanel;
@@ -57,11 +58,12 @@ public class LattView extends View implements AndroidViewRenderer {
     private int renderStamp; // 排版/绘制去重戳计数器
 
     private boolean firstStart = true; // 是否首次启动
-    private boolean seekEnabled; // 距离无关跳转
+    private boolean seekEnabled; // 是否有待 onLayout 执行的距离无关跳转
     private int seekCol; // 冷启动列号
     private int seekRow; // 冷启动行号
     private float seekDx; // 冷启动水平像素偏移
     private float seekDy; // 冷启动垂直像素偏移
+    private boolean snapEnabled; // 是否有待 onLayout 执行的吸附
 
     private TouchTarget touchTargets; // 触摸目标链表(每个目标绑定一组指针)
     private boolean disallowIntercept; // 是否禁止拦截事件(不处理输入，让单元格接管事件)
@@ -169,6 +171,8 @@ public class LattView extends View implements AndroidViewRenderer {
         scheduler.init(new ServiceManager());
         scope = getServiceManager().get(LayoutScope.KEY);
         getServiceManager().register(Viewport.KEY, viewport);
+        UpdateService us = getServiceManager().get(UpdateService.KEY);
+        if (us != null) us.setLayoutRequester(this::requestLayout);
         getServiceManager().register(UserInputHandler.KEY, (
             userInputHandler = new LattUserInputHandler(context))
         );
@@ -203,15 +207,24 @@ public class LattView extends View implements AndroidViewRenderer {
         Adapter adp = getAdapter();
         if (adp != null) {
             if (seekEnabled) {
-                // 用户冷启动
+                // 用户跳转(与冷启动同路径在 onLayout 执行)
                 seekEnabled = false;
                 scheduler.seek(seekCol, seekRow, seekDx, seekDy);
+                firstStart = false;
             } else if (firstStart) {
                 // 自动冷启动
                 firstStart = false;
                 scheduler.seek(adp.getLeftBound(), adp.getTopBound());
             }
+            if (snapEnabled) {
+                snapEnabled = false;
+                scheduler.snap();
+            }
         }
+        UpdateService us = getServiceManager().get(UpdateService.KEY);
+        if (us != null) us.flush(); // 统一消费合并后的脏区域更新(内部按当前视窗求交)
+        LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
+        if (le != null) layout(le.getLayoutModel());
     }
 
     // 视窗排版
@@ -317,22 +330,26 @@ public class LattView extends View implements AndroidViewRenderer {
         }
 
         int action = event.getActionMasked();
-        userInputHandler.onTouchEvent(event);
-
         if (action == MotionEvent.ACTION_DOWN) {
             disallowIntercept = false;
-            userInputHandler.requestDisallowInterceptTouchEvent(false);
+            userInputHandler.onTouchEvent(event); // 内部同步重置 disallowIntercept=false
             edgeEffect.finish();
             clearTouchTargets();
             addTouchTarget(findHolderAt(event.getX(), event.getY()),
                     1 << event.getPointerId(0), event, 0);
             return true;
         }
+        // 只在未申请不拦截时交由输入处理器驱动网格滚动；禁止拦截期间网格完全不碰事件过程
+        if (!disallowIntercept) {
+            userInputHandler.onTouchEvent(event);
+        }
 
         if (action == MotionEvent.ACTION_POINTER_DOWN) {
-            int index = event.getActionIndex();
-            addTouchTarget(findHolderAt(event.getX(index), event.getY(index)),
-                    1 << event.getPointerId(index), event, index);
+            if (!disallowIntercept) {
+                int index = event.getActionIndex();
+                addTouchTarget(findHolderAt(event.getX(index), event.getY(index)),
+                        1 << event.getPointerId(index), event, index);
+            }
             return true;
         }
 
@@ -355,6 +372,7 @@ public class LattView extends View implements AndroidViewRenderer {
                 dispatchHolderEvent(t, MotionEvent.ACTION_UP);
             }
             clearTouchTargets();
+            disallowIntercept = false;
             edgeEffect.release();
             postInvalidateOnAnimation();
             return true;
@@ -516,6 +534,9 @@ public class LattView extends View implements AndroidViewRenderer {
         scheduler.setAdapter(adapter);
         firstStart = true;
         seekEnabled = false;
+        snapEnabled = false;
+        UpdateService us = getServiceManager().get(UpdateService.KEY);
+        if (us != null) us.discardPending(); // 换适配器时丢弃旧数据域遗留的脏请求
         requestLayout();
     }
 
@@ -591,17 +612,16 @@ public class LattView extends View implements AndroidViewRenderer {
         return debugEnabled;
     }
 
-    // 距离无关跳转(冷启动)
+    // 距离无关跳转(渲染层延迟到 onLayout 执行)
     @Override
     public void seek(int col, int row) {
         seek(col, row, 0, 0);
     }
 
-    // 距离无关跳转(冷启动，可携带初始像素偏移)
     @Override
     public void seek(int col, int row, float dx, float dy) {
-        firstStart = false;
-    	seekEnabled = true;
+        seekEnabled = true;
+        snapEnabled = false;
         seekCol = col;
         seekRow = row;
         seekDx = dx;
@@ -609,12 +629,11 @@ public class LattView extends View implements AndroidViewRenderer {
         requestLayout();
     }
 
-    // 将视窗吸附回数据边界内
+    // 将视窗吸附回数据边界内(渲染层延迟到 onLayout 执行)
     @Override
     public void snap() {
-        firstStart = false;
+        snapEnabled = true;
         cancelAnimator();
-        scheduler.snap();
         requestLayout();
     }
 

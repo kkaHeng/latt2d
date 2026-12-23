@@ -100,11 +100,15 @@ public class LattMeasureManager extends BaseService implements MeasureManager {
         Scheduler sc = getService(Scheduler.KEY);
         if (sm == null || sc == null) return;
         int oldWidth = sm.getColWidth(col);
+        MergeManager mm = getService(MergeManager.KEY);
         measuredWidths.remove(col);
         measureCol(col, sc.getRefreshTop(), sc.getRefreshBottom());
         int width = sm.getColWidth(col);
         HolderManager hm = getService(HolderManager.KEY);
-        if (hm != null) hm.updateColWidth(col, width);
+        if (hm != null) {
+            hm.updateColWidth(col, width);
+            if (mm != null && mm.hasMerges()) hm.remeasureMergedOnCol(col, oldWidth, width);
+        }
         LayoutEngine le = getService(LayoutEngine.KEY);
         if (le != null) le.updateWidth(col, oldWidth, width, LayoutEngine.DIMEN_GRAVITY_START);
     }
@@ -116,11 +120,15 @@ public class LattMeasureManager extends BaseService implements MeasureManager {
         Scheduler sc = getService(Scheduler.KEY);
         if (sm == null || sc == null) return;
         int oldHeight = sm.getRowHeight(row);
+        MergeManager mm = getService(MergeManager.KEY);
         measuredHeights.remove(row);
         measureRow(row, sc.getRefreshLeft(), sc.getRefreshRight());
         int height = sm.getRowHeight(row);
         HolderManager hm = getService(HolderManager.KEY);
-        if (hm != null) hm.updateRowHeight(row, height);
+        if (hm != null) {
+            hm.updateRowHeight(row, height);
+            if (mm != null && mm.hasMerges()) hm.remeasureMergedOnRow(row, oldHeight, height);
+        }
         LayoutEngine le = getService(LayoutEngine.KEY);
         if (le != null) le.updateHeight(row, oldHeight, height, LayoutEngine.DIMEN_GRAVITY_START);
     }

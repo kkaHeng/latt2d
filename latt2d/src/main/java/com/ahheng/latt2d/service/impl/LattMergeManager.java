@@ -9,6 +9,9 @@ package com.ahheng.latt2d.service.impl;
 
 import com.ahheng.latt2d.map.longmap.LongObjHash;
 import com.ahheng.latt2d.map.longmap.LongObjectMap;
+import com.ahheng.latt2d.LayoutModel;
+import com.ahheng.latt2d.service.HolderManager;
+import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.LayoutScope;
 import com.ahheng.latt2d.service.MergeManager;
 import com.ahheng.latt2d.service.MergeRect;
@@ -171,10 +174,27 @@ public class LattMergeManager extends BaseService implements MergeManager {
         }
     }
 
-    // 拓扑变更统一收口：全量重刷数据池
+    // 合并拓扑变更在同一布局事务内完成原子全量重建：合并块活跃实例本就不多，一次作用域闭合统一排版，不绘制中间态
     private void refreshAfterTopologyChange() {
+        LayoutEngine le = getService(LayoutEngine.KEY);
+        HolderManager hm = getService(HolderManager.KEY);
         Scheduler sc = getService(Scheduler.KEY);
-        if (sc != null) sc.updateAll();
+        LayoutScope scope = getService(LayoutScope.KEY);
+        if (le == null || hm == null || sc == null) return;
+        if (scope != null) scope.enter("merge.topology");
+        try {
+            LayoutModel model = le.getLayoutModel();
+            boolean started = !model.isEmpty();
+            int col = model.colStart, row = model.rowStart;
+            float ox = model.offsetX, oy = model.offsetY;
+            hm.recycleData();
+            le.reset();
+            if (started) {
+                sc.seek(col, row, ox, oy);
+            }
+        } finally {
+            if (scope != null) scope.exit();
+        }
     }
 
     private void checkIdle() {
