@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.view.View;
 import android.widget.LinearLayout;
 
 import androidx.viewpager.widget.ViewPager;
@@ -149,7 +150,7 @@ public class MergeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 ) {
                     @Override
                     public LattView.LattHolder onCreateLattHolder(int type) {
-                        return new MergeCanvasHolder(myContext());
+                        return new MergeCanvasHolder(myContext(), color(M_COLOR_PRIMARY_CONTAINER), color(M_COLOR_ON_PRIMARY_CONTAINER));
                     }
                     @Override
                     public void onBindLattHolder(LattView.LattHolder holder, int col, int row) {
@@ -177,7 +178,7 @@ public class MergeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 ) {
                     @Override
                     public LattLayout.LattHolder onCreateLattHolder(int type) {
-                        return new MergeLayoutHolder(myContext());
+                        return new MergeLayoutHolder(myContext(), color(M_COLOR_PRIMARY_CONTAINER), color(M_COLOR_ON_PRIMARY_CONTAINER));
                     }
                     @Override
                     public void onBindLattHolder(LattLayout.LattHolder holder, int col, int row) {
@@ -194,8 +195,8 @@ public class MergeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private void applyPresetMerges(AndroidViewRenderer renderer) {
         int[][] presets = {
             {0, 0, 3, 2}, {3, 0, 2, 4}, {0, 2, 3, 3},
-            {-4, -3, 3, 2}, {-6, 1, 3, 4}, {5, 0, 3, 2},
-            {6, 3, 3, 3}, {-3, 4, 3, 2}, {1, -4, 4, 2}
+            {-4, -3, 3, 2}, {-6, 0, 3, 4}, {5, 0, 3, 2},
+            {6, 3, 3, 3}, {-3, 4, 3, 2}, {0, -4, 4, 2}
         };
         for (int[] p : presets) {
             try {
@@ -257,13 +258,13 @@ public class MergeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         private final GradientDrawable normalBg;
         private final GradientDrawable mergeBg;
 
-        MergeCanvasHolder(Context context) {
+        MergeCanvasHolder(Context context, int fillColor, int strokeColor) {
             super(context);
             normalBg = new GradientDrawable();
-            normalBg.setStroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
+            normalBg.setStroke(dp2px(0.5f), strokeColor);
             mergeBg = new GradientDrawable();
-            mergeBg.setColor(Color.argb(38, 80, 140, 255));
-            mergeBg.setStroke(dp2px(1), color(M_COLOR_PRIMARY));
+            mergeBg.setColor(fillColor);
+            mergeBg.setStroke(dp2px(1), strokeColor);
         }
 
         void applyMergeStyle(MergeRect rect) {
@@ -271,6 +272,7 @@ public class MergeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 tv.setText("主格(" + rect.colStart + ", " + rect.rowStart + ")\n" + rect.getSpanCols() + " × " + rect.getSpanRows() + " 合并");
                 tv.setBackground(mergeBg);
             } else {
+                tv.setBackground(normalBg);
                 bind(getCol(), getRow());
             }
         }
@@ -282,12 +284,12 @@ public class MergeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         private final GradientDrawable normalBg;
         private final GradientDrawable mergeBg;
 
-        MergeLayoutHolder(Context context) {
+        MergeLayoutHolder(Context context, int fillColor, int strokeColor) {
             super(context);
             normalBg = (GradientDrawable) contentView.getBackground();
             mergeBg = new GradientDrawable();
-            mergeBg.setColor(Color.argb(38, 80, 140, 255));
-            mergeBg.setStroke(dp2px(1), color(M_COLOR_PRIMARY));
+            mergeBg.setColor(fillColor);
+            mergeBg.setStroke(dp2px(1), strokeColor);
         }
 
         void applyMergeStyle(MergeRect rect) {
