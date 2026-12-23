@@ -8,23 +8,22 @@
 package com.ahheng.latt2d.service.impl;
 
 import com.ahheng.latt2d.LayoutModel;
+import com.ahheng.latt2d.map.list.IntArrayList;
+import com.ahheng.latt2d.map.list.IntList;
 import com.ahheng.latt2d.map.longmap.LongHashSet;
 import com.ahheng.latt2d.map.longmap.LongSet;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.LayoutScope;
 import com.ahheng.latt2d.service.MeasureManager;
-import com.ahheng.latt2d.service.MergeManager;
-import com.ahheng.latt2d.service.MergeRect;
 import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.UpdateService;
+import com.ahheng.latt2d.service.Viewport;
 import com.ahheng.latt2d.service.impl.holder.BaseLattAdapter;
 
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 
-// 数据更新服务实现
-// 入队端只保留全量独占，不做任何局部裁剪判断；消费端用 LongSet 记录已处理坐标(主格与虚格坐标全记)做去重
+// 数据更新
 public class LattUpdateService extends BaseService implements UpdateService {
 
     private static final int KIND_RECT = 0; // 矩形/单格
@@ -32,61 +31,78 @@ public class LattUpdateService extends BaseService implements UpdateService {
     private static final int KIND_ROW = 2;  // 整行
     private static final int KIND_ALL = 3;  // 全量刷新
 
+    // 数据更新请求(复用对象)
     private static class Req {
-        final int kind;
-        final int l, t, r, b;
-
-        Req(int kind, int l, int t, int r, int b) {
-            this.kind = kind;
-            this.l = l; this.t = t; this.r = r; this.b = b;
-        }
+        int kind; // 类型
+        int l, t, r, b;
     }
 
-    private final ArrayDeque<Req> queue = new ArrayDeque<>(); // 待消费请求队列(只进不裁)
-    private final LongSet visitedIds = new LongHashSet(); // 消费模型:本批已成功访问/处理过的坐标ID(含主格与虚格)，消费完清空复用
-    private Runnable layoutRequester;
-    private boolean flushing;
+    private final ArrayDeque<Req> queue = new ArrayDeque<>(); // 待消费请求队列
+    private final ArrayDeque<Req> reqPool = new ArrayDeque<>(); // 回收的请求对象池
+    private final LongSet visitedIds = new LongHashSet(); // 已访问过的坐标，查重
+    private final LongSet remColSet = new LongHashSet(); // 待重测列去重集合(复用)
+    private final LongSet remRowSet = new LongHashSet(); // 待重测行去重集合(复用)
+    private final IntList remCols = new IntArrayList(); // 待重测列列表(复用)
+    private final IntList remRows = new IntArrayList(); // 待重测行列表(复用)
+    private boolean flushing; // 是否正在消费更新请求
 
     @Override
     public void update(int col, int row) {
-        enqueue(new Req(KIND_RECT, col, row, col, row));
+        enqueue(KIND_RECT, col, row, col, row);
     }
 
     @Override
     public void updateRange(int colStart, int rowStart, int colEnd, int rowEnd) {
         if (colStart > colEnd || rowStart > rowEnd) return;
-        enqueue(new Req(KIND_RECT, colStart, rowStart, colEnd, rowEnd));
+        enqueue(KIND_RECT, colStart, rowStart, colEnd, rowEnd);
     }
 
     @Override
     public void updateCol(int col) {
-        enqueue(new Req(KIND_COL, col, 0, col, 0));
+        enqueue(KIND_COL, col, 0, col, 0);
     }
 
     @Override
     public void updateRow(int row) {
-        enqueue(new Req(KIND_ROW, 0, row, 0, row));
+        enqueue(KIND_ROW, 0, row, 0, row);
     }
 
     @Override
     public void updateAll() {
-        enqueue(new Req(KIND_ALL, 0, 0, 0, 0));
+        enqueue(KIND_ALL, 0, 0, 0, 0);
     }
 
-    // 入队不做局部判断：全量清空旧队独占；队列有全量时后续局部拒绝；其余一律直接入队
-    private void enqueue(Req req) {
-        if (req.kind == KIND_ALL) {
-            queue.clear();
-            queue.addLast(req);
-            scheduleLayout();
-            return;
+    // 入队
+    private void enqueue(int kind, int l, int t, int r, int b) {
+        if (kind == KIND_ALL) {
+            // ？！全量！？
+            clearQueue();
+        } else if (!queue.isEmpty()) {
+            if (queue.peekLast().kind == KIND_ALL) return; // 全量入队后独占尾部，后续局部拒绝
         }
-        if (!queue.isEmpty()) {
-            Req headOrOnly = queue.peekFirst();
-            if (headOrOnly.kind == KIND_ALL || queue.peekLast().kind == KIND_ALL) return;
-        }
+        Req req = reqPool.pollFirst();
+        if (req == null) req = new Req();
+        req.kind = kind;
+        req.l = l;
+        req.t = t;
+        req.r = r;
+        req.b = b;
         queue.addLast(req);
         scheduleLayout();
+    }
+
+    // 归还请求对象到池中
+    private void recycleReq(Req req) {
+        req.kind = KIND_RECT;
+        req.l = req.t = req.r = req.b = 0;
+        reqPool.addLast(req);
+    }
+
+    // 清空待消费队列并把对象收回池
+    private void clearQueue() {
+        while (!queue.isEmpty()) {
+            recycleReq(queue.removeFirst());
+        }
     }
 
     @Override
@@ -94,14 +110,11 @@ public class LattUpdateService extends BaseService implements UpdateService {
         return !queue.isEmpty();
     }
 
-    @Override
-    public void setLayoutRequester(Runnable requester) {
-        layoutRequester = requester;
-    }
-
-    // 只有非消费状态(队列正常接收阶段)才请求布局；消费途中入队的请求等本轮消费结束后统一处理
+    // 请求刷新布局(如果没在消费过程中)
     private void scheduleLayout() {
-        if (!flushing && layoutRequester != null) layoutRequester.run();
+        if (flushing) return;
+        Viewport vp = getService(Viewport.KEY);
+        if (vp != null) vp.refresh();
     }
 
     @Override
@@ -117,18 +130,14 @@ public class LattUpdateService extends BaseService implements UpdateService {
             LayoutEngine le = getService(LayoutEngine.KEY);
             BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
             if (hm == null || le == null || sc == null) {
-                queue.clear();
+                clearQueue();
                 visitedIds.clear();
                 return;
             }
 
-            // 全量代表最新数据，执行一次全量并清空其之前未消费的局部请求
-            boolean hasAll = false;
-            for (Req r : queue) {
-                if (r.kind == KIND_ALL) { hasAll = true; break; }
-            }
-            if (hasAll) {
-                queue.clear();
+            if (!queue.isEmpty() && queue.peekLast().kind == KIND_ALL) {
+                // 简单又暴力
+                clearQueue();
                 visitedIds.clear();
                 LayoutModel model = le.getLayoutModel();
                 boolean hasAnchor = !model.isEmpty();
@@ -144,77 +153,88 @@ public class LattUpdateService extends BaseService implements UpdateService {
                     }
                     sc.seek(col, row, ox, oy);
                 } else if (adp != null && adp.getLeftBound() <= adp.getRightBound()
-                        && adp.getTopBound() <= adp.getBottomBound()) {
+                    && adp.getTopBound() <= adp.getBottomBound()) {
                     sc.seek(adp.getLeftBound(), adp.getTopBound(), 0, 0);
                 }
                 return;
             }
 
-            // 本批快照出队消费：外层只按刷新范围裁剪并逐个坐标调用底层更新，查重全部在 rebuild/rebind 内部完成
-            ArrayDeque<Req> batch = new ArrayDeque<>();
-            while (!queue.isEmpty()) batch.addLast(queue.pollFirst());
+            // 启动！
             visitedIds.clear();
+            remColSet.clear();
+            remRowSet.clear();
+            remCols.clear();
+            remRows.clear();
             int rLeft = sc.getRefreshLeft(), rRight = sc.getRefreshRight();
             int rTop = sc.getRefreshTop(), rBottom = sc.getRefreshBottom();
-            LongSet remColSet = new LongHashSet();
-            LongSet remRowSet = new LongHashSet();
-            ArrayList<Integer> remCols = new ArrayList<>();
-            ArrayList<Integer> remRows = new ArrayList<>();
-
-            for (Req req : batch) {
-                int l, t, rr, b;
+            while (!queue.isEmpty()) {
+                Req req = queue.removeFirst();
+                int l, t, r, b;
                 if (req.kind == KIND_COL) {
-                    l = rr = req.l; t = rTop; b = rBottom;
+                    l = r = req.l; t = rTop; b = rBottom;
                 } else if (req.kind == KIND_ROW) {
-                    t = b = req.t; l = rLeft; rr = rRight;
+                    t = b = req.t; l = rLeft; r = rRight;
                 } else {
-                    l = req.l; rr = req.r; t = req.t; b = req.b;
+                    l = req.l; r = req.r; t = req.t; b = req.b;
                 }
-                l = Math.max(l, rLeft); rr = Math.min(rr, rRight);
+                l = Math.max(l, rLeft); r = Math.min(r, rRight);
                 t = Math.max(t, rTop); b = Math.min(b, rBottom);
-                if (l > rr || t > b) continue;
-
-                int c = l;
-                while (true) {
-                    int y = t;
+                if (l <= r && t <= b) {
+                    int c = l;
                     while (true) {
-                        hm.updateCell(c, y, visitedIds); // 内部 rebuild/rebind 先查 visitedIds，重复直接跳过
-                        if (remColSet.add(c)) remCols.add(c);
-                        if (remRowSet.add(y)) remRows.add(y);
-                        if (y == b) break;
-                        y++;
+                        int y = t;
+                        while (true) {
+                            hm.updateHolder(c, y, visitedIds);
+                            if (remColSet.add(c)) remCols.add(c);
+                            if (remRowSet.add(y)) remRows.add(y);
+                            if (y == b) break;
+                            y++;
+                        }
+                        if (c == r) break;
+                        c++;
                     }
-                    if (c == rr) break;
-                    c++;
                 }
+                // 处理完毕后再归还池，防止处理途中回调入队复用到正在读取的 req
+                recycleReq(req);
             }
 
             if (mm != null) {
-                for (int i = 0; i < remCols.size(); i++) mm.remeasureCol(remCols.get(i));
-                for (int i = 0; i < remRows.size(); i++) mm.remeasureRow(remRows.get(i));
+                for (int i = 0, n = remCols.size(); i < n; i++) mm.remeasureCol(remCols.get(i));
+                for (int i = 0, n = remRows.size(); i < n; i++) mm.remeasureRow(remRows.get(i));
                 mm.unstageAll();
             }
 
             LayoutModel model = le.getLayoutModel();
             if (adp != null && adp.getLeftBound() <= adp.getRightBound()
-                    && adp.getTopBound() <= adp.getBottomBound()
-                    && (model.colStart < adp.getLeftBound() || model.colEnd > adp.getRightBound()
-                        || model.rowStart < adp.getTopBound() || model.rowEnd > adp.getBottomBound())) {
-                sc.snap();
+                && adp.getTopBound() <= adp.getBottomBound()
+                && (model.colStart < adp.getLeftBound() || model.colEnd > adp.getRightBound()
+                || model.rowStart < adp.getTopBound() || model.rowEnd > adp.getBottomBound())) {
+                sc.snap(); // 布局模型状态不正常，直接吸附
             }
         } finally {
             visitedIds.clear();
+            remColSet.clear();
+            remRowSet.clear();
+            remCols.clear();
+            remRows.clear();
             if (scope != null) scope.exit();
             flushing = false;
-            // 消费期间新攒入队的请求统一在此请求一次下一次布局
-            if (!queue.isEmpty() && layoutRequester != null) layoutRequester.run();
+            if (!queue.isEmpty()) {
+                // 理论上不太可能，保个底
+                Viewport vp = getService(Viewport.KEY);
+                if (vp != null) vp.refresh();
+            }
         }
     }
 
     @Override
-    public void discardPending() {
-        queue.clear();
+    public void clear() {
+        clearQueue();
         visitedIds.clear();
+        remColSet.clear();
+        remRowSet.clear();
+        remCols.clear();
+        remRows.clear();
     }
 
 }

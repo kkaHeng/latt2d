@@ -16,6 +16,7 @@ import android.widget.TextView;
 import androidx.viewpager.widget.ViewPager;
 
 import com.ahheng.hdsl.HDSL;
+import com.ahheng.latt2d.LayoutModel;
 import com.ahheng.latt2d.demo.UiPage;
 import com.ahheng.latt2d.demo.grid.adp.LattLayoutAdapter;
 import com.ahheng.latt2d.demo.grid.adp.LattViewAdapter;
@@ -26,6 +27,7 @@ import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.Int32MenuItem;
 import com.ahheng.latt2d.demo.menu.impl.MeasureModeMenu;
+import com.ahheng.latt2d.demo.menu.impl.RandomSizeMenu;
 import com.ahheng.latt2d.demo.menu.impl.TravellerMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
@@ -49,6 +51,26 @@ public class MergeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private SelectionOverlay canvasOverlay; // 画布端选区动画覆盖层(只画不拦截)
     private SelectionOverlay layoutOverlay; // 布局端选区动画覆盖层(只画不拦截)
 
+    // 合并块固定颜色池，按主格坐标哈希取色(无需记录状态，两端一致)
+    private static final int[] MERGE_COLOR_POOL = {
+        0xFFE53935, // 红
+        0xFFFB8C00, // 橙
+        0xFFFDD835, // 明黄
+        0xFF43A047, // 绿
+        0xFF00897B, // 青绿
+        0xFF00ACC1, // 青
+        0xFF1E88E5, // 亮蓝
+        0xFF1565C0, // 深蓝
+        0xFF6D4C41, // 棕
+        0xFF9E9D24, // 橄榄绿
+        0xFFFFB300, // 琥珀
+        0xFFD81B60, // 玫红
+        0xFF40C4FF, // 天蓝
+        0xFF00838F, // 深青
+        0xFF7CB342, // 草绿
+        0xFFFF7043  // 珊瑚橙
+    }; // 高区分度颜色池
+
     // 框选状态(两端各自独立维护，由当前活动的渲染端使用)
     private boolean canvasSelecting;
     private int cStartCol, cStartRow, cEndCol, cEndRow;
@@ -58,7 +80,82 @@ public class MergeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
     private final Int32MenuItem int32MenuItem = new Int32MenuItem(-30, -50, 30, 50); // int32 扩展菜单
+    private final RandomSizeMenu widthMenu = new RandomSizeMenu(true); // 随机宽度菜单
+    private final RandomSizeMenu heightMenu = new RandomSizeMenu(false); // 随机高度菜单
+    private final BaseMenuItem sizeMenuItem = new BaseMenuItem("随机调整尺寸", false, null); // 随机尺寸菜单
     private final MeasureModeMenu measureModeMenu = new MeasureModeMenu(); // 测量模式菜单
+
+    // 画布端尺寸目标
+    private final RandomSizeMenu.Target canvasSizeTarget = new RandomSizeMenu.Target() {
+        @Override
+        public AndroidViewRenderer getRenderer() {
+            return lattView;
+        }
+        @Override
+        public boolean isVisible() {
+            return viewPager != null && viewPager.getCurrentItem() == 0;
+        }
+        @Override
+        public int getViewWidth() {
+            return lattView != null ? lattView.getWidth() : 0;
+        }
+        @Override
+        public int getViewHeight() {
+            return lattView != null ? lattView.getHeight() : 0;
+        }
+        @Override
+        public int getStartBound(boolean width) {
+            return width ? int32MenuItem.getLeftBound() : int32MenuItem.getTopBound();
+        }
+        @Override
+        public int getEndBound(boolean width) {
+            return width ? int32MenuItem.getRightBound() : int32MenuItem.getBottomBound();
+        }
+        @Override
+        public int dp2px(int dp) {
+            return MergeGridDemo.this.dp2px(dp);
+        }
+        @Override
+        public void postText(String text) {
+            MergeGridDemo.this.postText(text);
+        }
+    };
+
+    // 布局端尺寸目标
+    private final RandomSizeMenu.Target layoutSizeTarget = new RandomSizeMenu.Target() {
+        @Override
+        public AndroidViewRenderer getRenderer() {
+            return lattLayout;
+        }
+        @Override
+        public boolean isVisible() {
+            return viewPager != null && viewPager.getCurrentItem() == 1;
+        }
+        @Override
+        public int getViewWidth() {
+            return lattLayout != null ? lattLayout.getWidth() : 0;
+        }
+        @Override
+        public int getViewHeight() {
+            return lattLayout != null ? lattLayout.getHeight() : 0;
+        }
+        @Override
+        public int getStartBound(boolean width) {
+            return width ? int32MenuItem.getLeftBound() : int32MenuItem.getTopBound();
+        }
+        @Override
+        public int getEndBound(boolean width) {
+            return width ? int32MenuItem.getRightBound() : int32MenuItem.getBottomBound();
+        }
+        @Override
+        public int dp2px(int dp) {
+            return MergeGridDemo.this.dp2px(dp);
+        }
+        @Override
+        public void postText(String text) {
+            MergeGridDemo.this.postText(text);
+        }
+    };
 
     // 快速旅行
     private final TravellerMenuItem travellerMenuItem = new TravellerMenuItem(new TravellerMenuItem.Target() {
@@ -94,13 +191,15 @@ public class MergeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
         addMenuItem(debugMenuItem);
         addMenuItem(int32MenuItem);
-        addMenuItem(new BaseMenuItem("随机合并", false, this::randomMerges));
-        addMenuItem(new BaseMenuItem("预置示例合并", false, () -> {
-            clearAllMerges();
-            applyPresetMerges(lattView);
-            applyPresetMerges(lattLayout);
-        }));
+        addMenuItem(new BaseMenuItem("合并全屏", false, this::mergeFullScreen));
         addMenuItem(new BaseMenuItem("清空合并", false, this::clearAllMerges));
+        sizeMenuItem.addItem(widthMenu);
+        sizeMenuItem.addItem(heightMenu);
+        addMenuItem(sizeMenuItem);
+        widthMenu.addTarget(canvasSizeTarget);
+        widthMenu.addTarget(layoutSizeTarget);
+        heightMenu.addTarget(canvasSizeTarget);
+        heightMenu.addTarget(layoutSizeTarget);
         addMenuItem(measureModeMenu);
         measureModeMenu.addTarget(() -> lattView);
         measureModeMenu.addTarget(() -> lattLayout);
@@ -136,6 +235,8 @@ public class MergeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             lattLayout.setDebugPanelEnabled(debugMenuItem.isChecked());
         });
         int32MenuItem.setAction(() -> {
+            widthMenu.cancelAnimator();
+            heightMenu.cancelAnimator();
             lattView.snap();
             lattLayout.snap();
         });
@@ -143,6 +244,8 @@ public class MergeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     @Override
     protected void onDestroy() {
+        widthMenu.cancelAnimator();
+        heightMenu.cancelAnimator();
         lattView.setAdapter(null);
         lattLayout.setAdapter(null);
         lattView = null;
@@ -270,6 +373,73 @@ public class MergeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
     }
 
+    // 按主格坐标哈希从固定颜色池取色
+    private int mergeFillColor(int col, int row) {
+        int h = col * 0x9E3779B1 ^ Integer.rotateLeft(row * 0x85EBCA77, 13);
+        h ^= h >>> 16;
+        return MERGE_COLOR_POOL[(h & 0x7fffffff) % MERGE_COLOR_POOL.length];
+    }
+
+    // 按背景亮度选黑字或白字保证对比度
+    private static int contrastTextColor(int bg) {
+        double luma = (0.299 * ((bg >> 16) & 0xff) + 0.587 * ((bg >> 8) & 0xff) + 0.114 * (bg & 0xff)) / 255.0;
+        return luma > 0.55 ? 0xFF212121 : 0xFFFFFFFF;
+    }
+
+    // 贪心铺满当前屏幕：逐格扫描空格，先上下左右微移、再逐级缩小跨度尝试放置，都失败(只剩一格)才放弃该格
+    private void mergeFullScreen() {
+        AndroidViewRenderer active = viewPager != null && viewPager.getCurrentItem() == 0 ? lattView : lattLayout;
+        if (active == null) return;
+        LayoutModel model = active.getOriginalLayoutModel();
+        if (model == null || model.colStart > model.colEnd || model.rowStart > model.rowEnd) return;
+
+        Random random = new Random();
+        // 位移候选偏移(优先原位，然后上下，再左右)
+        int[][] shifts = {{0, 0}, {0, -1}, {0, 1}, {0, -2}, {0, 2}, {-1, 0}, {1, 0}, {-2, 0}, {2, 0}};
+        int placedCount = 0;
+        int r = model.rowStart;
+        while (r <= model.rowEnd) {
+            int c = model.colStart;
+            while (c <= model.colEnd) {
+                if (active.getMergeAt(c, r) == null) {
+                    int sc = 2 + random.nextInt(5); // 初始随机宽 2~6
+                    int sr = 2 + random.nextInt(4); // 初始随机高 2~5
+                    boolean ok = false;
+                    // 先尝试随机跨度逐级缩小，再兜底尝试 1x2 竖条和 2x1 横条；连最小合并块都放不下才放弃
+                    int[][] candidates = {
+                        {sc, sr}, {sc, Math.max(2, sr - 1)}, {Math.max(2, sc - 1), Math.max(2, sr - 1)},
+                        {2, 2}, {1, 2}, {2, 1}
+                    };
+                    for (int[] size : candidates) {
+                        if (ok) break;
+                        for (int[] sh : shifts) {
+                            if (tryMergeTile(c + sh[0], r + sh[1], size[0], size[1])) {
+                                ok = true;
+                                placedCount++;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (c == model.colEnd) break;
+                c++;
+            }
+            if (r == model.rowEnd) break;
+            r++;
+        }
+        postText("已铺满当前屏幕，共合并 " + placedCount + " 块");
+    }
+
+    private boolean tryMergeTile(int col, int row, int spanCols, int spanRows) {
+        try {
+            MergeRect m = lattView != null ? lattView.merge(col, row, spanCols, spanRows) : null;
+            if (lattLayout != null) lattLayout.merge(col, row, spanCols, spanRows);
+            return m != null;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     private void applyPresetMerges(AndroidViewRenderer renderer) {
         int[][] presets = {
             {0, 0, 3, 2}, {3, 0, 2, 4}, {0, 2, 3, 3},
@@ -281,46 +451,6 @@ public class MergeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 renderer.merge(p[0], p[1], p[2], p[3]);
             } catch (IllegalArgumentException ignored) {
             }
-        }
-    }
-
-    private void randomMerges() {
-        clearAllMerges();
-        Random random = new Random();
-        applyRandomMerges(lattView, random);
-        clearAllMerges();
-        applyPresetSameRandom();
-    }
-
-    private int[][] lastRandom;
-
-    private void applyRandomMerges(AndroidViewRenderer renderer, Random random) {
-        java.util.List<int[]> placed = new java.util.ArrayList<>();
-        for (int i = 0; i < 40 && placed.size() < 14; i++) {
-            int c = random.nextInt(30) - 12;
-            int r = random.nextInt(30) - 12;
-            int sc = random.nextInt(5) + 2;
-            int sr = random.nextInt(4) + 2;
-            int[] rect = {c, r, c + sc - 1, r + sr - 1};
-            boolean overlap = false;
-            for (int[] other : placed) {
-                if (rect[0] <= other[2] && rect[2] >= other[0] && rect[1] <= other[3] && rect[3] >= other[1]) {
-                    overlap = true;
-                    break;
-                }
-            }
-            if (!overlap) {
-                placed.add(rect);
-                renderer.merge(c, r, sc, sr);
-            }
-        }
-        lastRandom = placed.toArray(new int[0][]);
-    }
-
-    private void applyPresetSameRandom() {
-        if (lastRandom == null) return;
-        for (int[] r : lastRandom) {
-            lattLayout.mergeRect(r[0], r[1], r[2], r[3]);
         }
     }
 
@@ -442,8 +572,8 @@ public class MergeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             if (renderer == null) return;
             targetRect.left = renderer.getColX(r.colStart);
             targetRect.top = renderer.getRowY(r.rowStart);
-            targetRect.right = renderer.getColX(r.colEnd + 1);
-            targetRect.bottom = renderer.getRowY(r.rowEnd + 1);
+            targetRect.right = renderer.getColX(r.colEnd) + renderer.getColWidth(r.colEnd);
+            targetRect.bottom = renderer.getRowY(r.rowEnd) + renderer.getRowHeight(r.rowEnd);
         }
 
         @Override
@@ -483,13 +613,15 @@ public class MergeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             if (rect != null) {
                 masterCol = rect.colStart;
                 masterRow = rect.rowStart;
+                int fill = mergeFillColor(rect.colStart, rect.rowStart);
                 tv.setText(mergeRangeText(rect));
-                bg.fill(color(M_COLOR_PRIMARY_CONTAINER)).stroke(dp2px(1), color(M_COLOR_ON_PRIMARY_CONTAINER));
+                bg.fill(fill).stroke(dp2px(1), color(M_COLOR_ON_PRIMARY_CONTAINER));
+                tv.setTextColor(contrastTextColor(fill));
             } else {
                 tv.setText("(" + masterCol + ", " + masterRow + ")");
                 bg.fill(0).stroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
+                tv.setTextColor(color(M_COLOR_ON_SURFACE));
             }
-            tv.setTextColor(color(M_COLOR_ON_SURFACE));
         }
 
         @Override
@@ -647,11 +779,14 @@ public class MergeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             if (rect != null) {
                 masterCol = rect.colStart;
                 masterRow = rect.rowStart;
+                int fill = mergeFillColor(rect.colStart, rect.rowStart);
                 tv.setText(mergeRangeText(rect));
-                bg.fill(color(M_COLOR_PRIMARY_CONTAINER)).stroke(dp2px(1), color(M_COLOR_ON_PRIMARY_CONTAINER));
+                bg.fill(fill).stroke(dp2px(1), color(M_COLOR_ON_PRIMARY_CONTAINER));
+                tv.setTextColor(contrastTextColor(fill));
             } else {
                 tv.setText("(" + masterCol + ", " + masterRow + ")");
                 bg.fill(0).stroke(dp2px(0.5f), color(M_COLOR_OUTLINE_VARIANT));
+                tv.setTextColor(color(M_COLOR_ON_SURFACE));
             }
         }
     }

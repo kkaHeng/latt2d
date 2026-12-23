@@ -9,29 +9,96 @@ package com.ahheng.latt2d.service.impl;
 
 import com.ahheng.latt2d.map.longmap.LongObjHash;
 import com.ahheng.latt2d.map.longmap.LongObjectMap;
-import com.ahheng.latt2d.LayoutModel;
-import com.ahheng.latt2d.service.HolderManager;
-import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.LayoutScope;
 import com.ahheng.latt2d.service.MergeManager;
 import com.ahheng.latt2d.service.MergeRect;
-import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.SizeManager;
 import com.ahheng.latt2d.service.impl.holder.BaseLattAdapter;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
-// 合并单元格管理器实现
+// 合并单元格管理器
 public class LattMergeManager extends BaseService implements MergeManager {
 
-    private static final int BUCKET_SHIFT = 6; // 按 64 行一桶做行分桶索引
-    private static final int MAX_BUCKET_SPAN = 64; // 跨桶数超过此上限的合并块只入主格表与超长列表，防分桶爆内存
+    private static final int BUCKET_SHIFT = 4; // 普通行桶跨度: 16 行一桶
+    private static final int MAX_BUCKET_SPAN = 32; // 跨超 32 桶(512 行)进粗行桶，防横向跨行过多撑爆细桶
+    private static final int COARSE_SHIFT = 12; // 粗行桶跨度: 4096 行一桶
+    private static final int MAX_COARSE_SPAN = 64; // 跨超 64 个粗桶(约26万行)才进保底列表，防极端参数刷爆粗桶表
+
+    // 有序行桶(按 colStart 升序存，maxEnd[i] 记录前 i 项的最大 colEnd 用于剪枝)
+    private static class Bucket {
+        MergeRect[] items = new MergeRect[8];
+        int[] maxEnd = new int[8];
+        int count;
+
+        int insert(MergeRect rect) {
+            if (count == items.length) {
+                items = Arrays.copyOf(items, count << 1);
+                maxEnd = Arrays.copyOf(maxEnd, count << 1);
+            }
+            int lo = 0, hi = count;
+            while (lo < hi) {
+                int m = (lo + hi) >>> 1;
+                if (items[m].colStart <= rect.colStart) lo = m + 1; else hi = m;
+            }
+            int numMoved = count - lo;
+            if (numMoved > 0) {
+                System.arraycopy(items, lo, items, lo + 1, numMoved);
+                System.arraycopy(maxEnd, lo, maxEnd, lo + 1, numMoved);
+            }
+            items[lo] = rect;
+            count++;
+            // 从插入位置往后更新前缀最大右边界，遇到不再改变的位置即提前停止
+            int mx = lo > 0 ? maxEnd[lo - 1] : Integer.MIN_VALUE;
+            for (int i = lo; i < count; i++) {
+                int rEnd = items[i].colEnd;
+                if (rEnd > mx) mx = rEnd;
+                if (i != lo && maxEnd[i] == mx) break;
+                maxEnd[i] = mx;
+            }
+            return lo;
+        }
+
+        void remove(MergeRect rect) {
+            int idx = -1;
+            for (int i = 0; i < count; i++) {
+                if (items[i] == rect) { idx = i; break; }
+            }
+            if (idx < 0) return;
+            int numMoved = count - idx - 1;
+            if (numMoved > 0) System.arraycopy(items, idx + 1, items, idx, numMoved);
+            items[--count] = null;
+            // 被删位置及后续前缀最大右边界重算到末尾
+            int mx = idx > 0 ? maxEnd[idx - 1] : Integer.MIN_VALUE;
+            for (int i = idx; i < count; i++) {
+                int rEnd = items[i].colEnd;
+                if (rEnd > mx) mx = rEnd;
+                maxEnd[i] = mx;
+            }
+        }
+
+        MergeRect probe(int col, int row) {
+            int lo = 0, hi = count - 1, idx = -1;
+            while (lo <= hi) {
+                int m = (lo + hi) >>> 1;
+                if (items[m].colStart <= col) { idx = m; lo = m + 1; } else hi = m - 1;
+            }
+            for (int i = idx; i >= 0; i--) {
+                MergeRect r = items[i];
+                if (col <= r.colEnd && row >= r.rowStart && row <= r.rowEnd) return r;
+                if (i == 0 || maxEnd[i - 1] < col) break; // 左侧所有矩形的右边界都够不到 col，直接停止回扫
+            }
+            return null;
+        }
+    }
 
     private final LongObjectMap<MergeRect> masters = new LongObjHash<>(); // 主格键 -> 合并矩形
-    private final LongObjectMap<List<MergeRect>> rowBuckets = new LongObjHash<>(); // 行桶号 -> 覆盖该桶的普通跨度合并矩形
-    private final List<MergeRect> hugeRects = new ArrayList<>(); // 跨超多行的合并块(超出分桶容量，数量通常极少)
-    private int queryStamp; // 遍历去重戳递增器
+    private final LongObjectMap<Bucket> rowBuckets = new LongObjHash<>(); // 细行桶(桶号 = row >> 4)
+    private final LongObjectMap<Bucket> coarseBuckets = new LongObjHash<>(); // 粗行桶(桶号 = row >> 12)，收纳大跨度合并块
+    private final List<MergeRect> hugeRects = new ArrayList<>(); // 跨超大行范围的极限合并块保底列表，防刷爆粗桶
+    private int queryStamp; // 重叠检查跨桶去重戳
 
     @Override
     public MergeRect merge(int col, int row, int spanCols, int spanRows) {
@@ -58,63 +125,89 @@ public class LattMergeManager extends BaseService implements MergeManager {
                 || rowStart < adp.getTopBound() || rowEnd > adp.getBottomBound())) {
             throw new IllegalArgumentException("合并范围超出适配器边界: " + rect);
         }
-        long bucket = rowStart >> BUCKET_SHIFT;
-        long endBucket = rowEnd >> BUCKET_SHIFT;
-        boolean isHuge = endBucket - bucket > MAX_BUCKET_SPAN;
-        // 先在不改表的前提下检查重叠:普通跨度查行桶+超长列表；巨型跨度扫全部主格表
-        if (isHuge) {
-            for (LongObjectMap.Iterator<MergeRect> it = masters.it(); it.next(); ) {
-                MergeRect other = it.value();
-                if (other.intersects(colStart, rowStart, colEnd, rowEnd)) {
-                    throw new IllegalArgumentException("合并范围与已有合并重叠: " + rect + " 与 " + other);
-                }
-            }
-        } else {
-            checkBucketOverlap(colStart, rowStart, colEnd, rowEnd, bucket, endBucket);
-            for (int i = 0; i < hugeRects.size(); i++) {
-                MergeRect other = hugeRects.get(i);
-                if (other.intersects(colStart, rowStart, colEnd, rowEnd)) {
-                    throw new IllegalArgumentException("合并范围与已有合并重叠: " + rect + " 与 " + other);
-                }
-            }
-        }
-        // 登记主格表与索引
+        long spanBuckets = (rowEnd >> BUCKET_SHIFT) - (rowStart >> BUCKET_SHIFT);
+        int tier = spanBuckets <= MAX_BUCKET_SPAN ? 0 : (coarseSpanBuckets(rowStart, rowEnd) <= MAX_COARSE_SPAN ? 1 : 2);
+
+        checkOverlap(colStart, rowStart, colEnd, rowEnd, tier);
+
         masters.put(rect.getMasterId(), rect);
-        if (isHuge) {
-            hugeRects.add(rect);
-        } else {
+        if (tier == 0) {
+            long b = rowStart >> BUCKET_SHIFT, eb = rowEnd >> BUCKET_SHIFT;
             while (true) {
-                List<MergeRect> list = rowBuckets.get(bucket);
-                if (list == null) {
-                    list = new ArrayList<>();
-                    rowBuckets.put(bucket, list);
-                }
-                list.add(rect);
-                if (bucket == endBucket) break;
-                bucket++;
+                getBucket(rowBuckets, b).insert(rect);
+                if (b == eb) break;
+                b++;
             }
+        } else if (tier == 1) {
+            long b = rowStart >> COARSE_SHIFT, eb = rowEnd >> COARSE_SHIFT;
+            while (true) {
+                getBucket(coarseBuckets, b).insert(rect);
+                if (b == eb) break;
+                b++;
+            }
+        } else {
+            hugeRects.add(rect);
         }
-        refreshAfterTopologyChange();
         return rect;
     }
 
-    private void checkBucketOverlap(int colStart, int rowStart, int colEnd, int rowEnd, long bucket, long endBucket) {
-        int stamp = ++queryStamp;
-        while (true) {
-            List<MergeRect> list = rowBuckets.get(bucket);
-            if (list != null) {
-                for (int i = 0; i < list.size(); i++) {
-                    MergeRect other = list.get(i);
-                    if (other.queryStamp == stamp) continue;
-                    other.queryStamp = stamp;
-                    if (other.intersects(colStart, rowStart, colEnd, rowEnd)) {
-                        throw new IllegalArgumentException("合并范围与已有合并重叠: [" + colStart + "," + rowStart + "]~[" + colEnd + "," + rowEnd + "] 与 " + other);
-                    }
-                }
-            }
-            if (bucket == endBucket) break;
-            bucket++;
+    private static long coarseSpanBuckets(int rowStart, int rowEnd) {
+        return (rowEnd >> COARSE_SHIFT) - (rowStart >> COARSE_SHIFT);
+    }
+
+    private static Bucket getBucket(LongObjectMap<Bucket> map, long key) {
+        Bucket b = map.get(key);
+        if (b == null) {
+            b = new Bucket();
+            map.put(key, b);
         }
+        return b;
+    }
+
+    // 三层索引全部参与重叠检查(不同跨度层级分存不同桶表，必须跨层检查防漏)，跨桶重复矩形用 queryStamp 去重
+    private void checkOverlap(int colStart, int rowStart, int colEnd, int rowEnd, int tier) {
+        if (tier == 2) {
+            // 保底巨型块范围极大，直接全表比对
+            for (LongObjectMap.Iterator<MergeRect> it = masters.it(); it.next(); ) {
+                MergeRect other = it.value();
+                if (other.intersects(colStart, rowStart, colEnd, rowEnd)) throwOverlap(colStart, rowStart, colEnd, rowEnd, other);
+            }
+            return;
+        }
+        int stamp = ++queryStamp;
+        long cb = rowStart >> COARSE_SHIFT, ceb = rowEnd >> COARSE_SHIFT;
+        while (true) {
+            Bucket bk = coarseBuckets.get(cb);
+            if (bk != null) checkBucketOverlap(bk, colStart, rowStart, colEnd, rowEnd, stamp);
+            if (cb == ceb) break;
+            cb++;
+        }
+        long b = rowStart >> BUCKET_SHIFT, eb = rowEnd >> BUCKET_SHIFT;
+        while (true) {
+            Bucket bk = rowBuckets.get(b);
+            if (bk != null) checkBucketOverlap(bk, colStart, rowStart, colEnd, rowEnd, stamp);
+            if (b == eb) break;
+            b++;
+        }
+        for (int i = 0, n = hugeRects.size(); i < n; i++) {
+            MergeRect other = hugeRects.get(i);
+            if (other.intersects(colStart, rowStart, colEnd, rowEnd)) throwOverlap(colStart, rowStart, colEnd, rowEnd, other);
+        }
+    }
+
+    private void checkBucketOverlap(Bucket bk, int colStart, int rowStart, int colEnd, int rowEnd, int stamp) {
+        for (int i = 0, n = bk.count; i < n; i++) {
+            MergeRect other = bk.items[i];
+            if (other.queryStamp == stamp) continue;
+            other.queryStamp = stamp;
+            if (other.intersects(colStart, rowStart, colEnd, rowEnd)) {
+                throwOverlap(colStart, rowStart, colEnd, rowEnd, other);
+            }
+        }
+    }
+
+    private static void throwOverlap(int l, int t, int r, int b, MergeRect other) {
+        throw new IllegalArgumentException("合并范围与已有合并重叠: [" + l + "," + t + "]~[" + r + "," + b + "] 与 " + other);
     }
 
     @Override
@@ -123,7 +216,6 @@ public class LattMergeManager extends BaseService implements MergeManager {
         MergeRect rect = findAt(col, row);
         if (rect == null) return false;
         removeRect(rect);
-        refreshAfterTopologyChange();
         return true;
     }
 
@@ -133,67 +225,46 @@ public class LattMergeManager extends BaseService implements MergeManager {
         MergeRect rect = masters.get(packId(masterCol, masterRow));
         if (rect == null) return false;
         removeRect(rect);
-        refreshAfterTopologyChange();
         return true;
     }
 
     @Override
-    public void clearMerges() {
+    public void clear() {
         checkIdle();
-        if (masters.size() == 0) return;
-        clearSilent();
-        refreshAfterTopologyChange();
-    }
-
-    // 清空合并表但不触发重刷(供调度器换适配器清理残留时调用)
-    public void clearSilent() {
         masters.clear();
         rowBuckets.clear();
+        coarseBuckets.clear();
         hugeRects.clear();
     }
 
     // 移除单个合并矩形及其索引引用
     private void removeRect(MergeRect rect) {
         masters.remove(rect.getMasterId());
-        long bucket = rect.rowStart >> BUCKET_SHIFT;
-        long endBucket = rect.rowEnd >> BUCKET_SHIFT;
-        if (endBucket - bucket > MAX_BUCKET_SPAN) {
-            hugeRects.remove(rect);
-            return;
-        }
-        while (true) {
-            List<MergeRect> list = rowBuckets.get(bucket);
-            if (list != null) {
-                list.remove(rect);
-                if (list.isEmpty()) {
-                    rowBuckets.remove(bucket);
+        long spanBuckets = (rect.rowEnd >> BUCKET_SHIFT) - (rect.rowStart >> BUCKET_SHIFT);
+        if (spanBuckets <= MAX_BUCKET_SPAN) {
+            long b = rect.rowStart >> BUCKET_SHIFT, eb = rect.rowEnd >> BUCKET_SHIFT;
+            while (true) {
+                Bucket bk = rowBuckets.get(b);
+                if (bk != null) {
+                    bk.remove(rect);
+                    if (bk.count == 0) rowBuckets.remove(b);
                 }
+                if (b == eb) break;
+                b++;
             }
-            if (bucket == endBucket) break;
-            bucket++;
-        }
-    }
-
-    // 合并拓扑变更在同一布局事务内完成原子全量重建：合并块活跃实例本就不多，一次作用域闭合统一排版，不绘制中间态
-    private void refreshAfterTopologyChange() {
-        LayoutEngine le = getService(LayoutEngine.KEY);
-        HolderManager hm = getService(HolderManager.KEY);
-        Scheduler sc = getService(Scheduler.KEY);
-        LayoutScope scope = getService(LayoutScope.KEY);
-        if (le == null || hm == null || sc == null) return;
-        if (scope != null) scope.enter("merge.topology");
-        try {
-            LayoutModel model = le.getLayoutModel();
-            boolean started = !model.isEmpty();
-            int col = model.colStart, row = model.rowStart;
-            float ox = model.offsetX, oy = model.offsetY;
-            hm.recycleData();
-            le.reset();
-            if (started) {
-                sc.seek(col, row, ox, oy);
+        } else if (coarseSpanBuckets(rect.rowStart, rect.rowEnd) <= MAX_COARSE_SPAN) {
+            long b = rect.rowStart >> COARSE_SHIFT, eb = rect.rowEnd >> COARSE_SHIFT;
+            while (true) {
+                Bucket bk = coarseBuckets.get(b);
+                if (bk != null) {
+                    bk.remove(rect);
+                    if (bk.count == 0) coarseBuckets.remove(b);
+                }
+                if (b == eb) break;
+                b++;
             }
-        } finally {
-            if (scope != null) scope.exit();
+        } else {
+            hugeRects.remove(rect);
         }
     }
 
@@ -253,92 +324,52 @@ public class LattMergeManager extends BaseService implements MergeManager {
         return col >= left && col <= right && row >= top && row <= bottom;
     }
 
-    // 点查所在行桶与超长列表
+    // 依次查细行桶、粗行桶与保底列表，互不重叠故命中即返回
     private MergeRect findAt(int col, int row) {
         if (masters.size() == 0) return null; // 零合并快速通道
-        List<MergeRect> list = rowBuckets.get((long) row >> BUCKET_SHIFT);
-        if (list != null) {
-            for (int i = 0; i < list.size(); i++) {
-                MergeRect rect = list.get(i);
-                if (rect.contains(col, row)) {
-                    return rect;
-                }
-            }
+        Bucket fine = rowBuckets.get((long) row >> BUCKET_SHIFT);
+        if (fine != null) {
+            MergeRect hit = fine.probe(col, row);
+            if (hit != null) return hit;
         }
-        for (int i = 0; i < hugeRects.size(); i++) {
+        Bucket coarse = coarseBuckets.get((long) row >> COARSE_SHIFT);
+        if (coarse != null) {
+            MergeRect hit = coarse.probe(col, row);
+            if (hit != null) return hit;
+        }
+        for (int i = 0, n = hugeRects.size(); i < n; i++) {
             MergeRect rect = hugeRects.get(i);
-            if (rect.contains(col, row)) {
-                return rect;
-            }
+            if (rect.contains(col, row)) return rect;
         }
         return null;
-    }
-
-    @Override
-    public void collectMergesIn(int left, int top, int right, int bottom, List<MergeRect> out) {
-        if (out == null || left > right || top > bottom || masters.size() == 0) return;
-        long bucket = top >> BUCKET_SHIFT;
-        long endBucket = bottom >> BUCKET_SHIFT;
-        if (endBucket - bucket > MAX_BUCKET_SPAN * 4) {
-            // 超大查询范围直接全表过滤
-            for (LongObjectMap.Iterator<MergeRect> it = masters.it(); it.next(); ) {
-                MergeRect rect = it.value();
-                if (rect.intersects(left, top, right, bottom)) {
-                    out.add(rect);
-                }
-            }
-            return;
-        }
-        int stamp = ++queryStamp;
-        while (true) {
-            List<MergeRect> list = rowBuckets.get(bucket);
-            if (list != null) {
-                for (int i = 0; i < list.size(); i++) {
-                    MergeRect rect = list.get(i);
-                    if (rect.queryStamp == stamp) continue;
-                    rect.queryStamp = stamp;
-                    if (rect.intersects(left, top, right, bottom)) {
-                        out.add(rect);
-                    }
-                }
-            }
-            if (bucket == endBucket) break;
-            bucket++;
-        }
-        for (int i = 0; i < hugeRects.size(); i++) {
-            MergeRect rect = hugeRects.get(i);
-            if (rect.intersects(left, top, right, bottom)) {
-                out.add(rect);
-            }
-        }
     }
 
     @Override
     public int sumWidth(int colStart, int colEnd) {
         SizeManager sm = getService(SizeManager.KEY);
         if (sm == null || colStart > colEnd) return 0;
-        long total = 0;
+        int total = 0;
         int c = colStart;
         while (true) {
             total += sm.getColWidth(c);
             if (c == colEnd) break;
             c++;
         }
-        return (int) total;
+        return total;
     }
 
     @Override
     public int sumHeight(int rowStart, int rowEnd) {
         SizeManager sm = getService(SizeManager.KEY);
         if (sm == null || rowStart > rowEnd) return 0;
-        long total = 0;
+        int total = 0;
         int r = rowStart;
         while (true) {
             total += sm.getRowHeight(r);
             if (r == rowEnd) break;
             r++;
         }
-        return (int) total;
+        return total;
     }
 
     private static long packId(int col, int row) {

@@ -50,9 +50,9 @@ public interface MeasureManager extends Service {
     void clear();
 
     // 替换测量列宽表
-    boolean setMeasuredWidths(IntIntMap map);
+    void setMeasuredWidths(IntIntMap map);
 
     // 替换测量行高表
-    boolean setMeasuredHeights(IntIntMap map);
+    void setMeasuredHeights(IntIntMap map);
 
 }

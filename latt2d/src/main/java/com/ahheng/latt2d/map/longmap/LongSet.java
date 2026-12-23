@@ -28,8 +28,13 @@ public interface LongSet {
     // 清空
     void clear();
 
-    // 迭代器
-    Iterator it();
+    // 迭代(正序)
+    default Iterator it() {
+        return it(false);
+    }
+
+    // 迭代(可指定方向)
+    Iterator it(boolean reverse);
 
     // 迭代器
     interface Iterator {

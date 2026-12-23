@@ -77,38 +77,13 @@ public class LattScheduler extends BaseService implements Scheduler {
                     @Override
                     public void loadCol(int col, int rowStart, int rowEnd) {
                         MeasureManager mm = getService(MeasureManager.KEY);
-                        if (mm == null) return;
-                        MergeManager merge = getService(MergeManager.KEY);
-                        boolean hasMerge = merge != null && merge.hasMerges();
-                        SizeManager sm = hasMerge ? getService(SizeManager.KEY) : null;
-                        int oldWidth = sm != null ? sm.getColWidth(col) : 0;
-                        mm.measureCol(col, rowStart, rowEnd);
-                        // 整列测量完成后、diff 前：把该列旧宽与新宽交给跨此列的合并块做增量修正
-                        if (sm != null) {
-                            int newWidth = sm.getColWidth(col);
-                            if (newWidth != oldWidth) {
-                                HolderManager hm = getService(HolderManager.KEY);
-                                if (hm != null) hm.remeasureMergedOnCol(col, oldWidth, newWidth);
-                            }
-                        }
+                        if (mm != null) mm.measureCol(col, rowStart, rowEnd);
                     }
 
                     @Override
                     public void loadRow(int row, int colStart, int colEnd) {
                         MeasureManager mm = getService(MeasureManager.KEY);
-                        if (mm == null) return;
-                        MergeManager merge = getService(MergeManager.KEY);
-                        boolean hasMerge = merge != null && merge.hasMerges();
-                        SizeManager sm = hasMerge ? getService(SizeManager.KEY) : null;
-                        int oldHeight = sm != null ? sm.getRowHeight(row) : 0;
-                        mm.measureRow(row, colStart, colEnd);
-                        if (sm != null) {
-                            int newHeight = sm.getRowHeight(row);
-                            if (newHeight != oldHeight) {
-                                HolderManager hm = getService(HolderManager.KEY);
-                                if (hm != null) hm.remeasureMergedOnRow(row, oldHeight, newHeight);
-                            }
-                        }
+                        if (mm != null) mm.measureRow(row, colStart, colEnd);
                     }
 
                     @Override
@@ -373,8 +348,7 @@ public class LattScheduler extends BaseService implements Scheduler {
         SizeManager sm = getService(SizeManager.KEY);
         if (sm != null) sm.clear();
         MergeManager mm = getService(MergeManager.KEY);
-        if (mm != null) {
-            ((LattMergeManager) mm).clearSilent();
-        }
+        if (mm != null) mm.clear();
     }
+
 }

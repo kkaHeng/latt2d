@@ -60,8 +60,9 @@ public class LattUserInputHandler extends BaseService implements UserInputHandle
             edgeEffect = getService(UserInputEdgeEffect.KEY);
         }
 
-        if (disallowIntercept) return; // 禁止拦截期间不喂给手势识别器，杜绝网格自行滚动
-        gestureDetector.onTouchEvent(event);
+        if (!disallowIntercept) {
+            gestureDetector.onTouchEvent(event); // 禁止拦截期间不驱动网格滚动
+        }
 
         if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_UP) {
             disallowIntercept = false;

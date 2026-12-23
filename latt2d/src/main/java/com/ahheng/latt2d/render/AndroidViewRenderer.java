@@ -29,6 +29,7 @@ import com.ahheng.latt2d.service.impl.holder.BaseLattAdapter;
 import com.ahheng.latt2d.service.impl.holder.BaseLattHolder;
 
 import java.util.ArrayDeque;
+import java.util.List;
 import java.util.NoSuchElementException;
 
 // 基于安卓 View 实现的渲染端
@@ -50,7 +51,7 @@ public interface AndroidViewRenderer {
         if (s != null) s.sync(dx, dy);
     }
 
-    // 距离无关跳转(立即执行；未消费的脏区域会在下次 onLayout 按新视窗自动裁剪，不会与之冲突)
+    // 距离无关跳转，带初始偏移
     default void seek(int col, int row, float dx, float dy) {
         Scheduler s = getScheduler();
         if (s != null) s.seek(col, row, dx, dy);
@@ -61,7 +62,7 @@ public interface AndroidViewRenderer {
         seek(col, row, 0, 0);
     }
 
-    // 吸附回有效范围(立即执行)
+    // 吸附回有效范围
     default void snap() {
         Scheduler s = getScheduler();
         if (s != null) s.snap();
@@ -179,31 +180,46 @@ public interface AndroidViewRenderer {
     // 合并以 (col, row) 为左上角、跨 spanCols 列 spanRows 行的矩形，返回合并块(1x1 返回 null)
     default MergeRect merge(int col, int row, int spanCols, int spanRows) {
         MergeManager mm = getMergeManager();
-        return mm != null ? mm.merge(col, row, spanCols, spanRows) : null;
+        if (mm == null) return null;
+        MergeRect rect = mm.merge(col, row, spanCols, spanRows);
+        if (rect != null) updateAll();
+        return rect;
     }
 
     // 合并指定轨道闭区间
     default MergeRect mergeRect(int colStart, int rowStart, int colEnd, int rowEnd) {
         MergeManager mm = getMergeManager();
-        return mm != null ? mm.mergeRect(colStart, rowStart, colEnd, rowEnd) : null;
+        if (mm == null) return null;
+        MergeRect rect = mm.mergeRect(colStart, rowStart, colEnd, rowEnd);
+        if (rect != null) updateAll();
+        return rect;
     }
 
     // 拆分包含轨道坐标 (col, row) 的合并块
     default boolean unmerge(int col, int row) {
         MergeManager mm = getMergeManager();
-        return mm != null && mm.unmerge(col, row);
+        if (mm == null) return false;
+        boolean ok = mm.unmerge(col, row);
+        if (ok) updateAll();
+        return ok;
     }
 
     // 按主格坐标拆分合并块
     default boolean unmergeMaster(int masterCol, int masterRow) {
         MergeManager mm = getMergeManager();
-        return mm != null && mm.unmergeMaster(masterCol, masterRow);
+        if (mm == null) return false;
+        boolean ok = mm.unmergeMaster(masterCol, masterRow);
+        if (ok) updateAll();
+        return ok;
     }
 
     // 清空全部合并关系
     default void clearMerges() {
         MergeManager mm = getMergeManager();
-        if (mm != null) mm.clearMerges();
+        if (mm != null) {
+            mm.clear();
+            updateAll();
+        }
     }
 
     // 是否存在跨多格的合并关系
@@ -224,34 +240,31 @@ public interface AndroidViewRenderer {
         return mm != null ? mm.getMergeAt(col, row) : null;
     }
 
-    // 数据更新(全部合并延迟到下次 onLayout 统一执行)
+    // 数据更新
 
-    default UpdateService getUpdateService() {
-        return getServiceManager().get(UpdateService.KEY);
-    }
 
     default void update(int col, int row) {
-        UpdateService us = getUpdateService();
+        UpdateService us = getServiceManager().get(UpdateService.KEY);
         if (us != null) us.update(col, row);
     }
 
     default void updateRange(int colStart, int rowStart, int colEnd, int rowEnd) {
-        UpdateService us = getUpdateService();
+        UpdateService us = getServiceManager().get(UpdateService.KEY);
         if (us != null) us.updateRange(colStart, rowStart, colEnd, rowEnd);
     }
 
     default void updateCol(int col) {
-        UpdateService us = getUpdateService();
+        UpdateService us = getServiceManager().get(UpdateService.KEY);
         if (us != null) us.updateCol(col);
     }
 
     default void updateRow(int row) {
-        UpdateService us = getUpdateService();
+        UpdateService us = getServiceManager().get(UpdateService.KEY);
         if (us != null) us.updateRow(row);
     }
 
     default void updateAll() {
-        UpdateService us = getUpdateService();
+        UpdateService us = getServiceManager().get(UpdateService.KEY);
         if (us != null) us.updateAll();
     }
 
@@ -569,62 +582,6 @@ public interface AndroidViewRenderer {
         throw new NoSuchElementException("给定的屏幕空间坐标 " + (y + getPaddingTop()) + " 无法推算出目标行号，因为已超出适配器允许的范围：[" + adp.getTopBound() + ", " + adp.getBottomBound() + "]。");
     }
 
-
-    // 容器替换
-
-    default void setActiveHolders(LongObjectMap<BaseLattHolder> map) {
-        if (map == null) throw new IllegalArgumentException("活跃单元格表不能为空");
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        if (hm != null && !hm.setActiveHolders(map)) throw new IllegalStateException("不能重复设置活跃单元格表");
-    }
-
-    default void setRecycledHolders(LongObjectMap<ArrayDeque<BaseLattHolder>> map) {
-        if (map == null) throw new IllegalArgumentException("单元格回收池不能为空");
-        HolderManager hm = getServiceManager().get(HolderManager.KEY);
-        if (hm != null && !hm.setRecycledHolders(map)) throw new IllegalStateException("不能重复设置单元格回收池");
-    }
-
-    default void setDyingHolders(LongObjectMap<BaseLattHolder> map) {
-        if (map == null) throw new IllegalArgumentException("濒死单元格表不能为空");
-        DyingHolderManager dhm = getServiceManager().get(DyingHolderManager.KEY);
-        if (dhm != null && !dhm.setDyingHolders(map)) throw new IllegalStateException("不能重复设置濒死单元格表");
-    }
-
-    default void setPrefetchHolders(LongObjectMap<BaseLattHolder> map) {
-        if (map == null) throw new IllegalArgumentException("预取单元格表不能为空");
-        PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
-        if (phm != null && !phm.setPrefetchHolders(map)) throw new IllegalStateException("不能重复设置预取单元格表");
-    }
-
-    default void setPrefetchQueue(LongQueue queue) {
-        if (queue == null) throw new IllegalArgumentException("预取队列不能为空");
-        PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
-        if (phm != null && !phm.setPrefetchQueue(queue)) throw new IllegalStateException("不能重复设置预取队列");
-    }
-
-    default void setUserWidths(IntIntMap map) {
-        if (map == null) throw new IllegalArgumentException("用户列宽表不能为空");
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        if (sm != null && !sm.setUserWidths(map)) throw new IllegalStateException("不能重复设置用户列宽表");
-    }
-
-    default void setUserHeights(IntIntMap map) {
-        if (map == null) throw new IllegalArgumentException("用户行高表不能为空");
-        SizeManager sm = getServiceManager().get(SizeManager.KEY);
-        if (sm != null && !sm.setUserHeights(map)) throw new IllegalStateException("不能重复设置用户行高表");
-    }
-
-    default void setMeasuredWidths(IntIntMap map) {
-        if (map == null) throw new IllegalArgumentException("测量列宽表不能为空");
-        MeasureManager mm = getServiceManager().get(MeasureManager.KEY);
-        if (mm != null && !mm.setMeasuredWidths(map)) throw new IllegalStateException("不能重复设置测量列宽表");
-    }
-
-    default void setMeasuredHeights(IntIntMap map) {
-        if (map == null) throw new IllegalArgumentException("测量行高表不能为空");
-        MeasureManager mm = getServiceManager().get(MeasureManager.KEY);
-        if (mm != null && !mm.setMeasuredHeights(map)) throw new IllegalStateException("不能重复设置测量行高表");
-    }
 
     // 杂项
 

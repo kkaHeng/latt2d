@@ -66,7 +66,6 @@ public class LattView extends View implements AndroidViewRenderer {
     private boolean snapEnabled; // 是否有待 onLayout 执行的吸附
 
     private TouchTarget touchTargets; // 触摸目标链表(每个目标绑定一组指针)
-    private boolean disallowIntercept; // 是否禁止拦截事件(不处理输入，让单元格接管事件)
 
     // 触摸目标(持有者 + 指针位集合)
     private static class TouchTarget {
@@ -104,6 +103,10 @@ public class LattView extends View implements AndroidViewRenderer {
         }
         @Override
         public void clearHolders() {
+        }
+        @Override
+        public void refresh() {
+            LattView.this.requestLayout();
         }
     };
 
@@ -171,8 +174,6 @@ public class LattView extends View implements AndroidViewRenderer {
         scheduler.init(new ServiceManager());
         scope = getServiceManager().get(LayoutScope.KEY);
         getServiceManager().register(Viewport.KEY, viewport);
-        UpdateService us = getServiceManager().get(UpdateService.KEY);
-        if (us != null) us.setLayoutRequester(this::requestLayout);
         getServiceManager().register(UserInputHandler.KEY, (
             userInputHandler = new LattUserInputHandler(context))
         );
@@ -207,7 +208,7 @@ public class LattView extends View implements AndroidViewRenderer {
         Adapter adp = getAdapter();
         if (adp != null) {
             if (seekEnabled) {
-                // 用户跳转(与冷启动同路径在 onLayout 执行)
+                // 用户跳转
                 seekEnabled = false;
                 scheduler.seek(seekCol, seekRow, seekDx, seekDy);
                 firstStart = false;
@@ -222,7 +223,7 @@ public class LattView extends View implements AndroidViewRenderer {
             }
         }
         UpdateService us = getServiceManager().get(UpdateService.KEY);
-        if (us != null) us.flush(); // 统一消费合并后的脏区域更新(内部按当前视窗求交)
+        if (us != null) us.flush(); // 消费更新请求
         LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
         if (le != null) layout(le.getLayoutModel());
     }
@@ -323,7 +324,7 @@ public class LattView extends View implements AndroidViewRenderer {
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (debugPanel != null && debugPanel.onTouchEvent(event)) {
-            return true; // 面板消费,网格当无事发生
+            return true; // 面板消费，网格当无事发生
         }
         if (scheduler.isEmpty()) {
             return super.onTouchEvent(event);
@@ -331,21 +332,20 @@ public class LattView extends View implements AndroidViewRenderer {
 
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
-            disallowIntercept = false;
-            userInputHandler.onTouchEvent(event); // 内部同步重置 disallowIntercept=false
+            userInputHandler.requestDisallowInterceptTouchEvent(false);
+            userInputHandler.onTouchEvent(event);
             edgeEffect.finish();
             clearTouchTargets();
             addTouchTarget(findHolderAt(event.getX(), event.getY()),
                     1 << event.getPointerId(0), event, 0);
             return true;
         }
-        // 只在未申请不拦截时交由输入处理器驱动网格滚动；禁止拦截期间网格完全不碰事件过程
-        if (!disallowIntercept) {
+        if (!userInputHandler.isDisallowIntercept()) {
             userInputHandler.onTouchEvent(event);
         }
 
         if (action == MotionEvent.ACTION_POINTER_DOWN) {
-            if (!disallowIntercept) {
+            if (!userInputHandler.isDisallowIntercept()) {
                 int index = event.getActionIndex();
                 addTouchTarget(findHolderAt(event.getX(index), event.getY(index)),
                         1 << event.getPointerId(index), event, index);
@@ -354,7 +354,7 @@ public class LattView extends View implements AndroidViewRenderer {
         }
 
         if (action == MotionEvent.ACTION_MOVE) {
-            if (!disallowIntercept && userInputHandler.isInteracting()) {
+            if (!userInputHandler.isDisallowIntercept() && userInputHandler.isInteracting()) {
                 cancelTouchTargets();
             } else {
                 dispatchMoveToTargets(event);
@@ -368,11 +368,14 @@ public class LattView extends View implements AndroidViewRenderer {
         }
 
         if (action == MotionEvent.ACTION_UP) {
+            int pointerIndex = event.getActionIndex() < event.getPointerCount() ? event.getActionIndex() : 0;
             for (TouchTarget t = touchTargets; t != null; t = t.next) {
-                dispatchHolderEvent(t, MotionEvent.ACTION_UP);
+                int idx = findTargetPointerIndex(event, t.pointerIdBits);
+                if (idx < 0) idx = pointerIndex;
+                dispatchHolderEvent(t, MotionEvent.ACTION_UP, event.getX(idx), event.getY(idx));
             }
             clearTouchTargets();
-            disallowIntercept = false;
+            userInputHandler.requestDisallowInterceptTouchEvent(false);
             edgeEffect.release();
             postInvalidateOnAnimation();
             return true;
@@ -380,6 +383,7 @@ public class LattView extends View implements AndroidViewRenderer {
 
         if (action == MotionEvent.ACTION_CANCEL) {
             cancelTouchTargets();
+            userInputHandler.requestDisallowInterceptTouchEvent(false);
             edgeEffect.release();
             postInvalidateOnAnimation();
             return true;
@@ -458,16 +462,17 @@ public class LattView extends View implements AndroidViewRenderer {
             if (t.pointerIdBits != 0) {
                 return;
             }
-            dispatchHolderEvent(t, MotionEvent.ACTION_UP);
+            dispatchHolderEvent(t, MotionEvent.ACTION_UP, event.getX(index), event.getY(index));
             removeTouchTarget(t);
             return;
         }
     }
 
-    // 向持有者派发结束事件
-    private void dispatchHolderEvent(TouchTarget target, int action) {
+    // 向持有者派发带视图坐标的结束事件(平移为单元格本地坐标)
+    private void dispatchHolderEvent(TouchTarget target, int action, float viewX, float viewY) {
         long now = SystemClock.uptimeMillis();
-        MotionEvent event = MotionEvent.obtain(now, now, action, 0, 0, 0);
+        MotionEvent event = MotionEvent.obtain(now, now, action,
+                viewX - target.holder.getLeft(), viewY - target.holder.getTop(), 0);
         target.holder.dispatchTouch(event);
         event.recycle();
     }
@@ -536,7 +541,7 @@ public class LattView extends View implements AndroidViewRenderer {
         seekEnabled = false;
         snapEnabled = false;
         UpdateService us = getServiceManager().get(UpdateService.KEY);
-        if (us != null) us.discardPending(); // 换适配器时丢弃旧数据域遗留的脏请求
+        if (us != null) us.clear(); // 换适配器时丢弃旧数据域遗留的脏请求
         requestLayout();
     }
 
@@ -582,7 +587,6 @@ public class LattView extends View implements AndroidViewRenderer {
     }
 
     public void requestDisallowInterceptTouchEvent(boolean disallowIntercept) {
-        this.disallowIntercept = disallowIntercept;
         userInputHandler.requestDisallowInterceptTouchEvent(disallowIntercept);
     }
 

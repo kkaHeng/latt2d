@@ -52,10 +52,10 @@ public interface SizeManager extends Service {
     void setDefaultHeight(int height);
 
     // 替换用户列宽表
-    boolean setUserWidths(IntIntMap map);
+    void setUserWidths(IntIntMap map);
 
     // 替换用户行高表
-    boolean setUserHeights(IntIntMap map);
+    void setUserHeights(IntIntMap map);
 
     // 清空一切
     void clear();

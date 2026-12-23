@@ -65,15 +65,15 @@ public class LattDyingHolderManager extends BaseService implements DyingHolderMa
     }
 
     @Override
-    public boolean setDyingHolders(LongObjectMap<BaseLattHolder> map) {
-        if (map == null || map == dyingHolders) return false;
+    public void setDyingHolders(LongObjectMap<BaseLattHolder> map) {
+        if (map == null) throw new IllegalArgumentException("濒死单元格表不能为空");
+        if (map == dyingHolders) throw new IllegalStateException("不能重复设置濒死单元格表");
         map.clear();
         for (LongObjectMap.Iterator<BaseLattHolder> it = dyingHolders.it(); it.next(); ) {
             map.put(it.key(), it.value());
         }
         dyingHolders.clear();
         dyingHolders = map;
-        return true;
     }
 
     @Override

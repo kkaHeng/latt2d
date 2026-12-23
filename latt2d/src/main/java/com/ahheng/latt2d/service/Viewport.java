@@ -30,4 +30,7 @@ public interface Viewport extends Service {
     // 一键去世
     void clearHolders();
 
+    // 请求触发刷新布局(平台层可能需要)
+    void refresh();
+
 }

@@ -30,10 +30,10 @@ public interface PrefetchHolderManager extends Service {
     void setPrefetchCount(int count);
 
     // 替换预取单元格容器
-    boolean setPrefetchHolders(LongObjectMap<BaseLattHolder> map);
+    void setPrefetchHolders(LongObjectMap<BaseLattHolder> map);
 
     // 替换预取队列(迁移未消费坐标)
-    boolean setPrefetchQueue(LongQueue queue);
+    void setPrefetchQueue(LongQueue queue);
 
     // 获取预取单元格数量
     int getPrefetchCount();

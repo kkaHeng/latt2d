@@ -23,6 +23,7 @@ import com.ahheng.latt2d.service.SizeManager;
 import com.ahheng.latt2d.service.Viewport;
 import com.ahheng.latt2d.service.impl.BaseService;
 
+// 测量管理器
 public class LattMeasureManager extends BaseService implements MeasureManager {
 
     private LongObjectMap<BaseLattHolder> stagingHolders; // 暂存单元格(马上要面试的)
@@ -38,7 +39,21 @@ public class LattMeasureManager extends BaseService implements MeasureManager {
     @Override
     public void measureCol(int col, int rowStart, int rowEnd) {
         if (getColMeasureMode(col) != LayoutEngine.MEASURE_MODE_WIDTH) return;
+        SizeManager sm = getService(SizeManager.KEY);
         MergeManager mm = getService(MergeManager.KEY);
+        boolean hasMerge = mm != null && mm.hasMerges() && sm != null;
+        int oldWidth = hasMerge ? sm.getColWidth(col) : 0;
+        doMeasureCol(col, rowStart, rowEnd, mm);
+        if (hasMerge) {
+            int newWidth = sm.getColWidth(col);
+            if (newWidth != oldWidth) {
+                HolderManager hm = getService(HolderManager.KEY);
+                if (hm != null) hm.remeasureMergedOnCol(col, oldWidth, newWidth);
+            }
+        }
+    }
+
+    private void doMeasureCol(int col, int rowStart, int rowEnd, MergeManager mm) {
         int row = rowStart;
         while (row <= rowEnd) {
             // 跨格合并块不参与单列宽测量，避免合并总宽污染单列尺寸
@@ -57,7 +72,21 @@ public class LattMeasureManager extends BaseService implements MeasureManager {
     @Override
     public void measureRow(int row, int colStart, int colEnd) {
         if (getRowMeasureMode(row) != LayoutEngine.MEASURE_MODE_HEIGHT) return;
+        SizeManager sm = getService(SizeManager.KEY);
         MergeManager mm = getService(MergeManager.KEY);
+        boolean hasMerge = mm != null && mm.hasMerges() && sm != null;
+        int oldHeight = hasMerge ? sm.getRowHeight(row) : 0;
+        doMeasureRow(row, colStart, colEnd, mm);
+        if (hasMerge) {
+            int newHeight = sm.getRowHeight(row);
+            if (newHeight != oldHeight) {
+                HolderManager hm = getService(HolderManager.KEY);
+                if (hm != null) hm.remeasureMergedOnRow(row, oldHeight, newHeight);
+            }
+        }
+    }
+
+    private void doMeasureRow(int row, int colStart, int colEnd, MergeManager mm) {
         int col = colStart;
         while (col <= colEnd) {
             // 跨格合并块不参与单行高测量
@@ -102,7 +131,7 @@ public class LattMeasureManager extends BaseService implements MeasureManager {
         int oldWidth = sm.getColWidth(col);
         MergeManager mm = getService(MergeManager.KEY);
         measuredWidths.remove(col);
-        measureCol(col, sc.getRefreshTop(), sc.getRefreshBottom());
+        doMeasureCol(col, sc.getRefreshTop(), sc.getRefreshBottom(), mm); // remove 之后再测，oldWidth 取真实旧宽
         int width = sm.getColWidth(col);
         HolderManager hm = getService(HolderManager.KEY);
         if (hm != null) {
@@ -122,7 +151,7 @@ public class LattMeasureManager extends BaseService implements MeasureManager {
         int oldHeight = sm.getRowHeight(row);
         MergeManager mm = getService(MergeManager.KEY);
         measuredHeights.remove(row);
-        measureRow(row, sc.getRefreshLeft(), sc.getRefreshRight());
+        doMeasureRow(row, sc.getRefreshLeft(), sc.getRefreshRight(), mm);
         int height = sm.getRowHeight(row);
         HolderManager hm = getService(HolderManager.KEY);
         if (hm != null) {
@@ -247,27 +276,27 @@ public class LattMeasureManager extends BaseService implements MeasureManager {
     }
 
     @Override
-    public boolean setMeasuredWidths(IntIntMap map) {
-        if (map == null || map == measuredWidths) return false;
+    public void setMeasuredWidths(IntIntMap map) {
+        if (map == null) throw new IllegalArgumentException("测量列宽表不能为空");
+        if (map == measuredWidths) throw new IllegalStateException("不能重复设置测量列宽表");
         map.clear();
         for (IntIntMap.Iterator it = measuredWidths.it(); it.next(); ) {
             map.put(it.key(), it.value());
         }
         measuredWidths.clear();
         measuredWidths = map;
-        return true;
     }
 
     @Override
-    public boolean setMeasuredHeights(IntIntMap map) {
-        if (map == null || map == measuredHeights) return false;
+    public void setMeasuredHeights(IntIntMap map) {
+        if (map == null) throw new IllegalArgumentException("测量行高表不能为空");
+        if (map == measuredHeights) throw new IllegalStateException("不能重复设置测量行高表");
         map.clear();
         for (IntIntMap.Iterator it = measuredHeights.it(); it.next(); ) {
             map.put(it.key(), it.value());
         }
         measuredHeights.clear();
         measuredHeights = map;
-        return true;
     }
 
 }

@@ -69,26 +69,26 @@ public class LattPrefetchHolderManager extends BaseService implements PrefetchHo
     }
 
     @Override
-    public boolean setPrefetchHolders(LongObjectMap<BaseLattHolder> map) {
-        if (map == null || map == prefetchHolders) return false;
+    public void setPrefetchHolders(LongObjectMap<BaseLattHolder> map) {
+        if (map == null) throw new IllegalArgumentException("预取单元格表不能为空");
+        if (map == prefetchHolders) throw new IllegalStateException("不能重复设置预取单元格表");
         map.clear();
         for (LongObjectMap.Iterator<BaseLattHolder> it = prefetchHolders.it(); it.next(); ) {
             map.put(it.key(), it.value());
         }
         prefetchHolders.clear();
         prefetchHolders = map;
-        return true;
     }
 
     @Override
-    public boolean setPrefetchQueue(LongQueue queue) {
-        if (queue == null || queue == prefetchQueue) return false;
+    public void setPrefetchQueue(LongQueue queue) {
+        if (queue == null) throw new IllegalArgumentException("预取队列不能为空");
+        if (queue == prefetchQueue) throw new IllegalStateException("不能重复设置预取队列");
         queue.clear();
         while (prefetchQueue.size() > 0) {
             queue.enqueue(prefetchQueue.dequeue());
         }
         prefetchQueue = queue;
-        return true;
     }
 
     @Override
@@ -201,7 +201,7 @@ public class LattPrefetchHolderManager extends BaseService implements PrefetchHo
             }
         }
 
-        // 只把运动方向前方条带(预取矩形 - 视窗矩形)内未持有的坐标入队(队列与四池均以主格键去重)
+        // 只把运动方向前方条带(预取矩形 - 视窗矩形)内未持有的坐标入队(队列与其他池均以主格键去重)
         prefetchQueue.clear();
         if (pt < rowStart) {
             enqueueRegion(pl, pr, pt, rowStart - 1, mm);

@@ -12,7 +12,7 @@ import com.ahheng.latt2d.Key;
 import java.util.List;
 
 // 合并单元格管理器
-// 只管理互不重叠的严格矩形合并关系，拓扑变更仅在布局空闲时允许，变更后全量重刷
+// 只管理互不重叠的严格矩形合并关系，拓扑变更仅在布局空闲时允许
 public interface MergeManager extends Service {
 
     Key<MergeManager> KEY = Key.of("merge.manager", MergeManager.class);
@@ -31,7 +31,7 @@ public interface MergeManager extends Service {
     boolean unmergeMaster(int masterCol, int masterRow);
 
     // 清空全部合并关系
-    void clearMerges();
+    void clear();
 
     // 是否存在任意跨多格的合并关系
     boolean hasMerges();
@@ -48,18 +48,14 @@ public interface MergeManager extends Service {
     // 获取包含轨道坐标的主格行号(未合并时返回原行号)
     int getMasterRow(int col, int row);
 
-    // 获取包含轨道坐标的合并矩形，未合并且非跨多格时返回 null
+    // 获取包含轨道坐标的合并矩形
     MergeRect getMergeAt(int col, int row);
 
     // 获取指定主格的合并矩形，不是合并块主格时返回 null
     MergeRect getMergeByMaster(long masterId);
 
-    // 轨道矩形是否与至少一个合并块相交(或自身就是普通轨道块)
-    // 传入视窗/保留框范围，用于判断某个主格对应的合并块是否还与范围有交集
+    // 检查是合并单元格是否与某矩形相交
     boolean intersectsMerge(long masterId, int left, int top, int right, int bottom);
-
-    // 收集与给定轨道闭区间相交的全部合并块(结果不重复，追加到 out)
-    void collectMergesIn(int left, int top, int right, int bottom, List<MergeRect> out);
 
     // 累加指定轨道闭区间的总列宽(合并格完整宽度)
     int sumWidth(int colStart, int colEnd);

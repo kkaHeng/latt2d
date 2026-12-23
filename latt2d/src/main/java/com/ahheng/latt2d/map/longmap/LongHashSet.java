@@ -93,12 +93,6 @@ public class LongHashSet implements LongSet {
         return count == 0;
     }
 
-    // 迭代(正序)
-    @Override
-    public Iterator it() {
-        return new TableIterator(false);
-    }
-
     @Override
     public void clear() {
         if (count == 0 && deadCount == 0) {
@@ -110,6 +104,7 @@ public class LongHashSet implements LongSet {
     }
 
     // 墓碑删除零搬移，遍历方向不影响删除性能
+    @Override
     public Iterator it(boolean reverse) {
         return new TableIterator(reverse);
     }

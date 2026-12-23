@@ -10,6 +10,7 @@ package com.ahheng.latt2d.service.impl.holder;
 import com.ahheng.latt2d.LayoutModel;
 import com.ahheng.latt2d.map.longmap.LongObjHash;
 import com.ahheng.latt2d.map.longmap.LongObjectMap;
+import com.ahheng.latt2d.map.longmap.LongSet;
 import com.ahheng.latt2d.service.DyingHolderManager;
 import com.ahheng.latt2d.service.EventListenerManager;
 import com.ahheng.latt2d.service.HolderManager;
@@ -26,7 +27,6 @@ import com.ahheng.latt2d.service.impl.BaseService;
 import com.ahheng.latt2d.service.impl.event.LattHolderEventListener;
 
 import java.util.ArrayDeque;
-import java.util.List;
 
 // 单元格管理器
 public class LattHolderManager extends BaseService implements HolderManager {
@@ -39,7 +39,6 @@ public class LattHolderManager extends BaseService implements HolderManager {
     private int targetTop;
     private int targetRight = -1;
     private int targetBottom = -1;
-    private boolean hasTargetWindow;
 
     // 调试变量
     private int recycledCount; // 回收池单元格数量
@@ -55,7 +54,6 @@ public class LattHolderManager extends BaseService implements HolderManager {
         targetTop = rowStart;
         targetRight = colEnd;
         targetBottom = rowEnd;
-        hasTargetWindow = colStart <= colEnd && rowStart <= rowEnd;
     }
 
     @Override
@@ -161,7 +159,7 @@ public class LattHolderManager extends BaseService implements HolderManager {
                 }
             }
         } else {
-            // 从池里复活的实例坐标本来就是主格，兜底对齐一次
+            // 理论上不太可能有问题，兜底一下
             holder.col = mc;
             holder.row = mr;
         }
@@ -243,20 +241,16 @@ public class LattHolderManager extends BaseService implements HolderManager {
         MergeManager mm = getService(MergeManager.KEY);
         if (mm == null || !mm.hasMerges()) return;
         int delta = newWidth - oldWidth;
-        java.util.ArrayList<BaseLattHolder> targets = new java.util.ArrayList<>();
         for (LongObjectMap.Iterator<BaseLattHolder> it = activeHolders.it(); it.next(); ) {
             MergeRect rect = mm.getMergeByMaster(it.key());
             // 只收集跨过该列的合并块；用差值替换指定部分的尺寸，与引擎 contentWidth 增量同步一致
             if (rect != null && col >= rect.colStart && col <= rect.colEnd) {
-                targets.add(it.value());
-            }
-        }
-        for (int i = 0; i < targets.size(); i++) {
-            BaseLattHolder holder = targets.get(i);
-            int newSpanW = holder.spanWidth + delta;
-            if (newSpanW != holder.spanWidth) {
-                holder.spanWidth = newSpanW;
-                holder.measure(true, true, holder.spanWidth, holder.spanHeight);
+                BaseLattHolder holder = it.value();
+                int newSpanW = holder.spanWidth + delta;
+                if (newSpanW != holder.spanWidth) {
+                    holder.spanWidth = newSpanW;
+                    holder.measure(true, true, holder.spanWidth, holder.spanHeight);
+                }
             }
         }
     }
@@ -267,19 +261,15 @@ public class LattHolderManager extends BaseService implements HolderManager {
         MergeManager mm = getService(MergeManager.KEY);
         if (mm == null || !mm.hasMerges()) return;
         int delta = newHeight - oldHeight;
-        java.util.ArrayList<BaseLattHolder> targets = new java.util.ArrayList<>();
         for (LongObjectMap.Iterator<BaseLattHolder> it = activeHolders.it(); it.next(); ) {
             MergeRect rect = mm.getMergeByMaster(it.key());
             if (rect != null && row >= rect.rowStart && row <= rect.rowEnd) {
-                targets.add(it.value());
-            }
-        }
-        for (int i = 0; i < targets.size(); i++) {
-            BaseLattHolder holder = targets.get(i);
-            int newSpanH = holder.spanHeight + delta;
-            if (newSpanH != holder.spanHeight) {
-                holder.spanHeight = newSpanH;
-                holder.measure(true, true, holder.spanWidth, holder.spanHeight);
+                BaseLattHolder holder = it.value();
+                int newSpanH = holder.spanHeight + delta;
+                if (newSpanH != holder.spanHeight) {
+                    holder.spanHeight = newSpanH;
+                    holder.measure(true, true, holder.spanWidth, holder.spanHeight);
+                }
             }
         }
     }
@@ -345,15 +335,7 @@ public class LattHolderManager extends BaseService implements HolderManager {
         recycle(holder);
     }
 
-    // 带查重的单元格重建/重绑入口：先查 visited，重入直接跳过；未重入先记入坐标再执行
-    public void rebuildCell(int col, int row, com.ahheng.latt2d.map.longmap.LongSet visited) {
-        long id = LayoutEngine.toId(col, row);
-        if (visited != null && !visited.add(id)) return; // 逻辑坐标已处理过，重入直接拒绝
-        rebuild(col, row); // 无论最终数据或结构是否变动，坐标都已标记已处理
-        markCovered(col, row, visited);
-    }
-
-    private void markCovered(int col, int row, com.ahheng.latt2d.map.longmap.LongSet visited) {
+    private void markCovered(int col, int row, LongSet visited) {
         if (visited == null) return;
         MergeManager mm = getService(MergeManager.KEY);
         MergeRect rect = mm != null ? mm.getMergeAt(col, row) : null;
@@ -373,7 +355,7 @@ public class LattHolderManager extends BaseService implements HolderManager {
     }
 
     @Override
-    public void updateCell(int col, int row, com.ahheng.latt2d.map.longmap.LongSet visited) {
+    public void updateHolder(int col, int row, LongSet visited) {
         long id = LayoutEngine.toId(col, row);
         if (visited != null && !visited.add(id)) return; // 先查重，重复直接跳过；未重入先加入集合
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
@@ -420,11 +402,6 @@ public class LattHolderManager extends BaseService implements HolderManager {
         active.invalidate();
     }
 
-    private int getRefreshL() { Scheduler sc = getService(Scheduler.KEY); return sc != null ? sc.getRefreshLeft() : 0; }
-    private int getRefreshR() { Scheduler sc = getService(Scheduler.KEY); return sc != null ? sc.getRefreshRight() : -1; }
-    private int getRefreshT() { Scheduler sc = getService(Scheduler.KEY); return sc != null ? sc.getRefreshTop() : 0; }
-    private int getRefreshB() { Scheduler sc = getService(Scheduler.KEY); return sc != null ? sc.getRefreshBottom() : -1; }
-
     // 回收全部数据池实例(活跃/濒死/预取/预载，全部转入回收池保留利用价值)
 
     @Override
@@ -451,29 +428,30 @@ public class LattHolderManager extends BaseService implements HolderManager {
         // 谢幕编号 -519a-4bdc
     }
 
+    // 替换活跃单元格容器(迁移活跃实例)
     @Override
-    public boolean setActiveHolders(LongObjectMap<BaseLattHolder> map) {
-        if (map == null || map == activeHolders) return false;
+    public void setActiveHolders(LongObjectMap<BaseLattHolder> map) {
+        if (map == null) throw new IllegalArgumentException("活跃单元格表不能为空");
+        if (map == activeHolders) throw new IllegalStateException("不能重复设置活跃单元格表");
         map.clear();
         for (LongObjectMap.Iterator<BaseLattHolder> it = activeHolders.it(); it.next(); ) {
             map.put(it.key(), it.value());
         }
         activeHolders.clear();
         activeHolders = map;
-        return true;
     }
 
     // 替换单元格回收池(迁移已回收实例)
     @Override
-    public boolean setRecycledHolders(LongObjectMap<ArrayDeque<BaseLattHolder>> map) {
-        if (map == null || map == recycledHolders) return false;
+    public void setRecycledHolders(LongObjectMap<ArrayDeque<BaseLattHolder>> map) {
+        if (map == null) throw new IllegalArgumentException("单元格回收池不能为空");
+        if (map == recycledHolders) throw new IllegalStateException("不能重复设置单元格回收池");
         map.clear();
         for (LongObjectMap.Iterator<ArrayDeque<BaseLattHolder>> it = recycledHolders.it(); it.next(); ) {
             map.put(it.key(), it.value());
         }
         recycledHolders.clear();
         recycledHolders = map;
-        return true;
     }
 
     // 获取活跃单元格数量

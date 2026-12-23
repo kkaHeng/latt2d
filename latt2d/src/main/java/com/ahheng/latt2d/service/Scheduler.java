@@ -18,19 +18,20 @@ public interface Scheduler extends Service {
     // 帧间增量同步
     void sync(float dx, float dy);
 
-    // 距离无关跳转(立即执行)
+    // 距离无关跳转
     void seek(int col, int row, float dx, float dy);
 
-    // 距离无关跳转(不指定初始偏移，立即执行)
+    // 距离无关跳转
     default void seek(int col, int row) { seek(col, row, 0, 0); }
 
-    // 将视窗吸附回数据边界内(立即执行，供内部事务调用)
+    // 将视窗吸附回数据边界内
     void snap();
 
     // 设置测量模式(MEASURE_MODE_NONE / WIDTH / HEIGHT)，切换后旧测量结果作废并请求全量更新
     void setMeasureMode(int mode);
 
     // 获取刷新范围:视窗/濒死/预取的最大包围盒(濒死/预取未记录时由视窗兜底)
+
     int getRefreshLeft();
 
     int getRefreshTop();

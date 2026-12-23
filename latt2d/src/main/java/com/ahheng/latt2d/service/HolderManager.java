@@ -8,13 +8,12 @@
 package com.ahheng.latt2d.service;
 
 import com.ahheng.latt2d.Key;
-import com.ahheng.latt2d.map.longmap.LongObjectMap;
 import com.ahheng.latt2d.service.impl.holder.BaseLattHolder;
 
+import com.ahheng.latt2d.map.longmap.LongObjectMap;
 import com.ahheng.latt2d.map.longmap.LongSet;
 
 import java.util.ArrayDeque;
-import java.util.List;
 
 // 单元格管理器
 public interface HolderManager extends Service {
@@ -54,17 +53,17 @@ public interface HolderManager extends Service {
     // 重建单元格，只重建视窗内的，濒死区/预取区里的直接回收
     void rebuild(int col, int row);
 
-    // 更新指定逻辑坐标对应的单元格实例；并把本次更新覆盖到的逻辑坐标ID(如合并块的主格与虚格坐标)加入 visited 集合
-    default void updateCell(int col, int row, LongSet visited) {}
+    // 更新实例
+    default void updateHolder(int col, int row, LongSet visited) {}
 
     // 回收全部数据池实例
     void recycleData();
 
     // 替换活跃单元格容器
-    boolean setActiveHolders(LongObjectMap<BaseLattHolder> map);
+    void setActiveHolders(LongObjectMap<BaseLattHolder> map);
 
     // 替换单元格回收池
-    boolean setRecycledHolders(LongObjectMap<ArrayDeque<BaseLattHolder>> map);
+    void setRecycledHolders(LongObjectMap<ArrayDeque<BaseLattHolder>> map);
 
     // 获取活跃单元格数量
     int getActiveCount();

@@ -180,27 +180,27 @@ public class LattSizeManager extends BaseService implements SizeManager {
     }
 
     @Override
-    public boolean setUserWidths(IntIntMap map) {
-        if (map == null || map == userWidths) return false;
+    public void setUserWidths(IntIntMap map) {
+        if (map == null) throw new IllegalArgumentException("用户列宽表不能为空");
+        if (map == userWidths) throw new IllegalStateException("不能重复设置用户列宽表");
         map.clear();
         for (IntIntMap.Iterator it = userWidths.it(); it.next(); ) {
             map.put(it.key(), it.value());
         }
         userWidths.clear();
         userWidths = map;
-        return true;
     }
 
     @Override
-    public boolean setUserHeights(IntIntMap map) {
-        if (map == null || map == userHeights) return false;
+    public void setUserHeights(IntIntMap map) {
+        if (map == null) throw new IllegalArgumentException("用户行高表不能为空");
+        if (map == userHeights) throw new IllegalStateException("不能重复设置用户行高表");
         map.clear();
         for (IntIntMap.Iterator it = userHeights.it(); it.next(); ) {
             map.put(it.key(), it.value());
         }
         userHeights.clear();
         userHeights = map;
-        return true;
     }
 
     @Override

@@ -101,6 +101,10 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
             return holder;
         }
         @Override
+        public void refresh() {
+            LattLayout.this.requestLayout();
+        }
+        @Override
         public void clearHolders() {
             removeAllViews();
         }
@@ -173,8 +177,6 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         scheduler.init(new ServiceManager());
         scope = getServiceManager().get(LayoutScope.KEY);
         getServiceManager().register(Viewport.KEY, viewport);
-        UpdateService us = getServiceManager().get(UpdateService.KEY);
-        if (us != null) us.setLayoutRequester(this::requestLayout);
         userInputHandler = new LattUserInputHandler(context);
         getServiceManager().register(UserInputHandler.KEY, userInputHandler);
         getServiceManager().register(LattUserInputEdgeEffect.KEY, (
@@ -208,7 +210,7 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
             }
         }
         UpdateService us = getServiceManager().get(UpdateService.KEY);
-        if (us != null) us.flush(); // 统一消费合并后的脏区域更新
+        if (us != null) us.flush(); // 消费更新请求
         requestLayout = false;
         LayoutEngine leNow = getServiceManager().get(LayoutEngine.KEY);
         if (leNow != null) layout(leNow.getLayoutModel());
@@ -401,7 +403,7 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         seekEnabled = false;
         snapEnabled = false;
         UpdateService us = getServiceManager().get(UpdateService.KEY);
-        if (us != null) us.discardPending();
+        if (us != null) us.clear();
         requestLayout();
     }
 
@@ -439,7 +441,6 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         return debugEnabled;
     }
 
-    // 距离无关跳转(立即执行；若窗口尺寸尚未就绪未生效则暂存到 onLayout 补执行)
     @Override
     public void seek(int col, int row) {
         seek(col, row, 0, 0);
