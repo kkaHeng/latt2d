@@ -13,6 +13,7 @@ import com.ahheng.latt2d.map.longmap.LongObjectMap;
 import com.ahheng.latt2d.map.longmap.LongSet;
 import com.ahheng.latt2d.service.DyingHolderManager;
 import com.ahheng.latt2d.service.EventListenerManager;
+import com.ahheng.latt2d.service.FreezePanes;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.LayoutScope;
@@ -58,6 +59,15 @@ public class LattHolderManager extends BaseService implements HolderManager {
 
     @Override
     public void enter(int col, int row) {
+        enter(col, row, false);
+    }
+
+    @Override
+    public void enterSecondary(int col, int row) {
+        enter(col, row, true);
+    }
+
+    private void enter(int col, int row, boolean secondary) {
         MergeManager mm = getService(MergeManager.KEY);
         int mc = mm != null ? mm.getMasterCol(col, row) : col;
         int mr = mm != null ? mm.getMasterRow(col, row) : row;
@@ -88,6 +98,15 @@ public class LattHolderManager extends BaseService implements HolderManager {
 
     @Override
     public void exit(int col, int row) {
+        exit(col, row, false);
+    }
+
+    @Override
+    public void exitSecondary(int col, int row) {
+        exit(col, row, true);
+    }
+
+    private void exit(int col, int row, boolean secondary) {
         MergeManager mm = getService(MergeManager.KEY);
         int mc = mm != null ? mm.getMasterCol(col, row) : col;
         int mr = mm != null ? mm.getMasterRow(col, row) : row;
@@ -105,7 +124,7 @@ public class LattHolderManager extends BaseService implements HolderManager {
                 vp.exitHolder(holder);
             }
             DyingHolderManager dhm = getService(DyingHolderManager.KEY);
-            if (dhm != null && dhm.isEnabled()) {
+            if (!secondary && dhm != null && dhm.isEnabled()) {
                 // 先进濒死区
                 dhm.push(holder);
             } else {
@@ -215,6 +234,36 @@ public class LattHolderManager extends BaseService implements HolderManager {
             if (row == end) break;
             row++;
         }
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp != null) {
+            if (fp.hasVisibleFrozenRows()) {
+                row = fp.getFrozenRowStart();
+                int frozenEnd = fp.getVisibleFrozenRowEnd();
+                while (row <= frozenEnd) {
+                    if (!hasMerge || mm.getMergeAt(col, row) == null) {
+                        resize(LayoutEngine.toId(col, row), newWidth, sm.getRowHeight(row));
+                    }
+                    if (row == frozenEnd) break;
+                    row++;
+                }
+            }
+            LayoutEngine le = getService(LayoutEngine.KEY);
+            LayoutModel main = le != null ? le.getLayoutModel() : null;
+            if (main == null || main.isEmpty()) {
+                LayoutModel left = fp.getLeftLayoutModel();
+                if (left != null && !left.isEmpty()) {
+                    row = left.rowStart;
+                    end = left.rowEnd;
+                    while (row <= end) {
+                        if (!hasMerge || mm.getMergeAt(col, row) == null) {
+                            resize(LayoutEngine.toId(col, row), newWidth, sm.getRowHeight(row));
+                        }
+                        if (row == end) break;
+                        row++;
+                    }
+                }
+            }
+        }
     }
 
     @Override
@@ -232,6 +281,36 @@ public class LattHolderManager extends BaseService implements HolderManager {
             }
             if (col == end) break;
             col++;
+        }
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp != null) {
+            if (fp.hasVisibleFrozenCols()) {
+                col = fp.getFrozenColStart();
+                int frozenEnd = fp.getVisibleFrozenColEnd();
+                while (col <= frozenEnd) {
+                    if (!hasMerge || mm.getMergeAt(col, row) == null) {
+                        resize(LayoutEngine.toId(col, row), sm.getColWidth(col), newHeight);
+                    }
+                    if (col == frozenEnd) break;
+                    col++;
+                }
+            }
+            LayoutEngine le = getService(LayoutEngine.KEY);
+            LayoutModel main = le != null ? le.getLayoutModel() : null;
+            if (main == null || main.isEmpty()) {
+                LayoutModel top = fp.getTopLayoutModel();
+                if (top != null && !top.isEmpty()) {
+                    col = top.colStart;
+                    end = top.colEnd;
+                    while (col <= end) {
+                        if (!hasMerge || mm.getMergeAt(col, row) == null) {
+                            resize(LayoutEngine.toId(col, row), sm.getColWidth(col), newHeight);
+                        }
+                        if (col == end) break;
+                        col++;
+                    }
+                }
+            }
         }
     }
 

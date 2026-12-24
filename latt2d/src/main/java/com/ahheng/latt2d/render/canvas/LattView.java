@@ -21,6 +21,7 @@ import com.ahheng.latt2d.LayoutModel;
 import com.ahheng.latt2d.render.AndroidViewRenderer;
 import com.ahheng.latt2d.service.DebugPanel;
 import com.ahheng.latt2d.service.EventListenerManager;
+import com.ahheng.latt2d.service.FreezePanes;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.LayoutScope;
@@ -126,7 +127,7 @@ public class LattView extends View implements AndroidViewRenderer {
                 return;
             }
             LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-            if (le != null) layout(le.getLayoutModel());
+            if (le != null) layoutAll();
             if (requestLayout) {
                 requestLayout = false;
                 requestLayout();
@@ -225,23 +226,58 @@ public class LattView extends View implements AndroidViewRenderer {
         UpdateService us = getServiceManager().get(UpdateService.KEY);
         if (us != null) us.flush(); // 消费更新请求
         LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-        if (le != null) layout(le.getLayoutModel());
+        if (le != null) layoutAll();
     }
 
-    // 视窗排版
-    private void layout(LayoutModel model) {
+    // 全部窗格排版
+    private void layoutAll() {
         SizeManager sm = getServiceManager().get(SizeManager.KEY);
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
         if (sm == null || hm == null) return;
+        LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
+        if (le == null) return;
         MergeManager mm = getServiceManager().get(MergeManager.KEY);
         boolean hasMerge = mm != null && mm.hasMerges();
+        FreezePanes fp = getServiceManager().get(FreezePanes.KEY);
+        int contentLeft = getPaddingLeft();
+        int contentTop = getPaddingTop();
+        int width = scheduler.getWindowWidth();
+        int height = scheduler.getWindowHeight();
+        int freezeWidth = fp != null ? fp.getFreezeWidth() : 0;
+        int freezeHeight = fp != null ? fp.getFreezeHeight() : 0;
+        int bodyWidth = width - freezeWidth;
+        int bodyHeight = height - freezeHeight;
         int stamp = ++renderStamp;
-    	int col = model.colStart;
-        float x = getPaddingLeft() + model.offsetX;
+        if (bodyWidth > 0 && bodyHeight > 0) {
+            layoutPane(le.getLayoutModel(), contentLeft + freezeWidth, contentTop + freezeHeight,
+                    stamp, hasMerge, sm, hm, mm);
+        }
+        if (fp != null) {
+            if (freezeWidth > 0 && bodyHeight > 0) {
+                layoutPane(fp.getLeftLayoutModel(), contentLeft, contentTop + freezeHeight,
+                        stamp, hasMerge, sm, hm, mm);
+            }
+            if (freezeWidth > 0 && freezeHeight > 0) {
+                layoutPane(fp.getFirstLayoutModel(), contentLeft, contentTop,
+                        stamp, hasMerge, sm, hm, mm);
+            }
+            if (freezeHeight > 0 && bodyWidth > 0) {
+                layoutPane(fp.getTopLayoutModel(), contentLeft + freezeWidth, contentTop,
+                        stamp, hasMerge, sm, hm, mm);
+            }
+        }
+    }
+
+    // 单个窗格排版
+    private void layoutPane(LayoutModel model, float baseX, float baseY, int stamp, boolean hasMerge,
+                            SizeManager sm, HolderManager hm, MergeManager mm) {
+        if (model == null || model.isEmpty()) return;
+        int col = model.colStart;
+        float x = baseX + model.offsetX;
         while (col <= model.colEnd) {
             int row = model.rowStart;
             int width = sm.getColWidth(col);
-            float y = getPaddingTop() + model.offsetY;
+            float y = baseY + model.offsetY;
             while (row <= model.rowEnd) {
                 int height = sm.getRowHeight(row);
                 BaseLattHolder holder = hm.getActiveHolder(col, row);
@@ -278,12 +314,11 @@ public class LattView extends View implements AndroidViewRenderer {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        // 遍历布局模型调度绘制(坐标信任单元格自己的排版结果)
+        // 遍历各窗格调度绘制(坐标信任单元格自己的排版结果)
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
         if (hm == null) return;
         LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-        LayoutModel model = le != null ? le.getLayoutModel() : null;
-        if (model == null) return;
+        if (le == null) return;
         if (debugPanel != null) {
             debugPanel.onPreDraw();
         } else {
@@ -294,7 +329,36 @@ public class LattView extends View implements AndroidViewRenderer {
         }
         MergeManager mm = getServiceManager().get(MergeManager.KEY);
         boolean hasMerge = mm != null && mm.hasMerges();
+        FreezePanes fp = getServiceManager().get(FreezePanes.KEY);
+        int contentLeft = scheduler.getWindowLeft();
+        int contentTop = scheduler.getWindowTop();
+        int contentRight = contentLeft + scheduler.getWindowWidth();
+        int contentBottom = contentTop + scheduler.getWindowHeight();
+        int freezeWidth = fp != null ? fp.getFreezeWidth() : 0;
+        int freezeHeight = fp != null ? fp.getFreezeHeight() : 0;
         int stamp = ++renderStamp;
+        drawPane(canvas, le.getLayoutModel(), contentLeft + freezeWidth, contentTop + freezeHeight,
+                contentRight, contentBottom, stamp, hasMerge, hm);
+        if (fp != null) {
+            drawPane(canvas, fp.getLeftLayoutModel(), contentLeft, contentTop + freezeHeight,
+                    contentLeft + freezeWidth, contentBottom, stamp, hasMerge, hm);
+            drawPane(canvas, fp.getFirstLayoutModel(), contentLeft, contentTop,
+                    contentLeft + freezeWidth, contentTop + freezeHeight, stamp, hasMerge, hm);
+            drawPane(canvas, fp.getTopLayoutModel(), contentLeft + freezeWidth, contentTop,
+                    contentRight, contentTop + freezeHeight, stamp, hasMerge, hm);
+        }
+        if (edgeEffect.draw(canvas)) {
+            postInvalidateOnAnimation();
+        }
+        if (debugPanel != null) debugPanel.onPostDraw(canvas);
+    }
+
+    // 绘制单个窗格
+    private void drawPane(Canvas canvas, LayoutModel model, int left, int top, int right, int bottom,
+                          int stamp, boolean hasMerge, HolderManager hm) {
+        if (model == null || model.isEmpty() || left >= right || top >= bottom) return;
+        int save = canvas.save();
+        canvas.clipRect(left, top, right, bottom);
         int col = model.colStart;
         while (col <= model.colEnd) {
             int row = model.rowStart;
@@ -315,10 +379,7 @@ public class LattView extends View implements AndroidViewRenderer {
             if (col == model.colEnd) break;
             col++;
         }
-        if (edgeEffect.draw(canvas)) {
-            postInvalidateOnAnimation();
-        }
-        if (debugPanel != null) debugPanel.onPostDraw(canvas);
+        canvas.restoreToCount(save);
     }
 
     @Override

@@ -57,6 +57,9 @@ public interface MergeManager extends Service {
     // 检查是合并单元格是否与某矩形相交
     boolean intersectsMerge(long masterId, int left, int top, int right, int bottom);
 
+    // 是否存在跨越指定冻结线的合并块
+    boolean hasCrossingFreeze(int freezeCols, int freezeRows);
+
     // 累加指定轨道闭区间的总列宽(合并格完整宽度)
     int sumWidth(int colStart, int colEnd);
 

@@ -9,6 +9,7 @@ package com.ahheng.latt2d.service.impl;
 
 import com.ahheng.latt2d.map.longmap.LongObjHash;
 import com.ahheng.latt2d.map.longmap.LongObjectMap;
+import com.ahheng.latt2d.service.FreezePanes;
 import com.ahheng.latt2d.service.LayoutScope;
 import com.ahheng.latt2d.service.MergeManager;
 import com.ahheng.latt2d.service.MergeRect;
@@ -105,12 +106,28 @@ public class LattMergeManager extends BaseService implements MergeManager {
         if (spanCols < 1 || spanRows < 1) {
             throw new IllegalArgumentException("合并跨度必须 >= 1: " + spanCols + "x" + spanRows);
         }
-        long cEndLong = (long) col + (long) spanCols - 1L;
-        long rEndLong = (long) row + (long) spanRows - 1L;
-        if (cEndLong > Integer.MAX_VALUE || rEndLong > Integer.MAX_VALUE) {
-            throw new IllegalArgumentException("合并范围超出 Int32 上限");
+        return mergeRect(col, row, mergeEnd(col, spanCols), mergeEnd(row, spanRows));
+    }
+
+    // 合并终点(按跨度推进，超出 Int32 上限时抛错)
+    private static int mergeEnd(int start, int span) {
+        int end = start;
+        int remain = span - 1;
+        while (remain > 0) {
+            int step;
+            if (end > 0) {
+                int room = Integer.MAX_VALUE - end;
+                if (room == 0) {
+                    throw new IllegalArgumentException("合并范围超出 Int32 上限");
+                }
+                step = Math.min(remain, room);
+            } else {
+                step = remain;
+            }
+            end += step;
+            remain -= step;
         }
-        return mergeRect(col, row, (int) cEndLong, (int) rEndLong);
+        return end;
     }
 
     @Override
@@ -125,7 +142,11 @@ public class LattMergeManager extends BaseService implements MergeManager {
                 || rowStart < adp.getTopBound() || rowEnd > adp.getBottomBound())) {
             throw new IllegalArgumentException("合并范围超出适配器边界: " + rect);
         }
-        long spanBuckets = (rowEnd >> BUCKET_SHIFT) - (rowStart >> BUCKET_SHIFT);
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp != null && fp.crosses(colStart, rowStart, colEnd, rowEnd, fp.getFreezeCols(), fp.getFreezeRows())) {
+            throw new IllegalArgumentException("合并范围不能跨越冻结线: " + rect);
+        }
+        int spanBuckets = (rowEnd >> BUCKET_SHIFT) - (rowStart >> BUCKET_SHIFT);
         int tier = spanBuckets <= MAX_BUCKET_SPAN ? 0 : (coarseSpanBuckets(rowStart, rowEnd) <= MAX_COARSE_SPAN ? 1 : 2);
 
         checkOverlap(colStart, rowStart, colEnd, rowEnd, tier);
@@ -151,7 +172,7 @@ public class LattMergeManager extends BaseService implements MergeManager {
         return rect;
     }
 
-    private static long coarseSpanBuckets(int rowStart, int rowEnd) {
+    private static int coarseSpanBuckets(int rowStart, int rowEnd) {
         return (rowEnd >> COARSE_SHIFT) - (rowStart >> COARSE_SHIFT);
     }
 
@@ -211,6 +232,18 @@ public class LattMergeManager extends BaseService implements MergeManager {
     }
 
     @Override
+    public boolean hasCrossingFreeze(int freezeCols, int freezeRows) {
+        if (masters.size() == 0) return false;
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp == null) return false;
+        for (LongObjectMap.Iterator<MergeRect> it = masters.it(); it.next(); ) {
+            MergeRect rect = it.value();
+            if (fp.crosses(rect.colStart, rect.rowStart, rect.colEnd, rect.rowEnd, freezeCols, freezeRows)) return true;
+        }
+        return false;
+    }
+
+    @Override
     public boolean unmerge(int col, int row) {
         checkIdle();
         MergeRect rect = findAt(col, row);
@@ -240,7 +273,7 @@ public class LattMergeManager extends BaseService implements MergeManager {
     // 移除单个合并矩形及其索引引用
     private void removeRect(MergeRect rect) {
         masters.remove(rect.getMasterId());
-        long spanBuckets = (rect.rowEnd >> BUCKET_SHIFT) - (rect.rowStart >> BUCKET_SHIFT);
+        int spanBuckets = (rect.rowEnd >> BUCKET_SHIFT) - (rect.rowStart >> BUCKET_SHIFT);
         if (spanBuckets <= MAX_BUCKET_SPAN) {
             long b = rect.rowStart >> BUCKET_SHIFT, eb = rect.rowEnd >> BUCKET_SHIFT;
             while (true) {

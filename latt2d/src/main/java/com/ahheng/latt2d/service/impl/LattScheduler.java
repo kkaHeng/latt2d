@@ -10,6 +10,7 @@ package com.ahheng.latt2d.service.impl;
 import com.ahheng.latt2d.LayoutModel;
 import com.ahheng.latt2d.service.DyingHolderManager;
 import com.ahheng.latt2d.service.EventListenerManager;
+import com.ahheng.latt2d.service.FreezePanes;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.LayoutScope;
@@ -51,39 +52,60 @@ public class LattScheduler extends BaseService implements Scheduler {
                     @Override
                     public int getLeftBound() {
                         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-                        // 没有适配器时返回空区间(左边界大于右边界)
-                        return adp != null ? adp.getLeftBound() : 0;
+                        if (adp == null) return 0;
+                        FreezePanes fp = getService(FreezePanes.KEY);
+                        if (fp != null) return fp.hasScrollCols() ? fp.getFirstScrollCol() : 0;
+                        return adp.getLeftBound();
                     }
 
                     @Override
                     public int getTopBound() {
                         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-                        return adp != null ? adp.getTopBound() : 0;
+                        if (adp == null) return 0;
+                        FreezePanes fp = getService(FreezePanes.KEY);
+                        if (fp != null) return fp.hasScrollRows() ? fp.getFirstScrollRow() : 0;
+                        return adp.getTopBound();
                     }
 
                     @Override
                     public int getRightBound() {
                         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-                        return adp != null ? adp.getRightBound() : -1;
+                        if (adp == null) return -1;
+                        FreezePanes fp = getService(FreezePanes.KEY);
+                        if (fp != null && !fp.hasScrollCols()) return -1;
+                        return adp.getRightBound();
                     }
 
                     @Override
                     public int getBottomBound() {
                         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-                        return adp != null ? adp.getBottomBound() : -1;
+                        if (adp == null) return -1;
+                        FreezePanes fp = getService(FreezePanes.KEY);
+                        if (fp != null && !fp.hasScrollRows()) return -1;
+                        return adp.getBottomBound();
                     }
                 },
                 new LayoutEngine.PlatformInterface() {
                     @Override
                     public void loadCol(int col, int rowStart, int rowEnd) {
                         MeasureManager mm = getService(MeasureManager.KEY);
-                        if (mm != null) mm.measureCol(col, rowStart, rowEnd);
+                        if (mm == null) return;
+                        mm.measureCol(col, rowStart, rowEnd);
+                        FreezePanes fp = getService(FreezePanes.KEY);
+                        if (fp != null && fp.hasVisibleFrozenRows()) {
+                            mm.measureCol(col, fp.getFrozenRowStart(), fp.getVisibleFrozenRowEnd());
+                        }
                     }
 
                     @Override
                     public void loadRow(int row, int colStart, int colEnd) {
                         MeasureManager mm = getService(MeasureManager.KEY);
-                        if (mm != null) mm.measureRow(row, colStart, colEnd);
+                        if (mm == null) return;
+                        mm.measureRow(row, colStart, colEnd);
+                        FreezePanes fp = getService(FreezePanes.KEY);
+                        if (fp != null && fp.hasVisibleFrozenCols()) {
+                            mm.measureRow(row, fp.getFrozenColStart(), fp.getVisibleFrozenColEnd());
+                        }
                     }
 
                     @Override
@@ -138,6 +160,8 @@ public class LattScheduler extends BaseService implements Scheduler {
         if (scope != null) scope.enter(TAG_SYNC);
         try {
             layoutEngine.sync(dx, dy);
+            FreezePanes fp = getService(FreezePanes.KEY);
+            if (fp != null) fp.sync(dx, dy);
         } finally {
             if (scope != null) scope.exit();
         }
@@ -148,7 +172,77 @@ public class LattScheduler extends BaseService implements Scheduler {
         LayoutScope scope = getService(LayoutScope.KEY);
         if (scope != null) scope.enter(TAG_SEEK);
         try {
-            layoutEngine.seek(col, row, dx, dy);
+            FreezePanes fp = getService(FreezePanes.KEY);
+            BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+            int targetCol = col;
+            int targetRow = row;
+            float odx = dx;
+            float ody = dy;
+            boolean valid = true;
+            if (adp != null) {
+                if (adp.getLeftBound() > adp.getRightBound() || adp.getTopBound() > adp.getBottomBound()) {
+                    valid = false;
+                } else if (col < adp.getLeftBound() || col > adp.getRightBound()
+                        || row < adp.getTopBound() || row > adp.getBottomBound()) {
+                    // 超出数据范围，保持原样
+                    valid = false;
+                } else if (fp != null) {
+                    if (fp.hasScrollCols() && targetCol < fp.getFirstScrollCol()) {
+                        targetCol = fp.getFirstScrollCol();
+                        odx = 0;
+                    }
+                    if (fp.hasScrollRows() && targetRow < fp.getFirstScrollRow()) {
+                        targetRow = fp.getFirstScrollRow();
+                        ody = 0;
+                    }
+                }
+            }
+            boolean mainOk = valid && layoutEngine.seek(targetCol, targetRow, odx, ody);
+            if (fp != null && valid) {
+                fp.measureFrozenTracks();
+                int oldWidth = layoutEngine.getWindowWidth();
+                int oldHeight = layoutEngine.getWindowHeight();
+                applyWindowGeometry();
+                int seekCol = targetCol;
+                int seekRow = targetRow;
+                float seekDx = odx;
+                float seekDy = ody;
+                if (mainOk) {
+                    if (oldWidth != layoutEngine.getWindowWidth()
+                            || oldHeight != layoutEngine.getWindowHeight()) {
+                        layoutEngine.sync(0, 0);
+                    }
+                    LayoutModel model = layoutEngine.getLayoutModel();
+                    if (!model.isEmpty()) {
+                        seekCol = model.colStart;
+                        seekRow = model.rowStart;
+                        seekDx = model.offsetX;
+                        seekDy = model.offsetY;
+                    }
+                }
+                int appliedFw = fp.getFreezeWidth();
+                int appliedFh = fp.getFreezeHeight();
+                fp.seek(seekCol, seekRow, seekDx, seekDy);
+                for (int i = 0; i < 3; i++) {
+                    int fw = fp.getFreezeWidth();
+                    int fh = fp.getFreezeHeight();
+                    if (fw == appliedFw && fh == appliedFh) break;
+                    appliedFw = fw;
+                    appliedFh = fh;
+                    applyWindowGeometry();
+                    if (mainOk) {
+                        layoutEngine.sync(0, 0);
+                        LayoutModel model = layoutEngine.getLayoutModel();
+                        if (!model.isEmpty()) {
+                            seekCol = model.colStart;
+                            seekRow = model.rowStart;
+                            seekDx = model.offsetX;
+                            seekDy = model.offsetY;
+                        }
+                    }
+                    fp.seek(seekCol, seekRow, seekDx, seekDy);
+                }
+            }
         } finally {
             if (scope != null) scope.exit();
         }
@@ -164,6 +258,12 @@ public class LattScheduler extends BaseService implements Scheduler {
         int right = adp.getRightBound();
         int bottom = adp.getBottomBound();
         if (left > right || top > bottom) return;
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp != null) {
+            if (!fp.hasScrollCols() || !fp.hasScrollRows()) return; // 主体为空，无可吸附
+            left = fp.getFirstScrollCol();
+            top = fp.getFirstScrollRow();
+        }
         LayoutModel model = layoutEngine.getLayoutModel();
         boolean inRange = model.colStart >= left
                 && model.colEnd <= right
@@ -240,6 +340,8 @@ public class LattScheduler extends BaseService implements Scheduler {
     @Override
     public void setMeasureMode(int mode) {
         layoutEngine.setMeasureMode(mode);
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp != null) fp.setMeasureMode(mode);
         UpdateService us = getService(UpdateService.KEY);
         if (us != null) us.updateAll();
     }
@@ -264,6 +366,7 @@ public class LattScheduler extends BaseService implements Scheduler {
         manager.register(SizeManager.KEY, new LattSizeManager());
         manager.register(MergeManager.KEY, new LattMergeManager());
         manager.register(UpdateService.KEY, new LattUpdateService());
+        manager.register(FreezePanes.KEY, new LattFreezePanes());
     }
 
     // 设置适配器
@@ -272,6 +375,9 @@ public class LattScheduler extends BaseService implements Scheduler {
         clearAdapter();
         if (adp != null) {
             getServiceManager().register(BaseLattAdapter.KEY, adp);
+        }
+        if (getWindowWidth() > 0 && getWindowHeight() > 0) {
+            applyWindowGeometry();
         }
     }
 
@@ -323,13 +429,68 @@ public class LattScheduler extends BaseService implements Scheduler {
 
     @Override
     public void setWindowRect(int left, int top, int right, int bottom) {
+        int oldWidth = windowRight - windowLeft;
+        int oldHeight = windowBottom - windowTop;
         windowLeft = left;
         windowTop = top;
         windowRight = right;
         windowBottom = bottom;
-        layoutEngine.setWindowWidth(right - left);
-        layoutEngine.setWindowHeight(bottom - top);
-        sync(0, 0);
+        int newWidth = windowRight - windowLeft;
+        int newHeight = windowBottom - windowTop;
+        FreezePanes fp = getService(FreezePanes.KEY);
+        applyWindowGeometry();
+        for (int i = 0; i < 3; i++) {
+            int freezeWidth = fp != null ? fp.getFreezeWidth() : 0;
+            int freezeHeight = fp != null ? fp.getFreezeHeight() : 0;
+            sync(0, 0);
+            if (fp == null || (fp.getFreezeWidth() == freezeWidth && fp.getFreezeHeight() == freezeHeight)) break;
+            applyWindowGeometry();
+        }
+        BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+        if ((oldWidth != newWidth || oldHeight != newHeight) && newWidth > 0 && newHeight > 0
+                && adp != null && adp.getLeftBound() <= adp.getRightBound()
+                && adp.getTopBound() <= adp.getBottomBound()
+                && layoutEngine.getLayoutModel().isEmpty()) {
+            // 视窗从空尺寸恢复，主体此前没有机会冷启动
+            int col = adp.getLeftBound();
+            int row = adp.getTopBound();
+            float dx = 0;
+            float dy = 0;
+            if (fp != null) {
+                LayoutModel topModel = fp.getTopLayoutModel();
+                if (topModel != null && !topModel.isEmpty()) {
+                    col = topModel.colStart;
+                    dx = topModel.offsetX;
+                }
+                LayoutModel leftModel = fp.getLeftLayoutModel();
+                if (leftModel != null && !leftModel.isEmpty()) {
+                    row = leftModel.rowStart;
+                    dy = leftModel.offsetY;
+                }
+            }
+            seek(col, row, dx, dy);
+        }
+    }
+
+    // 按当前窗口和冻结尺寸更新各引擎视窗
+    private void applyWindowGeometry() {
+        int width = Math.max(0, windowRight - windowLeft);
+        int height = Math.max(0, windowBottom - windowTop);
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp != null) fp.setWindowSize(width, height);
+        int freezeWidth = fp != null ? fp.getFreezeWidth() : 0;
+        int freezeHeight = fp != null ? fp.getFreezeHeight() : 0;
+        int bodyWidth;
+        int bodyHeight;
+        if (fp != null) {
+            bodyWidth = fp.hasScrollCols() ? Math.max(0, width - freezeWidth) : 0;
+            bodyHeight = fp.hasScrollRows() ? Math.max(0, height - freezeHeight) : 0;
+        } else {
+            bodyWidth = width;
+            bodyHeight = height;
+        }
+        layoutEngine.setWindowWidth(bodyWidth);
+        layoutEngine.setWindowHeight(bodyHeight);
     }
 
     @Override
@@ -343,6 +504,8 @@ public class LattScheduler extends BaseService implements Scheduler {
     private void clearAdapter() {
         getServiceManager().unregister(BaseLattAdapter.KEY);
         layoutEngine.reset();
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp != null) fp.reset();
         HolderManager hm = getService(HolderManager.KEY);
         if (hm != null) hm.clear();
         SizeManager sm = getService(SizeManager.KEY);

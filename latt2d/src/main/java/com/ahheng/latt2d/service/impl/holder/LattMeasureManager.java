@@ -9,9 +9,11 @@ package com.ahheng.latt2d.service.impl.holder;
 
 import com.ahheng.latt2d.map.intmap.IntIntHash;
 import com.ahheng.latt2d.map.intmap.IntIntMap;
+import com.ahheng.latt2d.LayoutModel;
 import com.ahheng.latt2d.map.longmap.LongObjHash;
 import com.ahheng.latt2d.map.longmap.LongObjectMap;
 import com.ahheng.latt2d.service.DyingHolderManager;
+import com.ahheng.latt2d.service.FreezePanes;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.MeasureManager;
@@ -132,6 +134,18 @@ public class LattMeasureManager extends BaseService implements MeasureManager {
         MergeManager mm = getService(MergeManager.KEY);
         measuredWidths.remove(col);
         doMeasureCol(col, sc.getRefreshTop(), sc.getRefreshBottom(), mm); // remove 之后再测，oldWidth 取真实旧宽
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp != null) {
+            if (fp.hasVisibleFrozenRows()) {
+                doMeasureCol(col, fp.getFrozenRowStart(), fp.getVisibleFrozenRowEnd(), mm);
+            }
+            LayoutEngine leNow = getService(LayoutEngine.KEY);
+            LayoutModel main = leNow != null ? leNow.getLayoutModel() : null;
+            if (main == null || main.isEmpty()) {
+                LayoutModel left = fp.getLeftLayoutModel();
+                if (left != null && !left.isEmpty()) doMeasureCol(col, left.rowStart, left.rowEnd, mm);
+            }
+        }
         int width = sm.getColWidth(col);
         HolderManager hm = getService(HolderManager.KEY);
         if (hm != null) {
@@ -140,6 +154,7 @@ public class LattMeasureManager extends BaseService implements MeasureManager {
         }
         LayoutEngine le = getService(LayoutEngine.KEY);
         if (le != null) le.updateWidth(col, oldWidth, width, LayoutEngine.DIMEN_GRAVITY_START);
+        if (fp != null) fp.updateWidth(col, oldWidth, width, LayoutEngine.DIMEN_GRAVITY_START);
     }
 
     @Override
@@ -152,6 +167,18 @@ public class LattMeasureManager extends BaseService implements MeasureManager {
         MergeManager mm = getService(MergeManager.KEY);
         measuredHeights.remove(row);
         doMeasureRow(row, sc.getRefreshLeft(), sc.getRefreshRight(), mm);
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp != null) {
+            if (fp.hasVisibleFrozenCols()) {
+                doMeasureRow(row, fp.getFrozenColStart(), fp.getVisibleFrozenColEnd(), mm);
+            }
+            LayoutEngine leNow = getService(LayoutEngine.KEY);
+            LayoutModel main = leNow != null ? leNow.getLayoutModel() : null;
+            if (main == null || main.isEmpty()) {
+                LayoutModel top = fp.getTopLayoutModel();
+                if (top != null && !top.isEmpty()) doMeasureRow(row, top.colStart, top.colEnd, mm);
+            }
+        }
         int height = sm.getRowHeight(row);
         HolderManager hm = getService(HolderManager.KEY);
         if (hm != null) {
@@ -160,6 +187,7 @@ public class LattMeasureManager extends BaseService implements MeasureManager {
         }
         LayoutEngine le = getService(LayoutEngine.KEY);
         if (le != null) le.updateHeight(row, oldHeight, height, LayoutEngine.DIMEN_GRAVITY_START);
+        if (fp != null) fp.updateHeight(row, oldHeight, height, LayoutEngine.DIMEN_GRAVITY_START);
     }
 
     @Override

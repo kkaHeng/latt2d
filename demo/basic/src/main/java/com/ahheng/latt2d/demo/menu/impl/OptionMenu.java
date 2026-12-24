@@ -68,6 +68,20 @@ public abstract class OptionMenu extends BaseMenuItem {
         return selected != null ? selected.value : Integer.MIN_VALUE;
     }
 
+    // 按值恢复选中(不触发回调，用于外部校验失败后回滚菜单显示)
+    public void restoreValue(int value) {
+        for (int i = 0; i < options.size(); i++) {
+            OptionItem item = options.get(i);
+            if (item.value != value) continue;
+            selected = item;
+            for (int j = 0; j < options.size(); j++) {
+                OptionItem other = options.get(j);
+                other.setChecked(other == item, false);
+            }
+            return;
+        }
+    }
+
     // 选择切换(静默取消兄弟，选中项再触发回调)
     protected void select(OptionItem item) {
         if (selected == item) {

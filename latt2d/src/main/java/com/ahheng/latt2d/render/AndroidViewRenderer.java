@@ -13,6 +13,7 @@ import com.ahheng.latt2d.map.longmap.LongObjectMap;
 import com.ahheng.latt2d.map.longqueue.LongQueue;
 import com.ahheng.latt2d.service.DyingHolderManager;
 import com.ahheng.latt2d.service.EventListenerManager;
+import com.ahheng.latt2d.service.FreezePanes;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.MeasureManager;
@@ -240,6 +241,47 @@ public interface AndroidViewRenderer {
         return mm != null ? mm.getMergeAt(col, row) : null;
     }
 
+    // 冻结窗格
+
+    default FreezePanes getFreezePanes() {
+        return getServiceManager().get(FreezePanes.KEY);
+    }
+
+    default void setFreezeCols(int count) {
+        FreezePanes fp = getFreezePanes();
+        if (fp != null) fp.setFreezeCols(count);
+    }
+
+    default void setFreezeRows(int count) {
+        FreezePanes fp = getFreezePanes();
+        if (fp != null) fp.setFreezeRows(count);
+    }
+
+    default int getFreezeCols() {
+        FreezePanes fp = getFreezePanes();
+        return fp != null ? fp.getFreezeCols() : 0;
+    }
+
+    default int getFreezeRows() {
+        FreezePanes fp = getFreezePanes();
+        return fp != null ? fp.getFreezeRows() : 0;
+    }
+
+    default int getFreezeWidth() {
+        FreezePanes fp = getFreezePanes();
+        return fp != null ? fp.getFreezeWidth() : 0;
+    }
+
+    default int getFreezeHeight() {
+        FreezePanes fp = getFreezePanes();
+        return fp != null ? fp.getFreezeHeight() : 0;
+    }
+
+    default void clearFreeze() {
+        FreezePanes fp = getFreezePanes();
+        if (fp != null) fp.clear();
+    }
+
     // 数据更新
 
 
@@ -398,17 +440,36 @@ public interface AndroidViewRenderer {
         BaseLattAdapter adp = getServiceManager().get(BaseLattAdapter.KEY);
         if (adp == null) throw new IllegalStateException("适配器没挂载");
         if (adp.getLeftBound() > adp.getRightBound()) throw new IllegalStateException("适配器边界范围非法");
-        LayoutModel model = le.getLayoutModel();
-        if (model.colStart > model.colEnd) throw new IllegalStateException("当前布局模型状态非法，可能未启动");
         if (col > adp.getRightBound() || col < adp.getLeftBound()) throw new IllegalArgumentException("列号 " + col + " 不在适配器范围内：[" + adp.getLeftBound() + ", " + adp.getRightBound() + "]。");
+        FreezePanes fp = getFreezePanes();
+        if (fp != null && col >= fp.getFrozenColStart() && col <= fp.getFrozenColEnd()) {
+            float start = getPaddingLeft();
+            int curr = adp.getLeftBound();
+            int end = fp.getFrozenColEnd();
+            while (true) {
+                if (curr == col) return start;
+                if (curr == end) break;
+                start += sm.getColWidth(curr);
+                curr++;
+            }
+            throw new IllegalArgumentException("从视窗出发无法抵达给定的列号 " + col);
+        }
+        LayoutModel model = le.getLayoutModel();
+        if (model.colStart > model.colEnd && fp != null) {
+            LayoutModel top = fp.getTopLayoutModel();
+            if (top != null && top.colStart <= top.colEnd) model = top;
+        }
+        if (model.colStart > model.colEnd) throw new IllegalStateException("当前布局模型状态非法，可能未启动");
+        int freezeWidth = fp != null ? fp.getFreezeWidth() : 0;
+        int leftBound = fp != null && fp.hasScrollCols() ? fp.getFirstScrollCol() : adp.getLeftBound();
         int direction = col >= model.colStart ? 1 : -1;
-        float start = getPaddingLeft() + model.offsetX;
+        float start = getPaddingLeft() + freezeWidth + model.offsetX;
         int curr = model.colStart;
         int size = sm.getColWidth(curr);
         while (
             direction == 1
             ? curr <= adp.getRightBound()
-            : curr >= adp.getLeftBound()
+            : curr >= leftBound
         ) {
             if (curr == col) {
                 return start; // 成功抵达
@@ -416,7 +477,7 @@ public interface AndroidViewRenderer {
             if (
                 direction == 1
                 ? curr == adp.getRightBound()
-                : curr == adp.getLeftBound()
+                : curr == leftBound
             ) {
                 break; // 撞墙了
             }
@@ -445,17 +506,36 @@ public interface AndroidViewRenderer {
         BaseLattAdapter adp = getServiceManager().get(BaseLattAdapter.KEY);
         if (adp == null) throw new IllegalStateException("适配器没挂载");
         if (adp.getTopBound() > adp.getBottomBound()) throw new IllegalStateException("适配器边界范围非法");
-        LayoutModel model = le.getLayoutModel();
-        if (model.rowStart > model.rowEnd) throw new IllegalStateException("当前布局模型状态非法，可能未启动");
         if (row > adp.getBottomBound() || row < adp.getTopBound()) throw new IllegalArgumentException("行号 " + row + " 不在适配器范围内：[" + adp.getTopBound() + ", " + adp.getBottomBound() + "]。");
+        FreezePanes fp = getFreezePanes();
+        if (fp != null && row >= fp.getFrozenRowStart() && row <= fp.getFrozenRowEnd()) {
+            float start = getPaddingTop();
+            int curr = adp.getTopBound();
+            int end = fp.getFrozenRowEnd();
+            while (true) {
+                if (curr == row) return start;
+                if (curr == end) break;
+                start += sm.getRowHeight(curr);
+                curr++;
+            }
+            throw new IllegalArgumentException("从视窗出发无法抵达给定的行号 " + row);
+        }
+        LayoutModel model = le.getLayoutModel();
+        if (model.rowStart > model.rowEnd && fp != null) {
+            LayoutModel left = fp.getLeftLayoutModel();
+            if (left != null && left.rowStart <= left.rowEnd) model = left;
+        }
+        if (model.rowStart > model.rowEnd) throw new IllegalStateException("当前布局模型状态非法，可能未启动");
+        int freezeHeight = fp != null ? fp.getFreezeHeight() : 0;
+        int topBound = fp != null && fp.hasScrollRows() ? fp.getFirstScrollRow() : adp.getTopBound();
         int direction = row >= model.rowStart ? 1 : -1;
-        float start = getPaddingTop() + model.offsetY;
+        float start = getPaddingTop() + freezeHeight + model.offsetY;
         int curr = model.rowStart;
         int size = sm.getRowHeight(curr);
         while (
             direction == 1
             ? curr <= adp.getBottomBound()
-            : curr >= adp.getTopBound()
+            : curr >= topBound
         ) {
             if (curr == row) {
                 return start; // 成功抵达
@@ -463,7 +543,7 @@ public interface AndroidViewRenderer {
             if (
                 direction == 1
                 ? curr == adp.getBottomBound()
-                : curr == adp.getTopBound()
+                : curr == topBound
             ) {
                 break; // 撞墙了
             }
@@ -492,17 +572,40 @@ public interface AndroidViewRenderer {
         BaseLattAdapter adp = getServiceManager().get(BaseLattAdapter.KEY);
         if (adp == null) throw new IllegalStateException("适配器没挂载");
         if (adp.getLeftBound() > adp.getRightBound()) throw new IllegalStateException("适配器边界范围非法");
+        FreezePanes fp = getFreezePanes();
+        int contentLeft = getPaddingLeft();
+        int freezeWidth = fp != null ? fp.getFreezeWidth() : 0;
+        if (fp != null && fp.getFrozenColStart() <= fp.getFrozenColEnd()
+                && x >= contentLeft && x < contentLeft + freezeWidth) {
+            int index = adp.getLeftBound();
+            int end = fp.getFrozenColEnd();
+            float start = contentLeft;
+            int size = sm.getColWidth(index);
+            while (true) {
+                if (x >= start && x < start + size) return index;
+                if (index == end) break;
+                start += size;
+                index++;
+                size = sm.getColWidth(index);
+            }
+            throw new NoSuchElementException("给定的屏幕空间坐标 " + x + " 无法推算出目标列号，因为已超出适配器允许的范围：[" + adp.getLeftBound() + ", " + adp.getRightBound() + "]。");
+        }
         LayoutModel model = le.getLayoutModel();
+        if (model.colStart > model.colEnd && fp != null) {
+            LayoutModel top = fp.getTopLayoutModel();
+            if (top != null && top.colStart <= top.colEnd) model = top;
+        }
         if (model.colStart > model.colEnd) throw new IllegalStateException("当前布局模型状态非法，可能未启动");
-        x -= getPaddingLeft(); // 转换到视窗坐标系
-        int direction = x >= model.offsetX ? 1 : -1;
-        float start = model.offsetX;
+        int leftBound = fp != null && fp.hasScrollCols() ? fp.getFirstScrollCol() : adp.getLeftBound();
+        x -= contentLeft; // 转换到视窗坐标系
+        int direction = x >= freezeWidth + model.offsetX ? 1 : -1;
+        float start = freezeWidth + model.offsetX;
         int index = model.colStart;
         int size = sm.getColWidth(index);
         while (
             direction == 1
             ? index <= adp.getRightBound()
-            : index >= adp.getLeftBound()
+            : index >= leftBound
         ) {
             // 开始迭代
             if (x >= start && x < start + size) {
@@ -512,7 +615,7 @@ public interface AndroidViewRenderer {
             if (
                 direction == 1
                 ? index == adp.getRightBound()
-                : index == adp.getLeftBound()
+                : index == leftBound
             ) {
                 break; // 找不到了
             }
@@ -528,7 +631,7 @@ public interface AndroidViewRenderer {
                 start -= size;
             }
         }
-        throw new NoSuchElementException("给定的屏幕空间坐标 " + (x + getPaddingLeft()) + " 无法推算出目标列号，因为已超出适配器允许的范围：[" + adp.getLeftBound() + ", " + adp.getRightBound() + "]。");
+        throw new NoSuchElementException("给定的屏幕空间坐标 " + (x + contentLeft) + " 无法推算出目标列号，因为已超出适配器允许的范围：[" + adp.getLeftBound() + ", " + adp.getRightBound() + "]。");
     }
 
     // 根据屏幕空间坐标(含Padding区域)推算目标行
@@ -543,17 +646,40 @@ public interface AndroidViewRenderer {
         BaseLattAdapter adp = getServiceManager().get(BaseLattAdapter.KEY);
         if (adp == null) throw new IllegalStateException("适配器没挂载");
         if (adp.getTopBound() > adp.getBottomBound()) throw new IllegalStateException("适配器边界范围非法");
+        FreezePanes fp = getFreezePanes();
+        int contentTop = getPaddingTop();
+        int freezeHeight = fp != null ? fp.getFreezeHeight() : 0;
+        if (fp != null && fp.getFrozenRowStart() <= fp.getFrozenRowEnd()
+                && y >= contentTop && y < contentTop + freezeHeight) {
+            int index = adp.getTopBound();
+            int end = fp.getFrozenRowEnd();
+            float start = contentTop;
+            int size = sm.getRowHeight(index);
+            while (true) {
+                if (y >= start && y < start + size) return index;
+                if (index == end) break;
+                start += size;
+                index++;
+                size = sm.getRowHeight(index);
+            }
+            throw new NoSuchElementException("给定的屏幕空间坐标 " + y + " 无法推算出目标行号，因为已超出适配器允许的范围：[" + adp.getTopBound() + ", " + adp.getBottomBound() + "]。");
+        }
         LayoutModel model = le.getLayoutModel();
+        if (model.rowStart > model.rowEnd && fp != null) {
+            LayoutModel left = fp.getLeftLayoutModel();
+            if (left != null && left.rowStart <= left.rowEnd) model = left;
+        }
         if (model.rowStart > model.rowEnd) throw new IllegalStateException("当前布局模型状态非法，可能未启动");
-        y -= getPaddingTop(); // 转换到视窗坐标系
-        int direction = y >= model.offsetY ? 1 : -1;
-        float start = model.offsetY;
+        int topBound = fp != null && fp.hasScrollRows() ? fp.getFirstScrollRow() : adp.getTopBound();
+        y -= contentTop; // 转换到视窗坐标系
+        int direction = y >= freezeHeight + model.offsetY ? 1 : -1;
+        float start = freezeHeight + model.offsetY;
         int index = model.rowStart;
         int size = sm.getRowHeight(index);
         while (
             direction == 1
             ? index <= adp.getBottomBound()
-            : index >= adp.getTopBound()
+            : index >= topBound
         ) {
             // 开始迭代
             if (y >= start && y < start + size) {
@@ -563,7 +689,7 @@ public interface AndroidViewRenderer {
             if (
                 direction == 1
                 ? index == adp.getBottomBound()
-                : index == adp.getTopBound()
+                : index == topBound
             ) {
                 break; // 找不到了
             }
@@ -579,7 +705,7 @@ public interface AndroidViewRenderer {
                 start -= size;
             }
         }
-        throw new NoSuchElementException("给定的屏幕空间坐标 " + (y + getPaddingTop()) + " 无法推算出目标行号，因为已超出适配器允许的范围：[" + adp.getTopBound() + ", " + adp.getBottomBound() + "]。");
+        throw new NoSuchElementException("给定的屏幕空间坐标 " + (y + contentTop) + " 无法推算出目标行号，因为已超出适配器允许的范围：[" + adp.getTopBound() + ", " + adp.getBottomBound() + "]。");
     }
 
 

@@ -10,6 +10,7 @@ package com.ahheng.latt2d.service.impl.holder;
 import com.ahheng.latt2d.map.longmap.LongObjHash;
 import com.ahheng.latt2d.map.longmap.LongObjectMap;
 import com.ahheng.latt2d.service.DyingHolderManager;
+import com.ahheng.latt2d.service.FreezePanes;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.MergeManager;
@@ -83,26 +84,44 @@ public class LattDyingHolderManager extends BaseService implements DyingHolderMa
 
     @Override
     public int getDyingLeft() {
+        if (!enabled) return dyingColStart;
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-        return enabled ? RangeUtils.expand(dyingColStart, dyingExpand, adp != null ? adp.getLeftBound() : 0, -1) : dyingColStart;
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp != null) {
+            if (!fp.hasScrollCols()) return dyingColStart;
+            return RangeUtils.expand(dyingColStart, dyingExpand, fp.getFirstScrollCol(), -1);
+        }
+        return RangeUtils.expand(dyingColStart, dyingExpand, adp != null ? adp.getLeftBound() : 0, -1);
     }
 
     @Override
     public int getDyingTop() {
+        if (!enabled) return dyingRowStart;
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-        return enabled ? RangeUtils.expand(dyingRowStart, dyingExpand, adp != null ? adp.getTopBound() : 0, -1) : dyingRowStart;
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp != null) {
+            if (!fp.hasScrollRows()) return dyingRowStart;
+            return RangeUtils.expand(dyingRowStart, dyingExpand, fp.getFirstScrollRow(), -1);
+        }
+        return RangeUtils.expand(dyingRowStart, dyingExpand, adp != null ? adp.getTopBound() : 0, -1);
     }
 
     @Override
     public int getDyingRight() {
+        if (!enabled) return dyingColEnd;
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-        return enabled ? RangeUtils.expand(dyingColEnd, dyingExpand, adp != null ? adp.getRightBound() : -1, 1) : dyingColEnd;
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp != null && !fp.hasScrollCols()) return dyingColEnd;
+        return RangeUtils.expand(dyingColEnd, dyingExpand, adp != null ? adp.getRightBound() : -1, 1);
     }
 
     @Override
     public int getDyingBottom() {
+        if (!enabled) return dyingRowEnd;
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-        return enabled ? RangeUtils.expand(dyingRowEnd, dyingExpand, adp != null ? adp.getBottomBound() : -1, 1) : dyingRowEnd;
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp != null && !fp.hasScrollRows()) return dyingRowEnd;
+        return RangeUtils.expand(dyingRowEnd, dyingExpand, adp != null ? adp.getBottomBound() : -1, 1);
     }
 
     @Override

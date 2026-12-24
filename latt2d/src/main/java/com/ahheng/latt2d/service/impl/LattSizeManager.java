@@ -9,6 +9,7 @@ package com.ahheng.latt2d.service.impl;
 
 import com.ahheng.latt2d.map.intmap.IntIntHash;
 import com.ahheng.latt2d.map.intmap.IntIntMap;
+import com.ahheng.latt2d.service.FreezePanes;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.LayoutScope;
@@ -96,6 +97,8 @@ public class LattSizeManager extends BaseService implements SizeManager {
             hm.updateColWidth(col, width);
             hm.remeasureMergedOnCol(col, oldWidth, width);
             le.updateWidth(col, oldWidth, width, gravity);
+            FreezePanes fp = getService(FreezePanes.KEY);
+            if (fp != null) fp.updateWidth(col, oldWidth, width, gravity);
         } finally {
             if (scope != null) scope.exit();
         }
@@ -134,6 +137,8 @@ public class LattSizeManager extends BaseService implements SizeManager {
             hm.updateRowHeight(row, height);
             hm.remeasureMergedOnRow(row, oldHeight, height);
             le.updateHeight(row, oldHeight, height, gravity);
+            FreezePanes fp = getService(FreezePanes.KEY);
+            if (fp != null) fp.updateHeight(row, oldHeight, height, gravity);
         } finally {
             if (scope != null) scope.exit();
         }

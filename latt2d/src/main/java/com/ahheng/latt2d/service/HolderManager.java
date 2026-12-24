@@ -26,6 +26,12 @@ public interface HolderManager extends Service {
     // 单元格离职(离开视窗)
     void exit(int col, int row);
 
+    // 副窗口单元格入职
+    void enterSecondary(int col, int row);
+
+    // 副窗口单元格离职(不进濒死区)
+    void exitSecondary(int col, int row);
+
     // 回收指定单元格
     void recycle(BaseLattHolder holder);
 

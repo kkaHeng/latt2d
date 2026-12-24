@@ -15,11 +15,13 @@ import android.view.Choreographer;
 import android.view.View;
 import android.view.MotionEvent;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 
 import com.ahheng.latt2d.LayoutModel;
 import com.ahheng.latt2d.render.AndroidViewRenderer;
 import com.ahheng.latt2d.service.DebugPanel;
 import com.ahheng.latt2d.service.EventListenerManager;
+import com.ahheng.latt2d.service.FreezePanes;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.PrefetchHolderManager;
@@ -67,16 +69,81 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
     private float seekDy; // 冷启动垂直像素偏移
     private boolean snapEnabled; // 是否有待 onLayout 执行的吸附
 
+    private PaneGroup paneMain; // 主体窗格
+    private PaneGroup paneFirst; // 左上角固定窗格
+    private PaneGroup paneTop; // 顶部横向滚动窗格
+    private PaneGroup paneLeft; // 左侧纵向滚动窗格
+
+    // 窗格容器(负责裁剪和分发，坐标与宿主一致)
+    private static class PaneGroup extends ViewGroup {
+
+        private int clipLeft; // 裁剪左边界
+        private int clipTop; // 裁剪上边界
+        private int clipRight; // 裁剪右边界
+        private int clipBottom; // 裁剪下边界
+
+        PaneGroup(Context context) {
+            super(context);
+        }
+
+        void setClip(int left, int top, int right, int bottom) {
+            clipLeft = left;
+            clipTop = top;
+            clipRight = right;
+            clipBottom = bottom;
+        }
+
+        void addHolder(View content) {
+            addViewInLayout(content, -1, content.getLayoutParams(), false);
+        }
+
+        void removeHolder(View content) {
+            removeViewInLayout(content);
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        }
+
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent ev) {
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                float x = ev.getX();
+                float y = ev.getY();
+                if (x < clipLeft || x >= clipRight || y < clipTop || y >= clipBottom) {
+                    return false;
+                }
+            }
+            return super.dispatchTouchEvent(ev);
+        }
+
+        @Override
+        protected void dispatchDraw(Canvas canvas) {
+            if (clipLeft >= clipRight || clipTop >= clipBottom) return;
+            int save = canvas.save();
+            canvas.clipRect(clipLeft, clipTop, clipRight, clipBottom);
+            super.dispatchDraw(canvas);
+            canvas.restoreToCount(save);
+        }
+
+    }
+
     // 视窗
     private Viewport viewport = new Viewport() {
         @Override
         public void enterHolder(BaseLattHolder holder) {
             LattHolder h = (LattHolder) holder;
-            addViewInLayout(h.contentView, -1, h.contentView.getLayoutParams(), false);
+            paneGroup(holder).addHolder(h.contentView);
         }
         @Override
         public void exitHolder(BaseLattHolder holder) {
-            removeViewInLayout(((LattHolder) holder).contentView);
+            View content = ((LattHolder) holder).contentView;
+            ViewParent parent = content.getParent();
+            if (parent instanceof PaneGroup) {
+                ((PaneGroup) parent).removeHolder(content);
+            } else if (parent instanceof ViewGroup) {
+                ((ViewGroup) parent).removeView(content);
+            }
         }
         @Override
         public void bindHolder(BaseLattHolder holder, int col, int row) {
@@ -106,7 +173,10 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         }
         @Override
         public void clearHolders() {
-            removeAllViews();
+            paneMain.removeAllViews();
+            paneFirst.removeAllViews();
+            paneTop.removeAllViews();
+            paneLeft.removeAllViews();
         }
     };
 
@@ -132,7 +202,7 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
             } else {
                 // 可能没什么用，兜底一下
                 LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-                if (le != null) layout(le.getLayoutModel()); // 立即排版
+                if (le != null) layoutAll(); // 立即排版
             }
             PrefetchHolderManager phm = getServiceManager().get(PrefetchHolderManager.KEY);
             if (phm != null && phm.hasPending()) {
@@ -176,6 +246,14 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         choreographer = Choreographer.getInstance();
         scheduler.init(new ServiceManager());
         scope = getServiceManager().get(LayoutScope.KEY);
+        paneMain = new PaneGroup(context);
+        paneFirst = new PaneGroup(context);
+        paneTop = new PaneGroup(context);
+        paneLeft = new PaneGroup(context);
+        addView(paneMain, new ViewGroup.LayoutParams(0, 0));
+        addView(paneLeft, new ViewGroup.LayoutParams(0, 0));
+        addView(paneTop, new ViewGroup.LayoutParams(0, 0));
+        addView(paneFirst, new ViewGroup.LayoutParams(0, 0));
         getServiceManager().register(Viewport.KEY, viewport);
         userInputHandler = new LattUserInputHandler(context);
         getServiceManager().register(UserInputHandler.KEY, userInputHandler);
@@ -213,7 +291,7 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         if (us != null) us.flush(); // 消费更新请求
         requestLayout = false;
         LayoutEngine leNow = getServiceManager().get(LayoutEngine.KEY);
-        if (leNow != null) layout(leNow.getLayoutModel());
+        if (leNow != null) layoutAll();
     }
 
     @Override
@@ -227,7 +305,7 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
             // 否则被添加的 View 不会被布局、显示
             // 比如单元格内容是布局，自己动态添加 View 时
             LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
-            if (le != null) measure(le.getLayoutModel());
+            if (le != null) measureAll();
         }
     }
 
@@ -258,21 +336,70 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         super.requestLayout();
     }
 
-    // 视窗排版
-    private void layout(LayoutModel model) {
+    // 全部窗格排版
+    private void layoutAll() {
         SizeManager sm = getServiceManager().get(SizeManager.KEY);
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
         if (sm == null || hm == null) return;
+        LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
+        if (le == null) return;
         MergeManager mm = getServiceManager().get(MergeManager.KEY);
         boolean hasMerge = mm != null && mm.hasMerges();
+        FreezePanes fp = getServiceManager().get(FreezePanes.KEY);
+        int contentLeft = getPaddingLeft();
+        int contentTop = getPaddingTop();
+        int width = scheduler.getWindowWidth();
+        int height = scheduler.getWindowHeight();
+        int contentRight = contentLeft + width;
+        int contentBottom = contentTop + height;
+        int freezeWidth = fp != null ? fp.getFreezeWidth() : 0;
+        int freezeHeight = fp != null ? fp.getFreezeHeight() : 0;
+        int bodyWidth = width - freezeWidth;
+        int bodyHeight = height - freezeHeight;
+        // 窗格容器占满宿主，靠裁剪区分各窗格
+        int viewWidth = getWidth();
+        int viewHeight = getHeight();
+        paneMain.layout(0, 0, viewWidth, viewHeight);
+        paneFirst.layout(0, 0, viewWidth, viewHeight);
+        paneTop.layout(0, 0, viewWidth, viewHeight);
+        paneLeft.layout(0, 0, viewWidth, viewHeight);
+        paneFirst.setClip(contentLeft, contentTop, contentLeft + freezeWidth, contentTop + freezeHeight);
+        paneLeft.setClip(contentLeft, contentTop + freezeHeight, contentLeft + freezeWidth, contentBottom);
+        paneTop.setClip(contentLeft + freezeWidth, contentTop, contentRight, contentTop + freezeHeight);
+        paneMain.setClip(contentLeft + freezeWidth, contentTop + freezeHeight, contentRight, contentBottom);
         int stamp = ++renderStamp;
-        // 小数部分只在原点截断一次，之后网格整体走纯整数，过零格不吸收误差
-    	int x = (int) (getPaddingLeft() + model.offsetX);
+        if (bodyWidth > 0 && bodyHeight > 0) {
+            layoutPane(le.getLayoutModel(), stamp, hasMerge, sm, hm, mm,
+                    contentLeft + freezeWidth, contentTop + freezeHeight);
+        }
+        if (fp != null) {
+            if (freezeWidth > 0 && bodyHeight > 0) {
+                layoutPane(fp.getLeftLayoutModel(), stamp, hasMerge, sm, hm, mm,
+                        contentLeft, contentTop + freezeHeight);
+            }
+            if (freezeWidth > 0 && freezeHeight > 0) {
+                layoutPane(fp.getFirstLayoutModel(), stamp, hasMerge, sm, hm, mm,
+                        contentLeft, contentTop);
+            }
+            if (freezeHeight > 0 && bodyWidth > 0) {
+                layoutPane(fp.getTopLayoutModel(), stamp, hasMerge, sm, hm, mm,
+                        contentLeft + freezeWidth, contentTop);
+            }
+        }
+        // 不管是谁发布的更新事件，最好还是刷新一下
+        postInvalidateOnAnimation();
+    }
+
+    // 单个窗格排版
+    private void layoutPane(LayoutModel model, int stamp, boolean hasMerge, SizeManager sm,
+                            HolderManager hm, MergeManager mm, int baseX, int baseY) {
+        if (model == null || model.isEmpty()) return;
         int col = model.colStart;
+        int x = (int) (baseX + model.offsetX);
         while (col <= model.colEnd) {
             int row = model.rowStart;
             int width = sm.getColWidth(col);
-            int y = (int) (getPaddingTop() + model.offsetY);
+            int y = (int) (baseY + model.offsetY);
             while (row <= model.rowEnd) {
                 int height = sm.getRowHeight(row);
                 LattHolder holder = (LattHolder) hm.getActiveHolder(col, row);
@@ -305,19 +432,32 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
             if (col == model.colEnd) break;
             col++;
         }
-        // 不管是谁发布的更新事件，最好还是刷新一下
-        postInvalidateOnAnimation();
     }
 
-    // 视窗测量
-    private void measure(LayoutModel model) {
+    // 全部窗格测量
+    private void measureAll() {
         SizeManager sm = getServiceManager().get(SizeManager.KEY);
         HolderManager hm = getServiceManager().get(HolderManager.KEY);
         if (sm == null || hm == null) return;
+        LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
+        if (le == null) return;
         MergeManager mm = getServiceManager().get(MergeManager.KEY);
         boolean hasMerge = mm != null && mm.hasMerges();
         int stamp = ++renderStamp;
-    	int col = model.colStart;
+        measurePane(le.getLayoutModel(), stamp, hasMerge, sm, hm, mm);
+        FreezePanes fp = getServiceManager().get(FreezePanes.KEY);
+        if (fp != null) {
+            measurePane(fp.getFirstLayoutModel(), stamp, hasMerge, sm, hm, mm);
+            measurePane(fp.getTopLayoutModel(), stamp, hasMerge, sm, hm, mm);
+            measurePane(fp.getLeftLayoutModel(), stamp, hasMerge, sm, hm, mm);
+        }
+    }
+
+    // 单个窗格测量
+    private void measurePane(LayoutModel model, int stamp, boolean hasMerge, SizeManager sm,
+                             HolderManager hm, MergeManager mm) {
+        if (model == null || model.isEmpty()) return;
+        int col = model.colStart;
         while (col <= model.colEnd) {
             int width = sm.getColWidth(col);
             int row = model.rowStart;
@@ -373,6 +513,16 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
     private void updateBounds() {
         scheduler.setViewSize(getWidth(), getHeight());
         scheduler.setWindowRect(getPaddingLeft(), getPaddingTop(), getWidth() - getPaddingRight(), getHeight() - getPaddingBottom());
+    }
+
+    // 按单元格归属取窗格容器
+    private PaneGroup paneGroup(BaseLattHolder holder) {
+        FreezePanes fp = getServiceManager().get(FreezePanes.KEY);
+        int pane = fp != null ? fp.getPane(holder.getCol(), holder.getRow()) : FreezePanes.PANE_MAIN;
+        if (pane == FreezePanes.PANE_FIRST) return paneFirst;
+        if (pane == FreezePanes.PANE_TOP) return paneTop;
+        if (pane == FreezePanes.PANE_LEFT) return paneLeft;
+        return paneMain;
     }
 
     // 获取服务管理器

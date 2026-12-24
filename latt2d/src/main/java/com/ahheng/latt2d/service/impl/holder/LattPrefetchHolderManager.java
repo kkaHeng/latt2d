@@ -12,6 +12,7 @@ import com.ahheng.latt2d.map.longmap.LongObjectMap;
 import com.ahheng.latt2d.map.longqueue.LongArrayQueue;
 import com.ahheng.latt2d.map.longqueue.LongQueue;
 import com.ahheng.latt2d.service.DyingHolderManager;
+import com.ahheng.latt2d.service.FreezePanes;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.MergeManager;
@@ -315,22 +316,34 @@ public class LattPrefetchHolderManager extends BaseService implements PrefetchHo
     // 数据边界
     private int getLeftBound() {
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-        return adp != null ? adp.getLeftBound() : 0;
+        if (adp == null) return 0;
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp != null) return fp.hasScrollCols() ? fp.getFirstScrollCol() : 0;
+        return adp.getLeftBound();
     }
 
     private int getTopBound() {
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-        return adp != null ? adp.getTopBound() : 0;
+        if (adp == null) return 0;
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp != null) return fp.hasScrollRows() ? fp.getFirstScrollRow() : 0;
+        return adp.getTopBound();
     }
 
     private int getRightBound() {
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-        return adp != null ? adp.getRightBound() : -1;
+        if (adp == null) return -1;
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp != null && !fp.hasScrollCols()) return -1;
+        return adp.getRightBound();
     }
 
     private int getBottomBound() {
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
-        return adp != null ? adp.getBottomBound() : -1;
+        if (adp == null) return -1;
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp != null && !fp.hasScrollRows()) return -1;
+        return adp.getBottomBound();
     }
 
     @Override

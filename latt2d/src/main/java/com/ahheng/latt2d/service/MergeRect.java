@@ -44,14 +44,37 @@ public class MergeRect {
 
     // 列跨度
     public int getSpanCols() {
-        long span = (long) colEnd - colStart + 1L;
-        return span > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) span;
+        return span(colStart, colEnd);
     }
 
     // 行跨度
     public int getSpanRows() {
-        long span = (long) rowEnd - rowStart + 1L;
-        return span > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) span;
+        return span(rowStart, rowEnd);
+    }
+
+    // 闭区间跨度(超过 Int32 上限时截断)
+    private static int span(int start, int end) {
+        int span = 1;
+        int value = start;
+        while (value < end) {
+            int spanRoom = Integer.MAX_VALUE - span;
+            if (spanRoom == 0) return Integer.MAX_VALUE;
+            int target;
+            if (value > 0) {
+                int coordRoom = Integer.MAX_VALUE - value;
+                if (coordRoom == 0) return Integer.MAX_VALUE;
+                int step = Math.min(spanRoom, coordRoom);
+                target = value + step;
+            } else {
+                target = value + spanRoom;
+            }
+            if (target >= end) {
+                return span + (end - value);
+            }
+            span += target - value;
+            value = target;
+        }
+        return span;
     }
 
     // 是否为跨多格合并(单格不算合并)

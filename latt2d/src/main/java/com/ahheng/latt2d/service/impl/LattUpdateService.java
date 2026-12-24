@@ -12,6 +12,7 @@ import com.ahheng.latt2d.map.list.IntArrayList;
 import com.ahheng.latt2d.map.list.IntList;
 import com.ahheng.latt2d.map.longmap.LongHashSet;
 import com.ahheng.latt2d.map.longmap.LongSet;
+import com.ahheng.latt2d.service.FreezePanes;
 import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.LayoutScope;
@@ -44,6 +45,11 @@ public class LattUpdateService extends BaseService implements UpdateService {
     private final LongSet remRowSet = new LongHashSet(); // 待重测行去重集合(复用)
     private final IntList remCols = new IntArrayList(); // 待重测列列表(复用)
     private final IntList remRows = new IntArrayList(); // 待重测行列表(复用)
+    private final int[] winL = new int[4]; // 本次刷新的窗格左边界(复用)
+    private final int[] winT = new int[4]; // 本次刷新的窗格上边界(复用)
+    private final int[] winR = new int[4]; // 本次刷新的窗格右边界(复用)
+    private final int[] winB = new int[4]; // 本次刷新的窗格下边界(复用)
+    private int winCount; // 窗格数量
     private boolean flushing; // 是否正在消费更新请求
 
     @Override
@@ -129,6 +135,7 @@ public class LattUpdateService extends BaseService implements UpdateService {
             Scheduler sc = getService(Scheduler.KEY);
             LayoutEngine le = getService(LayoutEngine.KEY);
             BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+            FreezePanes fp = getService(FreezePanes.KEY);
             if (hm == null || le == null || sc == null) {
                 clearQueue();
                 visitedIds.clear();
@@ -145,16 +152,33 @@ public class LattUpdateService extends BaseService implements UpdateService {
                 float ox = model.offsetX, oy = model.offsetY;
                 hm.recycleData();
                 if (mm != null) mm.clear();
+                if (fp != null) fp.reset();
                 le.reset();
-                if (hasAnchor) {
-                    if (adp != null && adp.getLeftBound() <= adp.getRightBound() && adp.getTopBound() <= adp.getBottomBound()) {
+                if (sc.getWindowWidth() > 0 && sc.getWindowHeight() > 0) {
+                    sc.setWindowRect(sc.getWindowLeft(), sc.getWindowTop(), sc.getWindowRight(), sc.getWindowBottom());
+                }
+                if (adp != null && adp.getLeftBound() <= adp.getRightBound()
+                        && adp.getTopBound() <= adp.getBottomBound()) {
+                    if (!hasAnchor) {
+                        col = adp.getLeftBound();
+                        row = adp.getTopBound();
+                        ox = 0;
+                        oy = 0;
+                    } else {
                         col = Math.max(adp.getLeftBound(), Math.min(col, adp.getRightBound()));
                         row = Math.max(adp.getTopBound(), Math.min(row, adp.getBottomBound()));
+                        if (fp != null) {
+                            if (fp.hasScrollCols() && col < fp.getFirstScrollCol()) {
+                                col = fp.getFirstScrollCol();
+                                ox = 0;
+                            }
+                            if (fp.hasScrollRows() && row < fp.getFirstScrollRow()) {
+                                row = fp.getFirstScrollRow();
+                                oy = 0;
+                            }
+                        }
                     }
                     sc.seek(col, row, ox, oy);
-                } else if (adp != null && adp.getLeftBound() <= adp.getRightBound()
-                    && adp.getTopBound() <= adp.getBottomBound()) {
-                    sc.seek(adp.getLeftBound(), adp.getTopBound(), 0, 0);
                 }
                 return;
             }
@@ -165,33 +189,52 @@ public class LattUpdateService extends BaseService implements UpdateService {
             remRowSet.clear();
             remCols.clear();
             remRows.clear();
-            int rLeft = sc.getRefreshLeft(), rRight = sc.getRefreshRight();
-            int rTop = sc.getRefreshTop(), rBottom = sc.getRefreshBottom();
+            winCount = 0;
+            addWindow(sc.getRefreshLeft(), sc.getRefreshTop(), sc.getRefreshRight(), sc.getRefreshBottom());
+            if (fp != null) {
+                LayoutModel m = fp.getFirstLayoutModel();
+                if (!m.isEmpty()) addWindow(m.colStart, m.rowStart, m.colEnd, m.rowEnd);
+                m = fp.getTopLayoutModel();
+                if (!m.isEmpty()) addWindow(m.colStart, m.rowStart, m.colEnd, m.rowEnd);
+                m = fp.getLeftLayoutModel();
+                if (!m.isEmpty()) addWindow(m.colStart, m.rowStart, m.colEnd, m.rowEnd);
+            }
             while (!queue.isEmpty()) {
                 Req req = queue.removeFirst();
-                int l, t, r, b;
-                if (req.kind == KIND_COL) {
-                    l = r = req.l; t = rTop; b = rBottom;
-                } else if (req.kind == KIND_ROW) {
-                    t = b = req.t; l = rLeft; r = rRight;
-                } else {
-                    l = req.l; r = req.r; t = req.t; b = req.b;
-                }
-                l = Math.max(l, rLeft); r = Math.min(r, rRight);
-                t = Math.max(t, rTop); b = Math.min(b, rBottom);
-                if (l <= r && t <= b) {
-                    int c = l;
-                    while (true) {
-                        int y = t;
+                for (int i = 0; i < winCount; i++) {
+                    int l, t, r, b;
+                    if (req.kind == KIND_COL) {
+                        l = r = req.l;
+                        t = winT[i];
+                        b = winB[i];
+                    } else if (req.kind == KIND_ROW) {
+                        t = b = req.t;
+                        l = winL[i];
+                        r = winR[i];
+                    } else {
+                        l = req.l;
+                        r = req.r;
+                        t = req.t;
+                        b = req.b;
+                    }
+                    l = Math.max(l, winL[i]);
+                    r = Math.min(r, winR[i]);
+                    t = Math.max(t, winT[i]);
+                    b = Math.min(b, winB[i]);
+                    if (l <= r && t <= b) {
+                        int c = l;
                         while (true) {
-                            hm.updateHolder(c, y, visitedIds);
-                            if (remColSet.add(c)) remCols.add(c);
-                            if (remRowSet.add(y)) remRows.add(y);
-                            if (y == b) break;
-                            y++;
+                            int y = t;
+                            while (true) {
+                                hm.updateHolder(c, y, visitedIds);
+                                if (remColSet.add(c)) remCols.add(c);
+                                if (remRowSet.add(y)) remRows.add(y);
+                                if (y == b) break;
+                                y++;
+                            }
+                            if (c == r) break;
+                            c++;
                         }
-                        if (c == r) break;
-                        c++;
                     }
                 }
                 // 处理完毕后再归还池，防止处理途中回调入队复用到正在读取的 req
@@ -205,7 +248,10 @@ public class LattUpdateService extends BaseService implements UpdateService {
             }
 
             LayoutModel model = le.getLayoutModel();
-            if (adp != null && adp.getLeftBound() <= adp.getRightBound()
+            boolean hasFreeze = fp != null && (fp.getFreezeCols() > 0 || fp.getFreezeRows() > 0);
+            if (hasFreeze) {
+                sc.snap();
+            } else if (adp != null && adp.getLeftBound() <= adp.getRightBound()
                 && adp.getTopBound() <= adp.getBottomBound()
                 && (model.colStart < adp.getLeftBound() || model.colEnd > adp.getRightBound()
                 || model.rowStart < adp.getTopBound() || model.rowEnd > adp.getBottomBound())) {
@@ -217,6 +263,7 @@ public class LattUpdateService extends BaseService implements UpdateService {
             remRowSet.clear();
             remCols.clear();
             remRows.clear();
+            winCount = 0;
             if (scope != null) scope.exit();
             flushing = false;
             if (!queue.isEmpty()) {
@@ -235,6 +282,16 @@ public class LattUpdateService extends BaseService implements UpdateService {
         remRowSet.clear();
         remCols.clear();
         remRows.clear();
+        winCount = 0;
+    }
+
+    private void addWindow(int left, int top, int right, int bottom) {
+        if (left > right || top > bottom || winCount >= winL.length) return;
+        winL[winCount] = left;
+        winT[winCount] = top;
+        winR[winCount] = right;
+        winB[winCount] = bottom;
+        winCount++;
     }
 
 }
