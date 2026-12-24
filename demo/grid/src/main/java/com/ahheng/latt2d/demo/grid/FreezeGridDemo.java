@@ -25,6 +25,7 @@ import com.ahheng.latt2d.demo.grid.holder.LayoutTextHolder;
 import com.ahheng.latt2d.demo.grid.widget.NoSwipeViewPager;
 import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
 import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
+import com.ahheng.latt2d.demo.menu.impl.Int32MenuItem;
 import com.ahheng.latt2d.demo.menu.impl.MeasureModeMenu;
 import com.ahheng.latt2d.demo.menu.impl.OptionMenu;
 import com.ahheng.latt2d.demo.menu.impl.RandomSizeMenu;
@@ -40,7 +41,7 @@ import com.google.android.material.bottomnavigation.BottomNavigationView;
 
 import java.util.NoSuchElementException;
 
-// 冻结窗格 Demo(预置表格，支持冻结、合并、随机尺寸与快速旅行)
+// 冻结窗格 Demo(预置表格，支持冻结、合并、随机尺寸、快速旅行与 Int32 扩展)
 public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     private static final int COLUMN_COUNT = 12; // 列数
@@ -91,6 +92,7 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private int lStartCol, lStartRow, lEndCol, lEndRow;
 
     private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
+    private final Int32MenuItem int32MenuItem = new Int32MenuItem(0, 0, COLUMN_COUNT - 1, ROW_COUNT - 1); // int32 扩展菜单
     private final RandomSizeMenu widthMenu = new RandomSizeMenu(true); // 随机宽度菜单
     private final RandomSizeMenu heightMenu = new RandomSizeMenu(false); // 随机高度菜单
     private final BaseMenuItem sizeMenuItem = new BaseMenuItem("随机调整尺寸", false, null); // 随机尺寸菜单
@@ -151,11 +153,11 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
         @Override
         public int getStartBound(boolean width) {
-            return 0;
+            return width ? int32MenuItem.getLeftBound() : int32MenuItem.getTopBound();
         }
         @Override
         public int getEndBound(boolean width) {
-            return width ? COLUMN_COUNT - 1 : ROW_COUNT - 1;
+            return width ? int32MenuItem.getRightBound() : int32MenuItem.getBottomBound();
         }
         @Override
         public int dp2px(int dp) {
@@ -187,11 +189,11 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
         @Override
         public int getStartBound(boolean width) {
-            return 0;
+            return width ? int32MenuItem.getLeftBound() : int32MenuItem.getTopBound();
         }
         @Override
         public int getEndBound(boolean width) {
-            return width ? COLUMN_COUNT - 1 : ROW_COUNT - 1;
+            return width ? int32MenuItem.getRightBound() : int32MenuItem.getBottomBound();
         }
         @Override
         public int dp2px(int dp) {
@@ -207,19 +209,19 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private final TravellerMenuItem travellerMenuItem = new TravellerMenuItem(new TravellerMenuItem.Target() {
         @Override
         public int getLeftBound() {
-            return 0;
+            return int32MenuItem.getLeftBound();
         }
         @Override
         public int getTopBound() {
-            return 0;
+            return int32MenuItem.getTopBound();
         }
         @Override
         public int getRightBound() {
-            return COLUMN_COUNT - 1;
+            return int32MenuItem.getRightBound();
         }
         @Override
         public int getBottomBound() {
-            return ROW_COUNT - 1;
+            return int32MenuItem.getBottomBound();
         }
         @Override
         public AndroidViewRenderer getRenderer() {
@@ -234,6 +236,7 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         setTitle("冻结窗格");
 
         addMenuItem(debugMenuItem);
+        addMenuItem(int32MenuItem);
         addMenuItem(freezeRowsMenu);
         addMenuItem(freezeColsMenu);
         addMenuItem(new BaseMenuItem("清空合并", false, this::clearAllMerges));
@@ -276,6 +279,12 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         debugMenuItem.setAction(() -> {
             if (lattView != null) lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
             if (lattLayout != null) lattLayout.setDebugPanelEnabled(debugMenuItem.isChecked());
+        });
+        int32MenuItem.setAction(() -> {
+            widthMenu.cancelAnimator();
+            heightMenu.cancelAnimator();
+            lattView.snap();
+            lattLayout.snap();
         });
         applyFreeze();
     }
@@ -362,10 +371,10 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 fl.view(LattView.class, new FrameLayout.LayoutParams(-1, -1), latt -> {
                     lattView = latt.ref();
                     lattView.setAdapter(new LattViewAdapter(myContext(),
-                        () -> 0,
-                        () -> 0,
-                        () -> COLUMN_COUNT - 1,
-                        () -> ROW_COUNT - 1
+                        () -> int32MenuItem.getLeftBound(),
+                        () -> int32MenuItem.getTopBound(),
+                        () -> int32MenuItem.getRightBound(),
+                        () -> int32MenuItem.getBottomBound()
                     ) {
                         @Override
                         public LattView.LattHolder onCreateLattHolder(int type) {
@@ -399,10 +408,10 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 fl.layout(LattLayout.class, new FrameLayout.LayoutParams(-1, -1), latt -> {
                     lattLayout = latt.ref();
                     lattLayout.setAdapter(new LattLayoutAdapter(myContext(),
-                        () -> 0,
-                        () -> 0,
-                        () -> COLUMN_COUNT - 1,
-                        () -> ROW_COUNT - 1
+                        () -> int32MenuItem.getLeftBound(),
+                        () -> int32MenuItem.getTopBound(),
+                        () -> int32MenuItem.getRightBound(),
+                        () -> int32MenuItem.getBottomBound()
                     ) {
                         @Override
                         public LattLayout.LattHolder onCreateLattHolder(int type) {
@@ -425,6 +434,9 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 预置表格内容
     private static String cellText(int col, int row) {
+        if (col < 0 || col >= COLUMN_COUNT || row < 0 || row >= ROW_COUNT) {
+            return "(" + col + ", " + row + ")";
+        }
         if (row == 0) return HEADERS[col];
         int index = row - 1;
         switch (col) {
@@ -527,12 +539,16 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 表格单元格公共样式
     private int tableFill(int col, int row) {
+        if (col < 0 || col >= COLUMN_COUNT || row < 0 || row >= ROW_COUNT) return Color.TRANSPARENT;
         if (row == 0) return color(MResMod.M_COLOR_TERTIARY_CONTAINER);
         if (col == 0) return color(MResMod.M_COLOR_SURFACE_VARIANT);
         return Color.TRANSPARENT;
     }
 
     private int tableTextColor(int col, int row) {
+        if (col < 0 || col >= COLUMN_COUNT || row < 0 || row >= ROW_COUNT) {
+            return color(MResMod.M_COLOR_ON_SURFACE);
+        }
         if (row == 0) return color(MResMod.M_COLOR_ON_TERTIARY_CONTAINER);
         if (col == 0) return color(MResMod.M_COLOR_ON_SURFACE_VARIANT);
         return color(MResMod.M_COLOR_ON_SURFACE);

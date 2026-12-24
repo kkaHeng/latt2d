@@ -244,6 +244,34 @@ public class LattMergeManager extends BaseService implements MergeManager {
     }
 
     @Override
+    public boolean trimInvalid() {
+        if (masters.size() == 0) return false;
+        checkIdle();
+        BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+        boolean hasBounds = adp != null && adp.getLeftBound() <= adp.getRightBound()
+                && adp.getTopBound() <= adp.getBottomBound();
+        FreezePanes fp = getService(FreezePanes.KEY);
+        ArrayList<MergeRect> invalid = null;
+        for (LongObjectMap.Iterator<MergeRect> it = masters.it(); it.next(); ) {
+            MergeRect rect = it.value();
+            boolean drop = !hasBounds
+                    || rect.colStart < adp.getLeftBound() || rect.colEnd > adp.getRightBound()
+                    || rect.rowStart < adp.getTopBound() || rect.rowEnd > adp.getBottomBound();
+            if (!drop && fp != null) {
+                drop = fp.crosses(rect.colStart, rect.rowStart, rect.colEnd, rect.rowEnd,
+                        fp.getFreezeCols(), fp.getFreezeRows());
+            }
+            if (drop) {
+                if (invalid == null) invalid = new ArrayList<>();
+                invalid.add(rect);
+            }
+        }
+        if (invalid == null) return false;
+        for (int i = 0; i < invalid.size(); i++) removeRect(invalid.get(i));
+        return true;
+    }
+
+    @Override
     public boolean unmerge(int col, int row) {
         checkIdle();
         MergeRect rect = findAt(col, row);

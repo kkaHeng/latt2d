@@ -60,6 +60,9 @@ public interface MergeManager extends Service {
     // 是否存在跨越指定冻结线的合并块
     boolean hasCrossingFreeze(int freezeCols, int freezeRows);
 
+    // 清理超出当前适配器边界或跨越冻结线的合并块；返回是否有清理
+    boolean trimInvalid();
+
     // 累加指定轨道闭区间的总列宽(合并格完整宽度)
     int sumWidth(int colStart, int colEnd);
 

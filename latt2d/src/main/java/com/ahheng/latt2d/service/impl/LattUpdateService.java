@@ -17,6 +17,7 @@ import com.ahheng.latt2d.service.HolderManager;
 import com.ahheng.latt2d.service.LayoutEngine;
 import com.ahheng.latt2d.service.LayoutScope;
 import com.ahheng.latt2d.service.MeasureManager;
+import com.ahheng.latt2d.service.MergeManager;
 import com.ahheng.latt2d.service.Scheduler;
 import com.ahheng.latt2d.service.UpdateService;
 import com.ahheng.latt2d.service.Viewport;
@@ -51,6 +52,13 @@ public class LattUpdateService extends BaseService implements UpdateService {
     private final int[] winB = new int[4]; // 本次刷新的窗格下边界(复用)
     private int winCount; // 窗格数量
     private boolean flushing; // 是否正在消费更新请求
+    private BaseLattAdapter boundsAdapter; // 上次刷新时的适配器
+    private int boundsLeft; // 上次刷新时的左边界
+    private int boundsTop; // 上次刷新时的上边界
+    private int boundsRight; // 上次刷新时的右边界
+    private int boundsBottom; // 上次刷新时的下边界
+    private boolean boundsKnown; // 是否已记录有效边界
+    private boolean boundsInvalidated; // 有效边界是否经历过无效区间
 
     @Override
     public void update(int col, int row) {
@@ -125,7 +133,54 @@ public class LattUpdateService extends BaseService implements UpdateService {
 
     @Override
     public void flush() {
-        if (queue.isEmpty() || flushing) return;
+        if (flushing) return;
+        // 边界变化会改变冻结厚度、窗格归属和合并有效性，这里统一收敛到全量刷新
+        BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
+        boolean validBounds = adp != null && adp.getLeftBound() <= adp.getRightBound()
+                && adp.getTopBound() <= adp.getBottomBound();
+        boolean boundsChanged = false;
+        if (validBounds) {
+            int left = adp.getLeftBound();
+            int top = adp.getTopBound();
+            int right = adp.getRightBound();
+            int bottom = adp.getBottomBound();
+            if (boundsAdapter != adp) {
+                boundsAdapter = adp;
+                boundsLeft = left;
+                boundsTop = top;
+                boundsRight = right;
+                boundsBottom = bottom;
+                boundsKnown = true;
+                boundsInvalidated = false;
+            } else if (!boundsKnown) {
+                boundsChanged = boundsInvalidated;
+                boundsInvalidated = false;
+                boundsLeft = left;
+                boundsTop = top;
+                boundsRight = right;
+                boundsBottom = bottom;
+                boundsKnown = true;
+            } else if (boundsLeft != left || boundsTop != top
+                    || boundsRight != right || boundsBottom != bottom) {
+                boundsLeft = left;
+                boundsTop = top;
+                boundsRight = right;
+                boundsBottom = bottom;
+                boundsChanged = true;
+            }
+        } else {
+            if (boundsKnown) {
+                boundsChanged = true;
+                boundsInvalidated = true;
+            }
+            boundsAdapter = adp;
+            boundsKnown = false;
+        }
+        if (queue.isEmpty() && !boundsChanged) return;
+        if (boundsChanged) {
+            MergeManager merge = getService(MergeManager.KEY);
+            if (merge != null) merge.trimInvalid();
+        }
         flushing = true;
         LayoutScope scope = getService(LayoutScope.KEY);
         if (scope != null) scope.enter("update.flush");
@@ -134,7 +189,6 @@ public class LattUpdateService extends BaseService implements UpdateService {
             MeasureManager mm = getService(MeasureManager.KEY);
             Scheduler sc = getService(Scheduler.KEY);
             LayoutEngine le = getService(LayoutEngine.KEY);
-            BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
             FreezePanes fp = getService(FreezePanes.KEY);
             if (hm == null || le == null || sc == null) {
                 clearQueue();
@@ -142,7 +196,7 @@ public class LattUpdateService extends BaseService implements UpdateService {
                 return;
             }
 
-            if (!queue.isEmpty() && queue.peekLast().kind == KIND_ALL) {
+            if (boundsChanged || (!queue.isEmpty() && queue.peekLast().kind == KIND_ALL)) {
                 // 简单又暴力
                 clearQueue();
                 visitedIds.clear();
@@ -283,6 +337,9 @@ public class LattUpdateService extends BaseService implements UpdateService {
         remCols.clear();
         remRows.clear();
         winCount = 0;
+        boundsAdapter = null;
+        boundsKnown = false;
+        boundsInvalidated = false;
     }
 
     private void addWindow(int left, int top, int right, int bottom) {
