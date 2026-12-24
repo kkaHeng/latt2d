@@ -7,14 +7,15 @@ import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.SubMenu;
 
 import com.ahheng.hdsl.HDSL;
 import com.ahheng.latt2d.LayoutModel;
 import com.ahheng.latt2d.demo.UiPage;
-import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
-import com.ahheng.latt2d.demo.menu.impl.TravellerMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
+import com.ahheng.latt2d.demo.util.ToggleMenuTemplate;
+import com.ahheng.latt2d.demo.util.Traveller;
 import com.ahheng.latt2d.demo.util.math.PerlinNoise2D;
 import com.ahheng.latt2d.render.AndroidViewRenderer;
 import com.ahheng.latt2d.render.canvas.LattView;
@@ -130,8 +131,8 @@ public class WorldDemo extends UiPage implements HDSL, UiMod, MResMod {
     private LattView lattView; // 区块画布
     private World world; // 区块加载器
 
-    private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板
-    private final TravellerMenuItem travellerMenuItem = new TravellerMenuItem(new TravellerMenuItem.Target() {
+    private final ToggleMenuTemplate debugMenuItem = new ToggleMenuTemplate("调试面板"); // 调试面板
+    private final Traveller travellerMenuItem = new Traveller(new Traveller.Target() {
         @Override
         public int getLeftBound() {
             return Integer.MIN_VALUE;
@@ -162,13 +163,6 @@ public class WorldDemo extends UiPage implements HDSL, UiMod, MResMod {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("大世界");
-        addMenuItem(travellerMenuItem);
-        addMenuItem(debugMenuItem);
-        debugMenuItem.setAction(() -> {
-            if (lattView != null) {
-                lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
-            }
-        });
         world = new World();
         setContentView(Linear(page -> {
             page.size(-1, -1).vertical();
@@ -187,6 +181,24 @@ public class WorldDemo extends UiPage implements HDSL, UiMod, MResMod {
             page.add(host, -1, 0);
             page.weight(host.ref(), 1);
         }).get());
+    }
+
+    @Override
+    protected void onCreateMenuItems() {
+        SubMenu travelMenu = addSubMenu("快速旅行");
+        for (int i = 0; i < Traveller.LABELS.length; i++) {
+            final int index = i;
+            addMenuItem(travelMenu, Traveller.LABELS[i]).setOnMenuItemClickListener(item -> {
+                travellerMenuItem.travel(index);
+                return true;
+            });
+        }
+        debugMenuItem.setOnChange(() -> {
+            if (lattView != null) {
+                lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
+            }
+        });
+        addMenuItem(debugMenuItem);
     }
 
     @Override

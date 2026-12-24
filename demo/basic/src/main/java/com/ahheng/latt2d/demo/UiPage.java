@@ -3,15 +3,14 @@ package com.ahheng.latt2d.demo;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.ContextThemeWrapper;
+import android.view.Menu;
+import android.view.MenuItem;
+import android.view.SubMenu;
 import android.view.View;
 
 import androidx.appcompat.app.AppCompatActivity;
 
-import com.ahheng.latt2d.demo.menu.MenuItem;
-
 import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.List;
 
 // UI 页面基类
 public abstract class UiPage extends ContextThemeWrapper {
@@ -67,7 +66,8 @@ public abstract class UiPage extends ContextThemeWrapper {
     }
 
     private ProxyActivity activity; // 代理宿主
-    private final List<MenuItem> menuItems = new ArrayList<>(); // 页面菜单(页面开头注册一次)
+    private Menu menu; // 当前构建中的宿主菜单
+    private int menuId = 1; // 页面实例内菜单 ID 计数器
     private View content; // 页面本体内容(子页全部出栈后恢复)
     private final ArrayDeque<SubUiPage> screens = new ArrayDeque<>(); // 子页栈
     private CharSequence baseTitle; // 页面标题(进入首个子页前记录)
@@ -129,14 +129,52 @@ public abstract class UiPage extends ContextThemeWrapper {
         }
     }
 
-    // 注册页面菜单(在页面开头调用，宿主每次开菜单读取缓存)
-    protected void addMenuItem(MenuItem item) {
-        menuItems.add(item);
+    // 宿主重建菜单时调用
+    final void createMenuItems(Menu menu) {
+        this.menu = menu;
+        menuId = 1;
+        onCreateMenuItems();
     }
 
-    // 获取页面菜单(缓存列表)
-    protected List<MenuItem> getMenuItems() {
-        return menuItems;
+    // 页面构建菜单树
+    protected void onCreateMenuItems() {
+    }
+
+    // 按标题创建菜单项
+    protected MenuItem addMenuItem(CharSequence title) {
+        return addMenuItem(menu, title);
+    }
+
+    // 按标题创建子菜单项
+    protected MenuItem addMenuItem(Menu parent, CharSequence title) {
+        return addMenuItem(parent, Menu.NONE, title);
+    }
+
+    // 按标题创建带分组的菜单项
+    protected MenuItem addMenuItem(Menu parent, int group, CharSequence title) {
+        return parent.add(group, menuId++, Menu.NONE, title);
+    }
+
+    // 按标题创建子菜单
+    protected SubMenu addSubMenu(CharSequence title) {
+        return addSubMenu(menu, title);
+    }
+
+    // 按标题在指定菜单下创建子菜单
+    protected SubMenu addSubMenu(Menu parent, CharSequence title) {
+        return parent.addSubMenu(Menu.NONE, menuId++, Menu.NONE, title);
+    }
+
+    // 按模板创建菜单项
+    protected MenuItem addMenuItem(MenuTemplate template) {
+        return addMenuItem(menu, template);
+    }
+
+    // 按模板在指定菜单下创建菜单项
+    protected MenuItem addMenuItem(Menu parent, MenuTemplate template) {
+        MenuItem item = addMenuItem(parent, template.getTitle());
+        template.bind(item);
+        return item;
     }
 
     // 返回 true 表示消费返回事件，不执行默认出栈

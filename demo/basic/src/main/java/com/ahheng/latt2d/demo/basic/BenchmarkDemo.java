@@ -50,7 +50,7 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
     private static final int BOUND_64_MAX = 63; // 64x 模式上界
     private static final int DEFAULT_ITERATIONS = 1000; // 默认迭代次数
 
-    // 快速旅行菜单项(复刻 TravellerMenuItem)
+    // 快速旅行菜单项
     private static final String[] TRAVEL_LABELS = {
         "回到原点", "去左上角", "去最上面", "去右上角", "去最右边",
         "去右下角", "去最下面", "去左下角", "去最左边", "随机传送"
@@ -273,7 +273,7 @@ public class BenchmarkDemo extends UiPage implements HDSL, UiMod, MResMod {
         bottomBound = int32 ? Integer.MAX_VALUE : BOUND_64_MAX;
     }
 
-    // 快速旅行弹出菜单(复刻 TravellerMenuItem:九个方位 + 随机传送)
+    // 快速旅行弹出菜单(九个方位 + 随机传送)
     private void showTravelMenu(View anchor) {
         var menu = new PopupMenu(this, anchor, 0, X_POPUP_MENU_STYLE, 0);
         for (var i = 0; i < TRAVEL_LABELS.length; i++) {

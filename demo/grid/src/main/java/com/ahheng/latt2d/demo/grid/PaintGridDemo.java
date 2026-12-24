@@ -24,10 +24,10 @@ import com.ahheng.latt2d.demo.grid.adp.LattViewAdapter;
 import com.ahheng.latt2d.demo.grid.adp.UiPageAdapter;
 import com.ahheng.latt2d.demo.grid.drawable.CellBackground;
 import com.ahheng.latt2d.demo.grid.widget.NoSwipeViewPager;
-import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.ahheng.latt2d.demo.text.FakeTextView;
+import com.ahheng.latt2d.demo.util.ToggleMenuTemplate;
 import com.ahheng.latt2d.render.AndroidViewRenderer;
 import com.ahheng.latt2d.render.canvas.LattView;
 import com.ahheng.latt2d.render.layout.LattLayout;
@@ -44,15 +44,13 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private LattLayout lattLayout; // 单元格布局
     private ViewPager viewPager; // 分页布局
     private BottomNavigationView navigation; // 导航栏
-    private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
+    private final ToggleMenuTemplate debugMenuItem = new ToggleMenuTemplate("调试面板"); // 调试面板菜单
     private final StrokeBoard whiteboard = new StrokeBoard(); // 唯一白板(两端共用数据，实例各自承载)
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("绘画白板");
-        // 注册菜单
-        addMenuItem(debugMenuItem);
 
         setContentView(Linear(pageLayout -> {
             pageLayout.size(-1, -1)
@@ -80,10 +78,15 @@ public class PaintGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             });
         }).get());
         // 绑定调试面板菜单
-        debugMenuItem.setAction(() -> {
+        debugMenuItem.setOnChange(() -> {
             lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
             lattLayout.setDebugPanelEnabled(debugMenuItem.isChecked());
         });
+    }
+
+    @Override
+    protected void onCreateMenuItems() {
+        addMenuItem(debugMenuItem);
     }
 
     @Override

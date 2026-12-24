@@ -5,7 +5,9 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.MenuItem;
 import android.view.MotionEvent;
+import android.view.SubMenu;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -19,12 +21,11 @@ import com.ahheng.latt2d.demo.grid.adp.LattViewAdapter;
 import com.ahheng.latt2d.demo.grid.adp.UiPageAdapter;
 import com.ahheng.latt2d.demo.grid.drawable.CellBackground;
 import com.ahheng.latt2d.demo.grid.widget.NoSwipeViewPager;
-import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
-import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
-import com.ahheng.latt2d.demo.menu.impl.Int32MenuItem;
-import com.ahheng.latt2d.demo.menu.impl.MeasureModeMenu;
-import com.ahheng.latt2d.demo.menu.impl.RandomSizeMenu;
-import com.ahheng.latt2d.demo.menu.impl.TravellerMenuItem;
+import com.ahheng.latt2d.demo.util.Int32MenuTemplate;
+import com.ahheng.latt2d.demo.util.MeasureModeAction;
+import com.ahheng.latt2d.demo.util.RandomSizeAnimator;
+import com.ahheng.latt2d.demo.util.ToggleMenuTemplate;
+import com.ahheng.latt2d.demo.util.Traveller;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.ahheng.latt2d.demo.text.FakeTextView;
@@ -75,12 +76,11 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private ViewPager viewPager; // 分页布局
     private BottomNavigationView navigation; // 导航栏
 
-    private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
-    private final Int32MenuItem int32MenuItem = new Int32MenuItem(-30, -50, 30, 50); // int32 扩展菜单
-    private final RandomSizeMenu widthMenu = new RandomSizeMenu(true); // 随机宽度菜单
-    private final RandomSizeMenu heightMenu = new RandomSizeMenu(false); // 随机高度菜单
-    private final BaseMenuItem sizeMenuItem = new BaseMenuItem("随机调整尺寸", false, null); // 随机尺寸菜单
-    private final MeasureModeMenu measureModeMenu = new MeasureModeMenu(); // 测量模式菜单
+    private final ToggleMenuTemplate debugMenuItem = new ToggleMenuTemplate("调试面板"); // 调试面板菜单
+    private final Int32MenuTemplate int32MenuItem = new Int32MenuTemplate(-30, -50, 30, 50); // int32 扩展菜单
+    private final RandomSizeAnimator widthMenu = new RandomSizeAnimator(true); // 随机宽度动画
+    private final RandomSizeAnimator heightMenu = new RandomSizeAnimator(false); // 随机高度动画
+    private final MeasureModeAction measureModeMenu = new MeasureModeAction(); // 测量模式动作
     private int colorIndex; // 当前颜色索引
     private final Handler timer = new Handler(Looper.getMainLooper()); // 更新定时器
 
@@ -96,7 +96,7 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     };
 
     // 快速旅行
-    private final TravellerMenuItem travellerMenuItem = new TravellerMenuItem(new TravellerMenuItem.Target() {
+    private final Traveller travellerMenuItem = new Traveller(new Traveller.Target() {
         @Override
         public int getLeftBound() {
             return int32MenuItem.getLeftBound();
@@ -123,7 +123,7 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     });
 
     // 画布端尺寸目标
-    private final RandomSizeMenu.Target canvasSizeTarget = new RandomSizeMenu.Target() {
+    private final RandomSizeAnimator.Target canvasSizeTarget = new RandomSizeAnimator.Target() {
         @Override
         public AndroidViewRenderer getRenderer() {
             return lattView;
@@ -159,7 +159,7 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     };
 
     // 布局端尺寸目标
-    private final RandomSizeMenu.Target layoutSizeTarget = new RandomSizeMenu.Target() {
+    private final RandomSizeAnimator.Target layoutSizeTarget = new RandomSizeAnimator.Target() {
         @Override
         public AndroidViewRenderer getRenderer() {
             return lattLayout;
@@ -199,16 +199,8 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         super.onCreate(savedInstanceState);
         setTitle("数据更新");
 
-        // 注册菜单
-        addMenuItem(debugMenuItem);
-        addMenuItem(int32MenuItem);
-        sizeMenuItem.addItem(widthMenu);
-        sizeMenuItem.addItem(heightMenu);
-        addMenuItem(sizeMenuItem);
-        addMenuItem(measureModeMenu);
         measureModeMenu.addTarget(() -> lattView);
         measureModeMenu.addTarget(() -> lattLayout);
-        addMenuItem(travellerMenuItem);
         widthMenu.addTarget(canvasSizeTarget);
         widthMenu.addTarget(layoutSizeTarget);
         heightMenu.addTarget(canvasSizeTarget);
@@ -240,12 +232,12 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             });
         }).get());
         // 绑定调试面板菜单
-        debugMenuItem.setAction(() -> {
+        debugMenuItem.setOnChange(() -> {
             lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
             lattLayout.setDebugPanelEnabled(debugMenuItem.isChecked());
         });
         // 绑定 int32 扩展菜单
-        int32MenuItem.setAction(() -> {
+        int32MenuItem.setOnChange(() -> {
             lattView.snap();
             lattLayout.snap();
         });
@@ -262,6 +254,59 @@ public class UpdateGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     protected void onPause() {
         timer.removeCallbacks(updateTick); // 后台停刷,回来重新挂上
         super.onPause();
+    }
+
+    @Override
+    protected void onCreateMenuItems() {
+        addMenuItem(debugMenuItem);
+        addMenuItem(int32MenuItem);
+        SubMenu sizeMenu = addSubMenu("随机调整尺寸");
+        addMenuItem(sizeMenu, "随机调整宽度").setOnMenuItemClickListener(item -> {
+            widthMenu.animate();
+            return true;
+        });
+        addMenuItem(sizeMenu, "随机调整高度").setOnMenuItemClickListener(item -> {
+            heightMenu.animate();
+            return true;
+        });
+        SubMenu measureMenu = addSubMenu("测量模式");
+        int measureGroup = measureMenu.getItem().getItemId();
+        MenuItem measureNone = addMenuItem(measureMenu, measureGroup, "不测量");
+        MenuItem measureWidth = addMenuItem(measureMenu, measureGroup, "测量宽度");
+        MenuItem measureHeight = addMenuItem(measureMenu, measureGroup, "测量高度");
+        measureMenu.setGroupCheckable(measureGroup, true, true);
+        int measureMode = measureModeMenu.getMode();
+        (measureMode == AndroidViewRenderer.MEASURE_MODE_HEIGHT ? measureHeight
+                : measureMode == AndroidViewRenderer.MEASURE_MODE_WIDTH ? measureWidth : measureNone).setChecked(true);
+        measureNone.setOnMenuItemClickListener(item -> {
+            if (!item.isChecked()) {
+                item.setChecked(true);
+                measureModeMenu.setMode(AndroidViewRenderer.MEASURE_MODE_NONE);
+            }
+            return true;
+        });
+        measureWidth.setOnMenuItemClickListener(item -> {
+            if (!item.isChecked()) {
+                item.setChecked(true);
+                measureModeMenu.setMode(AndroidViewRenderer.MEASURE_MODE_WIDTH);
+            }
+            return true;
+        });
+        measureHeight.setOnMenuItemClickListener(item -> {
+            if (!item.isChecked()) {
+                item.setChecked(true);
+                measureModeMenu.setMode(AndroidViewRenderer.MEASURE_MODE_HEIGHT);
+            }
+            return true;
+        });
+        SubMenu travelMenu = addSubMenu("快速旅行");
+        for (int i = 0; i < Traveller.LABELS.length; i++) {
+            final int index = i;
+            addMenuItem(travelMenu, Traveller.LABELS[i]).setOnMenuItemClickListener(item -> {
+                travellerMenuItem.travel(index);
+                return true;
+            });
+        }
     }
 
     @Override

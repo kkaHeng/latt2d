@@ -14,10 +14,10 @@ import com.ahheng.hdsl.HDSL;
 import com.ahheng.hdsl.component.Component;
 import com.ahheng.hdsl.component.text.RefText;
 import com.ahheng.latt2d.demo.UiPage;
-import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.ahheng.latt2d.demo.text.FakeTextView;
+import com.ahheng.latt2d.demo.util.ToggleMenuTemplate;
 import com.ahheng.latt2d.render.canvas.LattView;
 import com.ahheng.latt2d.render.layout.LattLayout;
 
@@ -31,7 +31,7 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private LattView lattView; // 单元格画布
     private LattLayout lattLayout; // 单元格布局
 
-    private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
+    private final ToggleMenuTemplate debugMenuItem = new ToggleMenuTemplate("调试面板"); // 调试面板菜单
 
     // 表头标题
     private String[] headerTitles() {
@@ -53,8 +53,6 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("基础渲染");
-        // 注册菜单
-        addMenuItem(debugMenuItem);
 
         setContentView(Linear(pageLayout -> {
             pageLayout.size(-1, -1)
@@ -144,10 +142,15 @@ public class BaseGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 });
             }), new LinearLayout.LayoutParams(-1, 0, 1));
         }).get());
-        debugMenuItem.setAction(() -> {
+        debugMenuItem.setOnChange(() -> {
             lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
             lattLayout.setDebugPanelEnabled(debugMenuItem.isChecked());
         });
+    }
+
+    @Override
+    protected void onCreateMenuItems() {
+        addMenuItem(debugMenuItem);
     }
 
     @Override

@@ -21,13 +21,12 @@ import android.widget.ImageView;
 import com.ahheng.hdsl.HDSL;
 import com.ahheng.hdsl.component.layout.RefFrame;
 import com.ahheng.latt2d.demo.UiPage;
-import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
-import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.util.android.AppFiles;
 import com.ahheng.latt2d.demo.util.android.ShotSaver;
 import com.ahheng.latt2d.demo.game.drawable.BoardBorderDrawable;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
+import com.ahheng.latt2d.demo.util.ToggleMenuTemplate;
 import com.ahheng.latt2d.demo.settings.SettingsPage;
 import com.ahheng.latt2d.render.canvas.LattView;
 import com.ahheng.latt2d.service.LayoutEngine;
@@ -83,11 +82,11 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
     private static final int FOOD_LEAF = 0xFF66BB6A; // 苹果叶片
 
     private View homePage; // 主页(页面本体)
-    private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
+    private final ToggleMenuTemplate debugMenuItem = new ToggleMenuTemplate("调试面板"); // 调试面板菜单
     private final ShotSaver shotSaver = new ShotSaver(this); // 截图
 
     // AI 托管
-    private final BaseMenuItem aiMenuItem = new BaseMenuItem("AI 托管", true, null);
+    private final ToggleMenuTemplate aiMenuItem = new ToggleMenuTemplate("AI 托管");
     private boolean aiOn;
     private FrameLayout keysBar; // 操控区(托管时置灰禁用)
     private boolean pageVisible; // 页面是否可见(onResume 与 onPause 维护)
@@ -220,16 +219,26 @@ public class SnakeDemo extends UiPage implements HDSL, UiMod, MResMod {
         shotSaver.register(); // 截图权限回调(挂载后注册)
         homePage = buildHomePage();
         setContentView(homePage); // 主页是本体，设置/游戏进子页栈
-        addMenuItem(new BaseMenuItem("重新开始", false, () -> startGame(grid)));
-        addMenuItem(new BaseMenuItem("保存截图", false, this::saveScreenshot));
+    }
+
+    @Override
+    protected void onCreateMenuItems() {
+        addMenuItem("重新开始").setOnMenuItemClickListener(item -> {
+            startGame(grid);
+            return true;
+        });
+        addMenuItem("保存截图").setOnMenuItemClickListener(item -> {
+            saveScreenshot();
+            return true;
+        });
+        aiMenuItem.setOnChange(() -> setAi(aiMenuItem.isChecked()));
         addMenuItem(aiMenuItem);
-        aiMenuItem.setAction(() -> setAi(aiMenuItem.isChecked()));
-        addMenuItem(debugMenuItem);
-        debugMenuItem.setAction(() -> {
+        debugMenuItem.setOnChange(() -> {
             if (lattView != null) {
                 lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
             }
         });
+        addMenuItem(debugMenuItem);
     }
 
     @Override

@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.Choreographer;
 import android.view.Gravity;
+import android.view.SubMenu;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -19,11 +20,10 @@ import com.ahheng.hdsl.component.layout.RefFrame;
 import com.ahheng.latt2d.demo.UiPage;
 import com.ahheng.latt2d.demo.game.GameConfig;
 import com.ahheng.latt2d.demo.game.drawable.BoardBorderDrawable;
-import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
-import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
-import com.ahheng.latt2d.demo.menu.impl.TravellerMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
+import com.ahheng.latt2d.demo.util.ToggleMenuTemplate;
+import com.ahheng.latt2d.demo.util.Traveller;
 import com.ahheng.latt2d.demo.util.android.AppFiles;
 import com.ahheng.latt2d.demo.util.android.ShotSaver;
 import com.ahheng.latt2d.demo.settings.SettingsPage;
@@ -139,7 +139,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     private int savedViewRow;
 
     // AI 托管
-    private final BaseMenuItem aiMenuItem = new BaseMenuItem("AI 托管", true, null);
+    private final ToggleMenuTemplate aiMenuItem = new ToggleMenuTemplate("AI 托管");
     private static final long AI_STEP_MS = 180; // 基础节拍(未选额外最小思考时间时)
     private static final String[] AI_THINK_NAMES = {"禁用", "0.5 秒", "1 秒", "2 秒", "3 秒"};
     private static final long[] AI_THINK_MILLIS = {0L, 500L, 1000L, 2000L, 3000L};
@@ -157,13 +157,13 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     private boolean pageVisible; // 页面是否可见(onResume/onPause 维护)
     private boolean keepScreenOn; // 窗口当前是否已加常亮标志
 
-    private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板
+    private final ToggleMenuTemplate debugMenuItem = new ToggleMenuTemplate("调试面板"); // 调试面板
     private final ShotSaver shotSaver = new ShotSaver(this); // 截图
     private boolean hasAiFocus; // 当前 AI 操作格(白框)
     private int aiFocusX, aiFocusY;
     private final Paint aiFocusPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     // 快速旅行:只认 Int32 大盘,有限模式 getRenderer 返回 null 整体不生效
-    private final TravellerMenuItem travellerMenuItem = new TravellerMenuItem(new TravellerMenuItem.Target() {
+    private final Traveller travellerMenuItem = new Traveller(new Traveller.Target() {
         @Override
         public int getLeftBound() {
             return int32Mode ? Integer.MIN_VALUE : 1;
@@ -240,7 +240,6 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("扫雷");
-        registerMenus();
         boardPad = dp2px(1.5f); // 与边框描边同宽
         loadSettings();
         settingsPage = new SettingsPage(this)
@@ -252,19 +251,32 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         setContentView(homePage); // 主页是本体,对局进子页栈
     }
 
-    // 注册菜单
-    private void registerMenus() {
-        addMenuItem(new BaseMenuItem("重新开始", false, this::restartMatch));
+    @Override
+    protected void onCreateMenuItems() {
+        addMenuItem("重新开始").setOnMenuItemClickListener(item -> {
+            restartMatch();
+            return true;
+        });
+        aiMenuItem.setOnChange(() -> setAi(aiMenuItem.isChecked()));
         addMenuItem(aiMenuItem);
-        aiMenuItem.setAction(() -> setAi(aiMenuItem.isChecked()));
-        addMenuItem(travellerMenuItem);
-        addMenuItem(new BaseMenuItem("保存截图", false, this::saveScreenshot));
-        addMenuItem(debugMenuItem);
-        debugMenuItem.setAction(() -> {
+        SubMenu travelMenu = addSubMenu("快速旅行");
+        for (int i = 0; i < Traveller.LABELS.length; i++) {
+            final int index = i;
+            addMenuItem(travelMenu, Traveller.LABELS[i]).setOnMenuItemClickListener(item -> {
+                travellerMenuItem.travel(index);
+                return true;
+            });
+        }
+        addMenuItem("保存截图").setOnMenuItemClickListener(item -> {
+            saveScreenshot();
+            return true;
+        });
+        debugMenuItem.setOnChange(() -> {
             if (lattView != null) {
                 lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
             }
         });
+        addMenuItem(debugMenuItem);
     }
 
     // 保存截图(展开 Int32 不支持)

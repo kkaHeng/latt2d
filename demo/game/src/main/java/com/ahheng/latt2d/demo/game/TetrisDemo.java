@@ -21,13 +21,12 @@ import com.ahheng.hdsl.component.layout.RefFrame;
 import com.ahheng.hdsl.component.layout.RefLinear;
 import com.ahheng.latt2d.demo.UiPage;
 import com.ahheng.latt2d.demo.game.drawable.BoardBorderDrawable;
-import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
-import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.settings.SettingsPage;
 import com.ahheng.latt2d.demo.util.android.AppFiles;
 import com.ahheng.latt2d.demo.util.android.ShotSaver;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
+import com.ahheng.latt2d.demo.util.ToggleMenuTemplate;
 import com.ahheng.latt2d.render.canvas.LattView;
 
 import org.json.JSONArray;
@@ -135,7 +134,7 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // AI 托管
     private static final int AI_STEP_MS = 120; // AI 走子节奏(一步一转或一挪,对齐后交给自动下落)
-    private final BaseMenuItem aiMenuItem = new BaseMenuItem("AI 托管", true, null);
+    private final ToggleMenuTemplate aiMenuItem = new ToggleMenuTemplate("AI 托管");
     private boolean aiOn;
     private TetrisAi.Move aiPlan; // 当前件的既定落点(旋转态 + 锚点列)
     private final List<View> keyViews = new ArrayList<>(); // 控件排按钮(托管时统一置灰)
@@ -152,7 +151,7 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
     private final Handler timer = new Handler(Looper.getMainLooper()); // 下落计时器
     private int cellSize; // 格子像素
     private int boardPad; // 场地内边距(容纳一圈描边,免得被格子色块压住)
-    private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
+    private final ToggleMenuTemplate debugMenuItem = new ToggleMenuTemplate("调试面板"); // 调试面板菜单
     private final ShotSaver shotSaver = new ShotSaver(this); // 截图
 
     // 控件图标
@@ -284,18 +283,28 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
         shotSaver.register(); // 截图权限回调(挂载后注册)
         rotateBitmap = makeIconBitmap(ICON_ROTATE);
         dropBitmap = makeIconBitmap(ICON_DROP);
-        addMenuItem(new BaseMenuItem("重新开始", false, this::startGame));
-        addMenuItem(new BaseMenuItem("保存截图", false, this::saveScreenshot));
+        homePage = buildHomePage();
+        setContentView(homePage); // 主页是本体,对局进子页栈
+    }
+
+    @Override
+    protected void onCreateMenuItems() {
+        addMenuItem("重新开始").setOnMenuItemClickListener(item -> {
+            startGame();
+            return true;
+        });
+        addMenuItem("保存截图").setOnMenuItemClickListener(item -> {
+            saveScreenshot();
+            return true;
+        });
+        aiMenuItem.setOnChange(() -> setAi(aiMenuItem.isChecked()));
         addMenuItem(aiMenuItem);
-        aiMenuItem.setAction(() -> setAi(aiMenuItem.isChecked()));
-        addMenuItem(debugMenuItem);
-        debugMenuItem.setAction(() -> {
+        debugMenuItem.setOnChange(() -> {
             if (lattView != null) {
                 lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
             }
         });
-        homePage = buildHomePage();
-        setContentView(homePage); // 主页是本体,对局进子页栈
+        addMenuItem(debugMenuItem);
     }
 
     // ===== 对局流程 =====

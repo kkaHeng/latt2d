@@ -1,4 +1,4 @@
-package com.ahheng.latt2d.demo.menu.impl;
+package com.ahheng.latt2d.demo.util;
 
 import com.ahheng.latt2d.render.AndroidViewRenderer;
 import com.ahheng.latt2d.service.LayoutEngine;
@@ -6,8 +6,8 @@ import com.ahheng.latt2d.service.LayoutEngine;
 import java.util.ArrayList;
 import java.util.List;
 
-// 测量模式菜单(多渲染端共享:子项单选互斥，切换时对全部目标下发)
-public class MeasureModeMenu extends OptionMenu {
+// 测量模式动作(多渲染端共享：切换时对全部目标下发)
+public class MeasureModeAction {
 
     // 目标提供者(每个渲染端一个)
     public interface Target {
@@ -18,14 +18,7 @@ public class MeasureModeMenu extends OptionMenu {
     }
 
     private final List<Target> targets = new ArrayList<>(); // 目标提供者
-
-    public MeasureModeMenu() {
-        super("测量模式");
-        addOption(LayoutEngine.MEASURE_MODE_NONE, "不测量");
-        addOption(LayoutEngine.MEASURE_MODE_WIDTH, "测量宽度");
-        addOption(LayoutEngine.MEASURE_MODE_HEIGHT, "测量高度");
-        selectDefault(LayoutEngine.MEASURE_MODE_WIDTH); // 引擎出厂档
-    }
+    private int mode = LayoutEngine.MEASURE_MODE_WIDTH; // 当前测量模式(引擎出厂档)
 
     // 添加目标提供者(每个渲染端一个)
     public void addTarget(Target target) {
@@ -34,12 +27,17 @@ public class MeasureModeMenu extends OptionMenu {
         }
     }
 
+    // 当前测量模式
+    public int getMode() {
+        return mode;
+    }
+
     // 下发测量模式
-    @Override
-    protected void onSelect(int value) {
+    public void setMode(int mode) {
+        this.mode = mode;
         for (int i = 0; i < targets.size(); i++) {
             AndroidViewRenderer r = targets.get(i).getRenderer();
-            if (r != null) r.setMeasureMode(value);
+            if (r != null) r.setMeasureMode(mode);
         }
     }
 

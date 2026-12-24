@@ -1,4 +1,4 @@
-package com.ahheng.latt2d.demo.menu.impl;
+package com.ahheng.latt2d.demo.util;
 
 import android.animation.ValueAnimator;
 
@@ -12,8 +12,8 @@ import com.ahheng.latt2d.demo.util.math.RandomUtils;
 
 import java.util.concurrent.ThreadLocalRandom;
 
-// 随机尺寸菜单(尺寸动画共用:随机数量 + 视窗中间目标，各渲染端共享目标集合)
-public class RandomSizeMenu extends BaseMenuItem {
+// 随机尺寸动画(随机数量 + 视窗中间目标，各渲染端共享目标集合)
+public class RandomSizeAnimator {
 
     private static final int DURATION = 400; // 单次尺寸动画时长
     private static final int[] DEFAULT_WIDTH_SIZES = {90, 120, 150, 180, 210, 240, 280, 320}; // 宽度档位(dp)
@@ -24,15 +24,13 @@ public class RandomSizeMenu extends BaseMenuItem {
     private final List<Target> targets = new ArrayList<>(); // 目标提供者(每个渲染端一个)
     private ValueAnimator anim; // 当前尺寸动画(新触发时旧动画立即完成)
 
-    public RandomSizeMenu(boolean isWidth) {
+    public RandomSizeAnimator(boolean isWidth) {
         this(isWidth ? DEFAULT_WIDTH_SIZES : DEFAULT_HEIGHT_SIZES, isWidth);
     }
 
-    public RandomSizeMenu(int[] sizes, boolean isWidth) {
-        super(isWidth ? "随机调整宽度" : "随机调整高度", false, null);
+    public RandomSizeAnimator(int[] sizes, boolean isWidth) {
         this.sizes = sizes;
         this.width = isWidth;
-        setAction(this::animate);
     }
 
     // 添加目标提供者(每个渲染端一个)

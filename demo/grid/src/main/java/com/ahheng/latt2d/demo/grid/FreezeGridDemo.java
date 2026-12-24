@@ -6,7 +6,9 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.os.Bundle;
 import android.view.Choreographer;
+import android.view.MenuItem;
 import android.view.MotionEvent;
+import android.view.SubMenu;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -23,13 +25,11 @@ import com.ahheng.latt2d.demo.grid.drawable.CellBackground;
 import com.ahheng.latt2d.demo.grid.holder.CanvasTextHolder;
 import com.ahheng.latt2d.demo.grid.holder.LayoutTextHolder;
 import com.ahheng.latt2d.demo.grid.widget.NoSwipeViewPager;
-import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
-import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
-import com.ahheng.latt2d.demo.menu.impl.Int32MenuItem;
-import com.ahheng.latt2d.demo.menu.impl.MeasureModeMenu;
-import com.ahheng.latt2d.demo.menu.impl.OptionMenu;
-import com.ahheng.latt2d.demo.menu.impl.RandomSizeMenu;
-import com.ahheng.latt2d.demo.menu.impl.TravellerMenuItem;
+import com.ahheng.latt2d.demo.util.Int32MenuTemplate;
+import com.ahheng.latt2d.demo.util.MeasureModeAction;
+import com.ahheng.latt2d.demo.util.RandomSizeAnimator;
+import com.ahheng.latt2d.demo.util.ToggleMenuTemplate;
+import com.ahheng.latt2d.demo.util.Traveller;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.ahheng.latt2d.render.AndroidViewRenderer;
@@ -91,50 +91,21 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private boolean layoutSelecting;
     private int lStartCol, lStartRow, lEndCol, lEndRow;
 
-    private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
-    private final Int32MenuItem int32MenuItem = new Int32MenuItem(0, 0, COLUMN_COUNT - 1, ROW_COUNT - 1); // int32 扩展菜单
-    private final RandomSizeMenu widthMenu = new RandomSizeMenu(true); // 随机宽度菜单
-    private final RandomSizeMenu heightMenu = new RandomSizeMenu(false); // 随机高度菜单
-    private final BaseMenuItem sizeMenuItem = new BaseMenuItem("随机调整尺寸", false, null); // 随机尺寸菜单
-    private final MeasureModeMenu measureModeMenu = new MeasureModeMenu(); // 测量模式菜单
+    private final ToggleMenuTemplate debugMenuItem = new ToggleMenuTemplate("调试面板"); // 调试面板菜单
+    private final Int32MenuTemplate int32MenuItem = new Int32MenuTemplate(0, 0, COLUMN_COUNT - 1, ROW_COUNT - 1); // int32 扩展菜单
+    private final RandomSizeAnimator widthMenu = new RandomSizeAnimator(true); // 随机宽度动画
+    private final RandomSizeAnimator heightMenu = new RandomSizeAnimator(false); // 随机高度动画
+    private final MeasureModeAction measureModeMenu = new MeasureModeAction(); // 测量模式动作
     private boolean freezeApplied; // 是否已应用过冻结配置
+    private int selectedFreezeRows = 1; // 当前选择冻结行数
+    private int selectedFreezeCols = 1; // 当前选择冻结列数
     private int appliedFreezeRows = 1; // 已应用冻结行数
     private int appliedFreezeCols = 1; // 已应用冻结列数
-
-    // 冻结行数菜单
-    private final OptionMenu freezeRowsMenu = new OptionMenu("冻结行数") {
-        {
-            addOption(0, "不冻结");
-            addOption(1, "冻结 1 行");
-            addOption(2, "冻结 2 行");
-            addOption(3, "冻结 3 行");
-            selectDefault(1);
-        }
-
-        @Override
-        protected void onSelect(int value) {
-            applyFreeze();
-        }
-    };
-
-    // 冻结列数菜单
-    private final OptionMenu freezeColsMenu = new OptionMenu("冻结列数") {
-        {
-            addOption(0, "不冻结");
-            addOption(1, "冻结 1 列");
-            addOption(2, "冻结 2 列");
-            addOption(3, "冻结 3 列");
-            selectDefault(1);
-        }
-
-        @Override
-        protected void onSelect(int value) {
-            applyFreeze();
-        }
-    };
+    private MenuItem[] freezeRowItems; // 冻结行数菜单项
+    private MenuItem[] freezeColItems; // 冻结列数菜单项
 
     // 画布端尺寸目标
-    private final RandomSizeMenu.Target canvasSizeTarget = new RandomSizeMenu.Target() {
+    private final RandomSizeAnimator.Target canvasSizeTarget = new RandomSizeAnimator.Target() {
         @Override
         public AndroidViewRenderer getRenderer() {
             return lattView;
@@ -170,7 +141,7 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     };
 
     // 布局端尺寸目标
-    private final RandomSizeMenu.Target layoutSizeTarget = new RandomSizeMenu.Target() {
+    private final RandomSizeAnimator.Target layoutSizeTarget = new RandomSizeAnimator.Target() {
         @Override
         public AndroidViewRenderer getRenderer() {
             return lattLayout;
@@ -206,7 +177,7 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     };
 
     // 快速旅行
-    private final TravellerMenuItem travellerMenuItem = new TravellerMenuItem(new TravellerMenuItem.Target() {
+    private final Traveller travellerMenuItem = new Traveller(new Traveller.Target() {
         @Override
         public int getLeftBound() {
             return int32MenuItem.getLeftBound();
@@ -235,22 +206,12 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         super.onCreate(savedInstanceState);
         setTitle("冻结窗格");
 
-        addMenuItem(debugMenuItem);
-        addMenuItem(int32MenuItem);
-        addMenuItem(freezeRowsMenu);
-        addMenuItem(freezeColsMenu);
-        addMenuItem(new BaseMenuItem("清空合并", false, this::clearAllMerges));
-        sizeMenuItem.addItem(widthMenu);
-        sizeMenuItem.addItem(heightMenu);
-        addMenuItem(sizeMenuItem);
         widthMenu.addTarget(canvasSizeTarget);
         widthMenu.addTarget(layoutSizeTarget);
         heightMenu.addTarget(canvasSizeTarget);
         heightMenu.addTarget(layoutSizeTarget);
-        addMenuItem(measureModeMenu);
         measureModeMenu.addTarget(() -> lattView);
         measureModeMenu.addTarget(() -> lattLayout);
-        addMenuItem(travellerMenuItem);
 
         setContentView(Linear(pageLayout -> {
             pageLayout.size(-1, -1)
@@ -276,11 +237,11 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             });
         }).get());
 
-        debugMenuItem.setAction(() -> {
+        debugMenuItem.setOnChange(() -> {
             if (lattView != null) lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
             if (lattLayout != null) lattLayout.setDebugPanelEnabled(debugMenuItem.isChecked());
         });
-        int32MenuItem.setAction(() -> {
+        int32MenuItem.setOnChange(() -> {
             widthMenu.cancelAnimator();
             heightMenu.cancelAnimator();
             lattView.snap();
@@ -318,13 +279,14 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 把菜单选择同步到两个渲染端
     private void applyFreeze() {
-        int rows = freezeRowsMenu.getValue();
-        int cols = freezeColsMenu.getValue();
-        if (rows == Integer.MIN_VALUE || cols == Integer.MIN_VALUE) return;
+        int rows = selectedFreezeRows;
+        int cols = selectedFreezeCols;
         if (freezeApplied && rows == appliedFreezeRows && cols == appliedFreezeCols) return;
         if (crosses(lattView, cols, rows) || crosses(lattLayout, cols, rows)) {
-            freezeRowsMenu.restoreValue(appliedFreezeRows);
-            freezeColsMenu.restoreValue(appliedFreezeCols);
+            selectedFreezeRows = appliedFreezeRows;
+            selectedFreezeCols = appliedFreezeCols;
+            selectFreezeMenu(freezeRowItems, appliedFreezeRows);
+            selectFreezeMenu(freezeColItems, appliedFreezeCols);
             postText("冻结失败: 存在跨越冻结线的合并块");
             return;
         }
@@ -335,14 +297,108 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             appliedFreezeCols = cols;
             freezeApplied = true;
         } catch (RuntimeException e) {
-            freezeRowsMenu.restoreValue(appliedFreezeRows);
-            freezeColsMenu.restoreValue(appliedFreezeCols);
+            selectedFreezeRows = appliedFreezeRows;
+            selectedFreezeCols = appliedFreezeCols;
+            selectFreezeMenu(freezeRowItems, appliedFreezeRows);
+            selectFreezeMenu(freezeColItems, appliedFreezeCols);
             try {
                 applyFreeze(lattView, appliedFreezeRows, appliedFreezeCols);
                 applyFreeze(lattLayout, appliedFreezeRows, appliedFreezeCols);
             } catch (RuntimeException ignored) {
             }
             postText("冻结失败: " + e.getMessage());
+        }
+    }
+
+    // 回滚冻结数量菜单的选中项
+    private void selectFreezeMenu(MenuItem[] items, int value) {
+        if (items == null || value < 0 || value >= items.length) return;
+        items[value].setChecked(true);
+    }
+
+    // 构建冻结数量单选菜单
+    private MenuItem[] addFreezeCountMenu(CharSequence title, int selected, boolean rows) {
+        SubMenu menu = addSubMenu(title);
+        int group = menu.getItem().getItemId();
+        String[] labels = rows
+                ? new String[]{"不冻结", "冻结 1 行", "冻结 2 行", "冻结 3 行"}
+                : new String[]{"不冻结", "冻结 1 列", "冻结 2 列", "冻结 3 列"};
+        MenuItem[] items = new MenuItem[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            items[i] = addMenuItem(menu, group, labels[i]);
+        }
+        menu.setGroupCheckable(group, true, true);
+        if (selected >= 0 && selected < items.length) items[selected].setChecked(true);
+        for (int i = 0; i < items.length; i++) {
+            final int value = i;
+            items[i].setOnMenuItemClickListener(item -> {
+                if (!item.isChecked()) {
+                    item.setChecked(true);
+                    if (rows) selectedFreezeRows = value; else selectedFreezeCols = value;
+                    applyFreeze();
+                }
+                return true;
+            });
+        }
+        return items;
+    }
+
+    @Override
+    protected void onCreateMenuItems() {
+        addMenuItem(debugMenuItem);
+        addMenuItem(int32MenuItem);
+        freezeRowItems = addFreezeCountMenu("冻结行数", selectedFreezeRows, true);
+        freezeColItems = addFreezeCountMenu("冻结列数", selectedFreezeCols, false);
+        addMenuItem("清空合并").setOnMenuItemClickListener(item -> {
+            clearAllMerges();
+            return true;
+        });
+        SubMenu sizeMenu = addSubMenu("随机调整尺寸");
+        addMenuItem(sizeMenu, "随机调整宽度").setOnMenuItemClickListener(item -> {
+            widthMenu.animate();
+            return true;
+        });
+        addMenuItem(sizeMenu, "随机调整高度").setOnMenuItemClickListener(item -> {
+            heightMenu.animate();
+            return true;
+        });
+        SubMenu measureMenu = addSubMenu("测量模式");
+        int measureGroup = measureMenu.getItem().getItemId();
+        MenuItem measureNone = addMenuItem(measureMenu, measureGroup, "不测量");
+        MenuItem measureWidth = addMenuItem(measureMenu, measureGroup, "测量宽度");
+        MenuItem measureHeight = addMenuItem(measureMenu, measureGroup, "测量高度");
+        measureMenu.setGroupCheckable(measureGroup, true, true);
+        int measureMode = measureModeMenu.getMode();
+        (measureMode == AndroidViewRenderer.MEASURE_MODE_HEIGHT ? measureHeight
+                : measureMode == AndroidViewRenderer.MEASURE_MODE_WIDTH ? measureWidth : measureNone).setChecked(true);
+        measureNone.setOnMenuItemClickListener(item -> {
+            if (!item.isChecked()) {
+                item.setChecked(true);
+                measureModeMenu.setMode(AndroidViewRenderer.MEASURE_MODE_NONE);
+            }
+            return true;
+        });
+        measureWidth.setOnMenuItemClickListener(item -> {
+            if (!item.isChecked()) {
+                item.setChecked(true);
+                measureModeMenu.setMode(AndroidViewRenderer.MEASURE_MODE_WIDTH);
+            }
+            return true;
+        });
+        measureHeight.setOnMenuItemClickListener(item -> {
+            if (!item.isChecked()) {
+                item.setChecked(true);
+                measureModeMenu.setMode(AndroidViewRenderer.MEASURE_MODE_HEIGHT);
+            }
+            return true;
+        });
+        SubMenu travelMenu = addSubMenu("快速旅行");
+        for (int i = 0; i < Traveller.LABELS.length; i++) {
+            final int index = i;
+            addMenuItem(travelMenu, Traveller.LABELS[i]).setOnMenuItemClickListener(item -> {
+                travellerMenuItem.travel(index);
+                return true;
+            });
         }
     }
 
@@ -387,7 +443,7 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                                     : lattView.getMergeAt(holder.getCol(), holder.getRow()));
                         }
                     });
-                    lattView.setMeasureMode(measureModeMenu.getValue());
+                    lattView.setMeasureMode(measureModeMenu.getMode());
                     lattView.seek(0, 0);
                 });
                 fl.view(canvasOverlay, v -> v.size(-1, -1));
@@ -424,7 +480,7 @@ public class FreezeGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                                     : lattLayout.getMergeAt(holder.getCol(), holder.getRow()));
                         }
                     });
-                    lattLayout.setMeasureMode(measureModeMenu.getValue());
+                    lattLayout.setMeasureMode(measureModeMenu.getMode());
                     lattLayout.seek(0, 0);
                 });
                 fl.view(layoutOverlay, v -> v.size(-1, -1));

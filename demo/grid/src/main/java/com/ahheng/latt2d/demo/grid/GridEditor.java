@@ -11,7 +11,6 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.MenuItem;
 import android.view.SubMenu;
-import android.view.SubMenu;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
@@ -25,10 +24,9 @@ import com.ahheng.hdsl.HDSL;
 import com.ahheng.hdsl.component.layout.RefLinear;
 import com.ahheng.hdsl.ref.RefLayout;
 import com.ahheng.latt2d.demo.UiPage;
-import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
-import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
+import com.ahheng.latt2d.demo.util.ToggleMenuTemplate;
 import com.ahheng.latt2d.LayoutModel;
 import com.ahheng.latt2d.render.AndroidViewRenderer;
 import com.ahheng.latt2d.render.layout.LattLayout;
@@ -119,27 +117,7 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
     private final List<List<String>> datas = new ArrayList<>();
     private int colCount = 2; // 列数
 
-    private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
-    private final BaseMenuItem addColMenuItem = new BaseMenuItem("添加新列", false, () -> {
-        int newCol = colCount;
-        for (List<String> cells : datas) {
-            while (cells.size() < colCount) {
-                cells.add("");
-            }
-            cells.add("");
-        }
-        colCount++;
-        seekToCol(newCol); // 直接跳到新列
-    });
-    private final BaseMenuItem addRowMenuItem = new BaseMenuItem("添加新行", false, () -> {
-        int newRow = datas.size();
-        List<String> row = new ArrayList<>();
-        while (row.size() < colCount) {
-            row.add("");
-        }
-        datas.add(row);
-        seekToRow(newRow); // 直接跳到新行
-    });
+    private final ToggleMenuTemplate debugMenuItem = new ToggleMenuTemplate("调试面板"); // 调试面板菜单
 
     // 状态
     private Format format = Format.CSV; // 当前格式
@@ -165,9 +143,6 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
         registerFileLaunchers();
         addSampleData();
         setTitle("表格编辑");
-        addMenuItem(debugMenuItem);
-        addMenuItem(addColMenuItem);
-        addMenuItem(addRowMenuItem);
         setContentView(Linear(root -> {
             root.vertical();
             root.add(Linear(this::buildTopBar), -1, -2);
@@ -179,8 +154,35 @@ public class GridEditor extends UiPage implements HDSL, UiMod, MResMod {
             });
         }).get());
         // 绑定调试面板菜单
-        debugMenuItem.setAction(() -> {
+        debugMenuItem.setOnChange(() -> {
             lattLayout.setDebugPanelEnabled(debugMenuItem.isChecked());
+        });
+    }
+
+    @Override
+    protected void onCreateMenuItems() {
+        addMenuItem(debugMenuItem);
+        addMenuItem("添加新列").setOnMenuItemClickListener(item -> {
+            int newCol = colCount;
+            for (List<String> cells : datas) {
+                while (cells.size() < colCount) {
+                    cells.add("");
+                }
+                cells.add("");
+            }
+            colCount++;
+            seekToCol(newCol); // 直接跳到新列
+            return true;
+        });
+        addMenuItem("添加新行").setOnMenuItemClickListener(item -> {
+            int newRow = datas.size();
+            List<String> row = new ArrayList<>();
+            while (row.size() < colCount) {
+                row.add("");
+            }
+            datas.add(row);
+            seekToRow(newRow); // 直接跳到新行
+            return true;
         });
     }
 

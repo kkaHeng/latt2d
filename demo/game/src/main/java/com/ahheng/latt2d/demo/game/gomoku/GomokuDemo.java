@@ -10,6 +10,7 @@ import android.os.Looper;
 import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.SubMenu;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -23,7 +24,6 @@ import com.ahheng.latt2d.demo.ai.AiControlPanel;
 import com.ahheng.latt2d.demo.ai.AiGame;
 import com.ahheng.latt2d.demo.ai.AiMatchController;
 import com.ahheng.latt2d.demo.ai.AiMatchMode;
-import com.ahheng.latt2d.demo.ai.AiMenu;
 import com.ahheng.latt2d.demo.ai.AiOption;
 import com.ahheng.latt2d.demo.ai.GameAi;
 import com.ahheng.latt2d.demo.game.drawable.BoardBorderDrawable;
@@ -31,12 +31,11 @@ import com.ahheng.latt2d.demo.util.android.AppFiles;
 import com.ahheng.latt2d.demo.game.gomoku.ai.GomokuAi;
 import com.ahheng.latt2d.demo.game.gomoku.ai.GomokuBoard;
 import com.ahheng.latt2d.demo.game.gomoku.ai.GomokuMove;
-import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
-import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
-import com.ahheng.latt2d.demo.menu.impl.TravellerMenuItem;
 import com.ahheng.latt2d.demo.util.android.ShotSaver;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
+import com.ahheng.latt2d.demo.util.ToggleMenuTemplate;
+import com.ahheng.latt2d.demo.util.Traveller;
 import com.ahheng.latt2d.render.AndroidViewRenderer;
 import com.ahheng.latt2d.render.canvas.LattView;
 
@@ -180,10 +179,10 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
     private boolean keepScreenOn; // 窗口当前是否已加常亮标志
 
     // 展开 Int32(现在是开始按钮的档位,不再有切换菜单)
-    private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板
+    private final ToggleMenuTemplate debugMenuItem = new ToggleMenuTemplate("调试面板"); // 调试面板
     private final ShotSaver shotSaver = new ShotSaver(this); // 截图
     // 快速旅行:只认 Int32 大盘,有限模式 getRenderer 返回 null 整体不生效
-    private final TravellerMenuItem travellerMenuItem = new TravellerMenuItem(new TravellerMenuItem.Target() {
+    private final Traveller travellerMenuItem = new Traveller(new Traveller.Target() {
         @Override
         public int getLeftBound() {
             return int32Mode ? Integer.MIN_VALUE : 1;
@@ -247,7 +246,6 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("五子棋");
-        registerMenus();
         boardPad = dp2px(1.5f); // 与边框描边同宽
         homePage = buildHomePage();
         shotSaver.register(); // 截图权限回调(挂载后注册)
@@ -255,18 +253,34 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         initAiController();
     }
 
-    // 注册菜单
-    private void registerMenus() {
-        addMenuItem(new BaseMenuItem("重新开始", false, this::restartMatch));
-        addMenuItem(new AiMenu(this::showAiPanel));
-        addMenuItem(travellerMenuItem);
-        addMenuItem(new BaseMenuItem("保存截图", false, this::saveScreenshot));
-        addMenuItem(debugMenuItem);
-        debugMenuItem.setAction(() -> {
+    @Override
+    protected void onCreateMenuItems() {
+        addMenuItem("重新开始").setOnMenuItemClickListener(item -> {
+            restartMatch();
+            return true;
+        });
+        addMenuItem("AI 玩家").setOnMenuItemClickListener(item -> {
+            showAiPanel();
+            return true;
+        });
+        SubMenu travelMenu = addSubMenu("快速旅行");
+        for (int i = 0; i < Traveller.LABELS.length; i++) {
+            final int index = i;
+            addMenuItem(travelMenu, Traveller.LABELS[i]).setOnMenuItemClickListener(item -> {
+                travellerMenuItem.travel(index);
+                return true;
+            });
+        }
+        addMenuItem("保存截图").setOnMenuItemClickListener(item -> {
+            saveScreenshot();
+            return true;
+        });
+        debugMenuItem.setOnChange(() -> {
             if (lattView != null) {
                 lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
             }
         });
+        addMenuItem(debugMenuItem);
     }
 
     // 应用档位(Int32 大盘/有限盘):模式变化即换存储;存档留在盘上,回本模式还能续

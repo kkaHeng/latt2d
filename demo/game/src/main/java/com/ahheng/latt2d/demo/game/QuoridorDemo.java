@@ -31,14 +31,12 @@ import com.ahheng.latt2d.demo.game.ai.QuoridorAi;
 import com.ahheng.latt2d.demo.game.ai.QuoridorBoard;
 import com.ahheng.latt2d.demo.game.ai.QuoridorMove;
 import com.ahheng.latt2d.demo.ai.AiMatchMode;
-import com.ahheng.latt2d.demo.ai.AiMenu;
 import com.ahheng.latt2d.demo.ai.AiOption;
 import com.ahheng.latt2d.demo.game.drawable.BoardBorderDrawable;
-import com.ahheng.latt2d.demo.menu.impl.BaseMenuItem;
-import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
 import com.ahheng.latt2d.demo.util.android.ShotSaver;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
+import com.ahheng.latt2d.demo.util.ToggleMenuTemplate;
 import com.ahheng.latt2d.render.canvas.LattView;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
@@ -187,7 +185,7 @@ public class QuoridorDemo extends UiPage implements HDSL, UiMod, MResMod {
     private AiControlPanel aiPanel; // 挂着的 AI 面板(页面销毁时关掉)
     private AiMatchMode lastAiMode; // 上次的 AI 配置(重开自动续)
     private Map<String, String> lastAiValues;
-    private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
+    private final ToggleMenuTemplate debugMenuItem = new ToggleMenuTemplate("调试面板"); // 调试面板菜单
 
     private int boardCount = BOARD_COUNT; // 本局的最大板数(由开始的档位决定)
     private boolean restartPending; // 返回主页时对局还没结束,下次开始要重开
@@ -228,7 +226,6 @@ public class QuoridorDemo extends UiPage implements HDSL, UiMod, MResMod {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("步步为营");
-        registerMenus();
         padding = dp2px(8); // 棋盘内边距
         initPlayers();
         shotSaver.register(); // 截图权限回调(挂载后注册)
@@ -565,17 +562,26 @@ public class QuoridorDemo extends UiPage implements HDSL, UiMod, MResMod {
         wallBPicture = record(canvas -> drawWallPiece(canvas, paint, COLOR_B));
     }
 
-    // 页面菜单
-    private void registerMenus() {
-        addMenuItem(new BaseMenuItem("悔棋", false, actionManager::undo));
-        addMenuItem(new BaseMenuItem("保存截图", false, this::saveScreenshot));
-        addMenuItem(new AiMenu(this::showAiPanel));
-        addMenuItem(debugMenuItem);
-        debugMenuItem.setAction(() -> {
+    @Override
+    protected void onCreateMenuItems() {
+        addMenuItem("悔棋").setOnMenuItemClickListener(item -> {
+            actionManager.undo();
+            return true;
+        });
+        addMenuItem("保存截图").setOnMenuItemClickListener(item -> {
+            saveScreenshot();
+            return true;
+        });
+        addMenuItem("AI 玩家").setOnMenuItemClickListener(item -> {
+            showAiPanel();
+            return true;
+        });
+        debugMenuItem.setOnChange(() -> {
             if (lattView != null) {
                 lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
             }
         });
+        addMenuItem(debugMenuItem);
     }
 
     // ===== AI 对决 =====

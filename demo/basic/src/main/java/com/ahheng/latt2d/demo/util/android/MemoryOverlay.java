@@ -289,7 +289,7 @@ public final class MemoryOverlay {
             x = view instanceof BallView
                 ? Math.max(0, parent.getWidth() - view.getWidth())
                 : Math.max(0, parent.getWidth() - view.getWidth() - dp(view.getContext(), 16));
-            y = dp(view.getContext(), 96);
+            y = Math.max(0, (parent.getHeight() - view.getHeight()) / 2);
             positioned = true;
         }
         if (view instanceof BallView) {

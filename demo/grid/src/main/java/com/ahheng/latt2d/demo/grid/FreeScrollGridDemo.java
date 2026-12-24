@@ -1,6 +1,7 @@
 package com.ahheng.latt2d.demo.grid;
 
 import android.os.Bundle;
+import android.view.SubMenu;
 import android.view.View;
 import android.widget.LinearLayout;
 
@@ -12,11 +13,11 @@ import com.ahheng.latt2d.demo.grid.adp.LattLayoutAdapter;
 import com.ahheng.latt2d.demo.grid.adp.LattViewAdapter;
 import com.ahheng.latt2d.demo.grid.adp.UiPageAdapter;
 import com.ahheng.latt2d.demo.grid.widget.NoSwipeViewPager;
-import com.ahheng.latt2d.demo.menu.impl.DebugMenuItem;
-import com.ahheng.latt2d.demo.menu.impl.Int32MenuItem;
-import com.ahheng.latt2d.demo.menu.impl.TravellerMenuItem;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
+import com.ahheng.latt2d.demo.util.Int32MenuTemplate;
+import com.ahheng.latt2d.demo.util.ToggleMenuTemplate;
+import com.ahheng.latt2d.demo.util.Traveller;
 import com.ahheng.latt2d.render.AndroidViewRenderer;
 import com.ahheng.latt2d.render.canvas.LattView;
 import com.ahheng.latt2d.render.layout.LattLayout;
@@ -31,11 +32,11 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private ViewPager viewPager; // 分页布局
     private BottomNavigationView navigation; // 导航栏
 
-    private final DebugMenuItem debugMenuItem = new DebugMenuItem(); // 调试面板菜单
-    private final Int32MenuItem int32MenuItem = new Int32MenuItem(-30, -50, 30, 50); // int32 扩展菜单
+    private final ToggleMenuTemplate debugMenuItem = new ToggleMenuTemplate("调试面板"); // 调试面板菜单
+    private final Int32MenuTemplate int32MenuItem = new Int32MenuTemplate(-30, -50, 30, 50); // int32 扩展菜单
 
     // 快速旅行
-    private final TravellerMenuItem travellerMenuItem = new TravellerMenuItem(new TravellerMenuItem.Target() {
+    private final Traveller travellerMenuItem = new Traveller(new Traveller.Target() {
         @Override
         public int getLeftBound() {
             return int32MenuItem.getLeftBound();
@@ -66,11 +67,6 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         super.onCreate(savedInstanceState);
         setTitle("自由滚动");
 
-        // 注册菜单
-        addMenuItem(debugMenuItem);
-        addMenuItem(int32MenuItem);
-        addMenuItem(travellerMenuItem);
-
         setContentView(Linear(pageLayout -> {
             pageLayout.size(-1, -1)
             .vertical();
@@ -97,15 +93,29 @@ public class FreeScrollGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             });
         }).get());
         // 绑定调试面板菜单
-        debugMenuItem.setAction(() -> {
+        debugMenuItem.setOnChange(() -> {
             lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
             lattLayout.setDebugPanelEnabled(debugMenuItem.isChecked());
         });
         // 绑定 int32 扩展菜单
-        int32MenuItem.setAction(() -> {
+        int32MenuItem.setOnChange(() -> {
             lattView.snap();
             lattLayout.snap();
         });
+    }
+
+    @Override
+    protected void onCreateMenuItems() {
+        addMenuItem(debugMenuItem);
+        addMenuItem(int32MenuItem);
+        SubMenu travel = addSubMenu("快速旅行");
+        for (int i = 0; i < Traveller.LABELS.length; i++) {
+            final int index = i;
+            addMenuItem(travel, Traveller.LABELS[i]).setOnMenuItemClickListener(item -> {
+                travellerMenuItem.travel(index);
+                return true;
+            });
+        }
     }
 
     @Override

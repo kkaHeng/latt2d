@@ -1,29 +1,39 @@
-package com.ahheng.latt2d.demo.menu.impl;
-
-import com.ahheng.latt2d.render.AndroidViewRenderer;
+package com.ahheng.latt2d.demo.util;
 
 import com.ahheng.latt2d.demo.util.math.RandomUtils;
+import com.ahheng.latt2d.render.AndroidViewRenderer;
 
 import java.util.concurrent.ThreadLocalRandom;
 
-// 快速旅行
-public class TravellerMenuItem extends BaseMenuItem {
+// 快速旅行动作
+public class Traveller {
+
+    // 方位菜单标题(顺序与 travel 参数一致)
+    public static final String[] LABELS = {
+        "回到原点", "去左上角", "去最上面", "去右上角", "去最右边",
+        "去右下角", "去最下面", "去左下角", "去最左边", "随机传送"
+    };
 
     private final Target target; // 目标提供者
 
-    public TravellerMenuItem(Target target) {
-        super("快速旅行", false, null);
+    public Traveller(Target target) {
         this.target = target;
-        addItem(new BaseMenuItem("回到原点", false, () -> travel(0, 0)));
-        addItem(new BaseMenuItem("去左上角", false, () -> travel(minCol(), minRow())));
-        addItem(new BaseMenuItem("去最上面", false, () -> travel(0, minRow())));
-        addItem(new BaseMenuItem("去右上角", false, () -> travel(maxCol(), minRow())));
-        addItem(new BaseMenuItem("去最右边", false, () -> travel(maxCol(), 0)));
-        addItem(new BaseMenuItem("去右下角", false, () -> travel(maxCol(), maxRow())));
-        addItem(new BaseMenuItem("去最下面", false, () -> travel(0, maxRow())));
-        addItem(new BaseMenuItem("去左下角", false, () -> travel(minCol(), maxRow())));
-        addItem(new BaseMenuItem("去最左边", false, () -> travel(minCol(), 0)));
-        addItem(new BaseMenuItem("随机传送", false, this::travelRandom));
+    }
+
+    // 按方位跳转(索引对应 LABELS)
+    public void travel(int index) {
+        switch (index) {
+            case 0: travel(0, 0); break;
+            case 1: travel(minCol(), minRow()); break;
+            case 2: travel(0, minRow()); break;
+            case 3: travel(maxCol(), minRow()); break;
+            case 4: travel(maxCol(), 0); break;
+            case 5: travel(maxCol(), maxRow()); break;
+            case 6: travel(0, maxRow()); break;
+            case 7: travel(minCol(), maxRow()); break;
+            case 8: travel(minCol(), 0); break;
+            default: travelRandom(); break;
+        }
     }
 
     // 只驱动当前显示的渲染端
@@ -69,7 +79,7 @@ public class TravellerMenuItem extends BaseMenuItem {
         return RandomUtils.nextInt(ThreadLocalRandom.current(), lo, hi);
     }
 
-    // 目标提供者:适配器边界 + 让当前显示的渲染端跳转
+    // 目标提供者：适配器边界 + 让当前显示的渲染端跳转
     public interface Target {
 
         int getLeftBound();
