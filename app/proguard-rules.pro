@@ -19,3 +19,14 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# 只保留混淆，关闭代码裁剪与优化
+-dontshrink
+-dontoptimize
+
+# errorprone 注解只在编译期引用 javax.lang.model
+-dontwarn javax.lang.model.element.Modifier
+
+# 页面通过类名反射创建，保留页面框架及全部页面类
+-keep class com.ahheng.latt2d.demo.UiPage { *; }
+-keep class * extends com.ahheng.latt2d.demo.UiPage { *; }
