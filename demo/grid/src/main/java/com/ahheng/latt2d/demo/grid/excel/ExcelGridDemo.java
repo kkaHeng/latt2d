@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.TextView;
 
 import androidx.core.view.ViewCompat;
@@ -21,9 +22,13 @@ import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.ahheng.latt2d.render.layout.LattLayout;
 import com.ahheng.latt2d.service.EventListenerManager;
 import com.ahheng.latt2d.service.LayoutScope;
+import com.ahheng.latt2d.service.UpdateService;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
+
+import java.util.HashMap;
+import java.util.Map;
 
 // Excel 表格编辑器
 public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
@@ -35,6 +40,9 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private LattLayout lattLayout; // 主渲染控件
     private ExcelSelector selector; // 选择器
     private View bottomBar; // 底部输入栏
+    private TextInputEditText inputEdit; // 单元格输入框
+    private MaterialButton confirmButton; // 确认编辑
+    private final Map<Long, String> editedValues = new HashMap<>(); // 编辑后的单元格内容
     private int leftNavWidth = 0; // 左侧导航栏宽度
 
     private int selectCol = 1; // 当前选中列
@@ -66,6 +74,24 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                     selector = s.ref();
                     selector.setRenderer(lattLayout);
                     selector.select(1, 1); // 选中单元格文本单元格
+                    selector.setCallback(new ExcelSelector.Callback() {
+                        @Override
+                        public void onStartSelect() {
+                            hideKeyboard();
+                        }
+
+                        @Override
+                        public void onSelect(int colStart, int rowStart, int colEnd, int rowEnd) {
+                            selectCol = colStart;
+                            selectRow = rowStart;
+                            syncInput();
+                        }
+
+                        @Override
+                        public void onEndSelect() {
+                            syncInput();
+                        }
+                    });
                     var em = lattLayout.getServiceManager().get(EventListenerManager.KEY);
                     if (em != null) {
                         em.subscribe(LayoutScope.LayoutEventListener.KEY, new LayoutScope.LayoutEventListener() {
@@ -95,6 +121,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                         .marginDp(12, 12, 8, 12);
                         input.weight(il, 1);
                         il.add(Text(TextInputEditText.class, iv -> {
+                            inputEdit = iv.ref();
                             iv.hint("输入内容")
                             .hintColor(color(M_COLOR_ON_SURFACE_VARIANT))
                             .textSizeDp(18)
@@ -106,12 +133,11 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                         }));
                     });
                     input.add(Button(MaterialButton.class, btn -> {
+                        confirmButton = btn.ref();
                         btn.text("确定")
                         .marginRightDp(12)
                         .marginVerticalDp(12)
-                        .onClick(v -> {
-                            
-                        });
+                        .onClick(v -> commitInput());
                     }));
                 }));
                 bottomBar = bottom.ref();
@@ -124,6 +150,91 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             bottomBar.setTranslationY(keypadHeight > 0 ? -keypadHeight : 0);
             return insets;
         });
+        syncInput();
+    }
+
+    // 同步输入栏到当前选中单元格
+    private void syncInput() {
+        if (selector == null || inputEdit == null || confirmButton == null) {
+            return;
+        }
+        var col = selector.getColStart();
+        var row = selector.getRowStart();
+        selectCol = col;
+        selectRow = row;
+        var editable = col >= 1 && row >= 1;
+        inputEdit.setEnabled(editable);
+        confirmButton.setEnabled(editable);
+        if (editable) {
+            inputEdit.setHint("输入内容");
+            inputEdit.setText(cellText(col, row));
+        } else {
+            inputEdit.setHint("选择单元格编辑");
+            inputEdit.setText("");
+            if (inputEdit.isFocused()) {
+                hideKeyboard();
+            }
+        }
+    }
+
+    // 把输入栏内容写回选中单元格
+    private void commitInput() {
+        if (inputEdit == null) {
+            return;
+        }
+        var col = selectCol;
+        var row = selectRow;
+        if (col < 1 || row < 1) {
+            return;
+        }
+        var text = inputEdit.getText() == null ? "" : inputEdit.getText().toString();
+        var key = cellKey(col, row);
+        if (text.isEmpty() && !isDefaultCell(col, row)) {
+            editedValues.remove(key);
+        } else {
+            editedValues.put(key, text);
+        }
+        var us = lattLayout.getServiceManager().get(UpdateService.KEY);
+        if (us != null) {
+            us.update(col, row);
+        }
+        hideKeyboard();
+    }
+
+    private void hideKeyboard() {
+        if (inputEdit == null) {
+            return;
+        }
+        inputEdit.clearFocus();
+        var imm = (InputMethodManager) getActivity().getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(inputEdit.getWindowToken(), 0);
+        }
+    }
+
+    private String cellText(int col, int row) {
+        var edited = editedValues.get(cellKey(col, row));
+        if (edited != null) {
+            return edited;
+        }
+        if (isDefaultCell(col, row)) {
+            return defaults[row - 1][col - 1];
+        }
+        if (row == 0 && col != 0) {
+            return excelColumnName(col);
+        }
+        if (col == 0 && row != 0) {
+            return String.valueOf(row);
+        }
+        return "";
+    }
+
+    private static boolean isDefaultCell(int col, int row) {
+        return col >= 1 && row >= 1 && col < defaults[0].length && row < defaults.length;
+    }
+
+    private static long cellKey(int col, int row) {
+        return ((long) col << 32) | (row & 0xFFFFFFFFL);
     }
 
     private class Adapter extends LattLayout.Adapter {
@@ -204,7 +315,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 }
                 case LATT_TYPE_TEXT -> {
                     var t = (TextHolder) latt;
-                    t.text.text(defaults[row - 1][col - 1]);
+                    t.text.text(cellText(col, row));
                 }
             }
         }
@@ -214,10 +325,10 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             if ((col == 0 && row != 0) || (col != 0 && row == 0)) {
                 return LATT_TYPE_NAV;
             }
-            if (col >= 1 && row >= 1 && col < defaults[0].length && row < defaults.length) {
+            if (isDefaultCell(col, row) || editedValues.containsKey(cellKey(col, row))) {
                 return LATT_TYPE_TEXT;
             }
-        	return LATT_TYPE_BLANK;
+            return LATT_TYPE_BLANK;
         }
 
     }
@@ -234,6 +345,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             var row = getRow();
             if (col != selector.getColStart() || row != selector.getRowStart()) {
                 selector.select(col, row);
+                syncInput();
             }
         }
 
