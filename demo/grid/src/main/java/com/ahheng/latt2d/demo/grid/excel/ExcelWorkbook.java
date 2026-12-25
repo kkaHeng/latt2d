@@ -24,12 +24,57 @@ public class ExcelWorkbook {
     }
 
     public ExcelSheet addSheet(String name, int defaultStyleId) {
-        var sheet = new ExcelSheet(this, name, defaultStyleId);
+        validateSheetName(name, null);
+        var sheet = new ExcelSheet(this, name.trim(), defaultStyleId);
         sheets.add(sheet);
         if (activeSheetIndex < 0) {
             activeSheetIndex = 0;
         }
         return sheet;
+    }
+
+    public void renameSheet(int index, String name) {
+        if (index < 0 || index >= sheets.size()) {
+            throw new IllegalArgumentException("工作表索引超出范围: " + index);
+        }
+        var sheet = sheets.get(index);
+        validateSheetName(name, sheet);
+        sheet.setName(name.trim());
+    }
+
+    public void removeSheet(int index) {
+        if (index < 0 || index >= sheets.size()) {
+            throw new IllegalArgumentException("工作表索引超出范围: " + index);
+        }
+        if (sheets.size() <= 1) {
+            throw new IllegalArgumentException("至少保留一个工作表");
+        }
+        sheets.remove(index);
+        if (activeSheetIndex == index) {
+            activeSheetIndex = Math.min(index, sheets.size() - 1);
+        } else if (activeSheetIndex > index) {
+            activeSheetIndex--;
+        }
+    }
+
+    private void validateSheetName(String name, ExcelSheet except) {
+        if (name == null || name.trim().isEmpty()) {
+            throw new IllegalArgumentException("工作表名称不能为空");
+        }
+        var trimmed = name.trim();
+        if (trimmed.length() > 31) {
+            throw new IllegalArgumentException("工作表名称不能超过 31 个字符");
+        }
+        for (var ch : "[]:*?/\\".toCharArray()) {
+            if (trimmed.indexOf(ch) >= 0) {
+                throw new IllegalArgumentException("工作表名称不能包含 []:*?/\\");
+            }
+        }
+        for (var sheet : sheets) {
+            if (sheet != except && sheet.getName().equalsIgnoreCase(trimmed)) {
+                throw new IllegalArgumentException("工作表名称已存在");
+            }
+        }
     }
 
     public ExcelSheet getActiveSheet() {

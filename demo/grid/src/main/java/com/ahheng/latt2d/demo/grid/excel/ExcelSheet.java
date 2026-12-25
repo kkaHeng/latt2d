@@ -16,7 +16,7 @@ public class ExcelSheet {
     public final static int MAX_COLUMNS = 16_384;
 
     private final ExcelWorkbook workbook;
-    private final String name;
+    private String name;
     private final Map<Long, ExcelCell> cells = new HashMap<>();
     private final List<ExcelMerge> merges = new ArrayList<>(); // 合并单元格
     private final Map<Integer, Float> columnWidthsDp = new HashMap<>(); // 列宽
@@ -37,6 +37,10 @@ public class ExcelSheet {
 
     public String getName() {
         return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
     }
 
     public ExcelCell getCell(int row, int col) {
