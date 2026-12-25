@@ -19,6 +19,8 @@ import android.view.ViewConfiguration;
 
 import com.ahheng.latt2d.LayoutModel;
 import com.ahheng.latt2d.render.AndroidViewRenderer;
+import com.ahheng.latt2d.render.FreezePaneDividerStyle;
+import com.ahheng.latt2d.render.LineFreezePaneDividerStyle;
 import com.ahheng.latt2d.service.DebugPanel;
 import com.ahheng.latt2d.service.EventListenerManager;
 import com.ahheng.latt2d.service.FreezePanes;
@@ -49,6 +51,7 @@ public class LattView extends View implements AndroidViewRenderer {
     private Scheduler scheduler; // 核心调度器
     private UserInputHandler userInputHandler; // 用户输入处理器
     private LattUserInputEdgeEffect edgeEffect; // 边缘触摸效果
+    private FreezePaneDividerStyle freezePaneDividerStyle; // 冻结窗格分割线样式
     private LayoutScope scope; // 布局作用域
     private LattDebugPanel debugPanel; // 调试面板(仅调试期间存在实例)
     private boolean debugEnabled; // 调试面板开关
@@ -181,6 +184,7 @@ public class LattView extends View implements AndroidViewRenderer {
         getServiceManager().register(LattUserInputEdgeEffect.KEY, (
             edgeEffect = new LattUserInputEdgeEffect(context))
         );
+        freezePaneDividerStyle = new LineFreezePaneDividerStyle(context);
         getServiceManager().get(EventListenerManager.KEY).subscribe(LayoutScope.LayoutEventListener.KEY, layoutEventListener);
         setClickable(true); // 画布端自行消费触摸
         SizeManager sm = getServiceManager().get(SizeManager.KEY);
@@ -189,6 +193,17 @@ public class LattView extends View implements AndroidViewRenderer {
             sm.setDefaultWidth((int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 80, getResources().getDisplayMetrics()));
             sm.setDefaultHeight((int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 45, getResources().getDisplayMetrics()));
         }
+    }
+
+    @Override
+    public FreezePaneDividerStyle getFreezePaneDividerStyle() {
+        return freezePaneDividerStyle;
+    }
+
+    @Override
+    public void setFreezePaneDividerStyle(FreezePaneDividerStyle style) {
+        freezePaneDividerStyle = style;
+        invalidate();
     }
 
     @Override
@@ -319,6 +334,7 @@ public class LattView extends View implements AndroidViewRenderer {
         if (hm == null) return;
         LayoutEngine le = getServiceManager().get(LayoutEngine.KEY);
         if (le == null) return;
+        int save = canvas.save();
         if (debugPanel != null) {
             debugPanel.onPreDraw();
         } else {
@@ -350,6 +366,8 @@ public class LattView extends View implements AndroidViewRenderer {
         if (edgeEffect.draw(canvas)) {
             postInvalidateOnAnimation();
         }
+        canvas.restoreToCount(save);
+        drawFreezePaneDivider(canvas);
         if (debugPanel != null) debugPanel.onPostDraw(canvas);
     }
 

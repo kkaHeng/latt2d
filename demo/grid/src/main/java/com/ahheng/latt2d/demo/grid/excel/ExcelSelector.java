@@ -66,6 +66,7 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
         paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         paint.setColor((mainColor = color(X_COLOR_PRIMARY)));
         paint.setStrokeWidth(dpToPx(1.5f));
+        paint.setStrokeCap(Paint.Cap.SQUARE);
         buttonSize = dp2px(14);
         iconColor = color(M_COLOR_ON_PRIMARY);
     }
@@ -191,9 +192,153 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
         if (renderer == null) {
             return false;
         }
-        var clipLeft = col != 0 ? renderer.getFreezeWidth() : 0;
-        var clipTop = row != 0 ? renderer.getFreezeHeight() : 0;
+        var clipLeft = col >= renderer.getFreezeCols() ? renderer.getFreezeWidth() : 0;
+        var clipTop = row >= renderer.getFreezeRows() ? renderer.getFreezeHeight() : 0;
         return rect.right > clipLeft && rect.bottom > clipTop && rect.left < getWidth() && rect.top < getHeight();
+    }
+
+    private void drawClippedRect(Canvas canvas, float left, float top, float right, float bottom,
+                                 float clipLeft, float clipTop, float clipRight, float clipBottom) {
+        var l = Math.max(left, clipLeft);
+        var t = Math.max(top, clipTop);
+        var r = Math.min(right, clipRight);
+        var b = Math.min(bottom, clipBottom);
+        if (l >= r || t >= b) {
+            return;
+        }
+        canvas.save();
+        canvas.clipRect(clipLeft, clipTop, clipRight, clipBottom);
+        canvas.drawRect(l, t, r, b, paint);
+        canvas.restore();
+    }
+
+    private void drawHeaderTint(Canvas canvas) {
+        if (colStart < 1 && rowStart < 1) {
+            return;
+        }
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(isDarkMode() ? 0x14FFFFFF : 0x14000000);
+        var freezeCols = renderer.getFreezeCols();
+        var freezeRows = renderer.getFreezeRows();
+        var freezeWidth = renderer.getFreezeWidth();
+        var freezeHeight = renderer.getFreezeHeight();
+        var width = getWidth();
+        var height = getHeight();
+
+        if (colStart >= 1) {
+            var y = renderer.getRowY(0);
+            var bottom = y + renderer.getRowHeight(0);
+            var frozenEnd = Math.min(colEnd, freezeCols - 1);
+            if (colStart <= frozenEnd) {
+                drawClippedRect(canvas,
+                    renderer.getColX(colStart), y,
+                    Math.min(renderer.getColX(frozenEnd) + renderer.getColWidth(frozenEnd), freezeWidth), bottom,
+                    0, 0, freezeWidth, freezeHeight);
+            }
+            var scrollStart = Math.max(colStart, freezeCols);
+            if (scrollStart <= colEnd) {
+                drawClippedRect(canvas,
+                    Math.max(renderer.getColX(scrollStart), freezeWidth), y,
+                    renderer.getColX(colEnd) + renderer.getColWidth(colEnd), bottom,
+                    freezeWidth, 0, width, freezeHeight);
+            }
+        }
+        if (rowStart >= 1) {
+            var x = renderer.getColX(0);
+            var right = x + renderer.getColWidth(0);
+            var frozenEnd = Math.min(rowEnd, freezeRows - 1);
+            if (rowStart <= frozenEnd) {
+                drawClippedRect(canvas,
+                    x, renderer.getRowY(rowStart),
+                    right, Math.min(renderer.getRowY(frozenEnd) + renderer.getRowHeight(frozenEnd), freezeHeight),
+                    0, 0, freezeWidth, freezeHeight);
+            }
+            var scrollStart = Math.max(rowStart, freezeRows);
+            if (scrollStart <= rowEnd) {
+                drawClippedRect(canvas,
+                    x, Math.max(renderer.getRowY(scrollStart), freezeHeight),
+                    right, renderer.getRowY(rowEnd) + renderer.getRowHeight(rowEnd),
+                    0, freezeHeight, freezeWidth, height);
+            }
+        }
+    }
+
+    private void drawSelectionHorizontal(Canvas canvas, float left, float right, float y,
+                                         boolean frozenCol, boolean frozenRow) {
+        if (left >= right) {
+            return;
+        }
+        var freezeWidth = renderer.getFreezeWidth();
+        var freezeHeight = renderer.getFreezeHeight();
+        canvas.save();
+        canvas.clipRect(
+            frozenCol ? 0 : freezeWidth,
+            frozenRow ? 0 : freezeHeight,
+            frozenCol ? freezeWidth : getWidth(),
+            frozenRow ? freezeHeight : getHeight()
+        );
+        canvas.drawLine(left, y, right, y, paint);
+        canvas.restore();
+    }
+
+    private void drawSelectionVertical(Canvas canvas, float x, float top, float bottom,
+                                       boolean frozenCol, boolean frozenRow) {
+        if (top >= bottom) {
+            return;
+        }
+        var freezeWidth = renderer.getFreezeWidth();
+        var freezeHeight = renderer.getFreezeHeight();
+        canvas.save();
+        canvas.clipRect(
+            frozenCol ? 0 : freezeWidth,
+            frozenRow ? 0 : freezeHeight,
+            frozenCol ? freezeWidth : getWidth(),
+            frozenRow ? freezeHeight : getHeight()
+        );
+        canvas.drawLine(x, top, x, bottom, paint);
+        canvas.restore();
+    }
+
+    private void drawSelectionOutline(Canvas canvas, RectF rect) {
+        var freezeCols = renderer.getFreezeCols();
+        var freezeRows = renderer.getFreezeRows();
+        var freezeWidth = renderer.getFreezeWidth();
+        var freezeHeight = renderer.getFreezeHeight();
+        var frozenX = colStart < freezeCols;
+        var scrollX = colEnd >= freezeCols;
+        var frozenY = rowStart < freezeRows;
+        var scrollY = rowEnd >= freezeRows;
+
+        var topFrozenRow = frozenY;
+        var bottomFrozenRow = !scrollY;
+        if (frozenX) {
+            var x2 = scrollX ? freezeWidth : Math.min(rect.right, freezeWidth);
+            drawSelectionHorizontal(canvas, rect.left, x2, rect.top, true, topFrozenRow);
+            drawSelectionHorizontal(canvas, rect.left, x2, rect.bottom, true, bottomFrozenRow);
+        }
+        if (scrollX) {
+            var x1 = frozenX ? freezeWidth : Math.max(rect.left, freezeWidth);
+            drawSelectionHorizontal(canvas, x1, rect.right, rect.top, false, topFrozenRow);
+            drawSelectionHorizontal(canvas, x1, rect.right, rect.bottom, false, bottomFrozenRow);
+        }
+
+        var leftFrozenCol = frozenX;
+        var rightFrozenCol = !scrollX;
+        if (frozenY) {
+            var y2 = scrollY ? freezeHeight : Math.min(rect.bottom, freezeHeight);
+            drawSelectionVertical(canvas, rect.left, rect.top, y2, leftFrozenCol, true);
+            drawSelectionVertical(canvas, rect.right, rect.top, y2, rightFrozenCol, true);
+        }
+        if (scrollY) {
+            var y1 = frozenY ? freezeHeight : Math.max(rect.top, freezeHeight);
+            drawSelectionVertical(canvas, rect.left, y1, rect.bottom, leftFrozenCol, false);
+            drawSelectionVertical(canvas, rect.right, y1, rect.bottom, rightFrozenCol, false);
+        }
+    }
+
+    private void drawSelectionHandle(Canvas canvas, float x, float y) {
+        var r = buttonSize / 2f;
+        canvas.drawRect(x - r, y - r, x + r, y + r, paint);
     }
 
     @Override
@@ -210,49 +355,24 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
             rectReady = true;
             stopAnimation();
         }
-        if (!isVisible(targetRect, colStart, rowStart)) {
-            if (animating) {
-                displayRect.set(targetRect);
-                rectReady = true;
-                stopAnimation();
-            }
+        var visible = isVisible(targetRect, colStart, rowStart);
+        if (!visible && animating) {
+            displayRect.set(targetRect);
+            rectReady = true;
+            stopAnimation();
+        }
+        // 选中行列对应的导航栏背景
+        drawHeaderTint(canvas);
+        if (!visible) {
             return;
         }
-        var clipLeft = colStart != 0 ? renderer.getFreezeWidth() : 0;
-        var clipTop = rowStart != 0 ? renderer.getFreezeHeight() : 0;
-        // 选中行列对应的导航栏背景
-        if (colStart >= 1 || rowStart >= 1) {
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(isDarkMode() ? 0x14FFFFFF : 0x14000000);
-            if (colStart >= 1) {
-                canvas.save();
-                canvas.clipRect(clipLeft, 0, getWidth(), getHeight());
-                var x = renderer.getColX(colStart);
-                var y = renderer.getRowY(0);
-                canvas.drawRect(x, y, x + renderer.getColWidth(colStart), y + renderer.getRowHeight(0), paint);
-                canvas.restore();
-            }
-            if (rowStart >= 1) {
-                canvas.save();
-                canvas.clipRect(0, clipTop, getWidth(), getHeight());
-                var x = renderer.getColX(0);
-                var y = renderer.getRowY(rowStart);
-                canvas.drawRect(x, y, x + renderer.getColWidth(0), y + renderer.getRowHeight(rowStart), paint);
-                canvas.restore();
-            }
-        }
-        canvas.save();
-        canvas.clipRect(clipLeft, clipTop, getWidth(), getHeight());
         paint.setStyle(Paint.Style.STROKE);
         paint.setColor(mainColor);
-        canvas.drawRect(displayRect, paint);
-
+        drawSelectionOutline(canvas, displayRect);
         paint.setStyle(Paint.Style.FILL);
-        canvas.restore();
         if (mode == MODE_TEXT) {
-            var r = buttonSize / 2f;
-            canvas.drawRect(displayRect.left - r, displayRect.top - r, displayRect.left + r, displayRect.top + r, paint);
-            canvas.drawRect(displayRect.right - r, displayRect.bottom - r, displayRect.right + r, displayRect.bottom + r, paint);
+            drawSelectionHandle(canvas, displayRect.left, displayRect.top);
+            drawSelectionHandle(canvas, displayRect.right, displayRect.bottom);
         } else {
             var xEnd = displayRect.right;
             var yEnd = displayRect.bottom;
@@ -418,9 +538,15 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
         if (dragMode == DRAG_COL_WIDTH) {
             var width = Math.max(dp2px(30), dragStartWidth + (int) (x - dragX));
             renderer.setUserWidth(colStart, width, LattLayout.DIMEN_GRAVITY_START);
+            if (callback != null) {
+                callback.onColumnWidthChanged(colStart, width);
+            }
         } else if (dragMode == DRAG_ROW_HEIGHT) {
             var height = Math.max(dp2px(22), dragStartHeight + (int) (y - dragY));
             renderer.setUserHeight(rowStart, height, LattLayout.DIMEN_GRAVITY_START);
+            if (callback != null) {
+                callback.onRowHeightChanged(rowStart, height);
+            }
         }
         stopAnimation();
         postInvalidate();
@@ -443,12 +569,30 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
     }
 
     public void select(int colStart, int rowStart) {
+        selectRange(colStart, rowStart, colStart, rowStart, true);
+    }
+
+    public void selectImmediate(int colStart, int rowStart) {
+        selectRange(colStart, rowStart, colStart, rowStart, false);
+    }
+
+    public void selectRange(int colStart, int rowStart, int colEnd, int rowEnd) {
+        selectRange(colStart, rowStart, colEnd, rowEnd, true);
+    }
+
+    public void selectRangeImmediate(int colStart, int rowStart, int colEnd, int rowEnd) {
+        selectRange(colStart, rowStart, colEnd, rowEnd, false);
+    }
+
+    private void selectRange(int colStart, int rowStart, int colEnd, int rowEnd, boolean animate) {
         var oldColStart = this.colStart;
         var oldRowStart = this.rowStart;
         var oldVisible = rectReady && isVisible(displayRect, oldColStart, oldRowStart)
             && computeTargetRect(targetRect) && isVisible(targetRect, oldColStart, oldRowStart);
-        this.colStart = colEnd = colStart;
-        this.rowStart = rowEnd = rowStart;
+        this.colStart = colStart;
+        this.rowStart = rowStart;
+        this.colEnd = colEnd;
+        this.rowEnd = rowEnd;
         this.mode = (colStart == 0 && rowStart != 0) || (colStart != 0 && rowStart == 0)
         ? MODE_NAV : MODE_TEXT;
         if (!computeTargetRect(targetRect)) {
@@ -457,7 +601,7 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
             postInvalidate();
             return;
         }
-        if (rectReady && oldVisible && isVisible(targetRect, colStart, rowStart)) {
+        if (animate && rectReady && oldVisible && isVisible(targetRect, colStart, rowStart)) {
             jumpFrom.set(displayRect);
             jumpAnimating = true;
             jumpStartTime = 0;
@@ -469,6 +613,25 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
             rectReady = true;
             stopAnimation();
         }
+        postInvalidate();
+    }
+
+    public void setSelection(int colStart, int rowStart, int colEnd, int rowEnd) {
+        this.colStart = colStart;
+        this.rowStart = rowStart;
+        this.colEnd = colEnd;
+        this.rowEnd = rowEnd;
+        this.mode = (colStart == 0 && rowStart != 0) || (colStart != 0 && rowStart == 0)
+        ? MODE_NAV : MODE_TEXT;
+        if (!computeTargetRect(targetRect)) {
+            rectReady = false;
+            stopAnimation();
+            postInvalidate();
+            return;
+        }
+        displayRect.set(targetRect);
+        rectReady = true;
+        stopAnimation();
         postInvalidate();
     }
 
@@ -493,6 +656,12 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
 
         // 松开按钮
         void onEndSelect();
+
+        // 列宽变化(坐标含导航栏)
+        void onColumnWidthChanged(int col, int width);
+
+        // 行高变化(坐标含导航栏)
+        void onRowHeightChanged(int row, int height);
 
     }
 

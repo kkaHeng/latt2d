@@ -1,6 +1,7 @@
 package com.ahheng.latt2d.demo.grid.excel;
 
 import java.math.BigDecimal;
+import java.text.DecimalFormat;
 
 // 单元格数据(值 + 样式 ID)
 public class ExcelCell {
@@ -93,12 +94,27 @@ public class ExcelCell {
 
     // Excel 中的显示文本(数字按常规格式去掉多余小数位)
     public String getDisplayText() {
+        return getDisplayText("General");
+    }
+
+    public String getDisplayText(String numberFormat) {
         return switch (type) {
             case BLANK -> "";
             case TEXT, FORMULA, ERROR -> text;
-            case NUMBER -> formatNumber();
+            case NUMBER -> formatNumber(numberFormat);
             case BOOLEAN -> bool ? "TRUE" : "FALSE";
         };
+    }
+
+    private String formatNumber(String pattern) {
+        if (pattern == null || pattern.isEmpty() || "General".equals(pattern) || !Double.isFinite(number)) {
+            return formatNumber();
+        }
+        try {
+            return new DecimalFormat(pattern).format(number);
+        } catch (IllegalArgumentException ignored) {
+            return formatNumber();
+        }
     }
 
     private String formatNumber() {

@@ -19,6 +19,8 @@ import android.view.ViewParent;
 
 import com.ahheng.latt2d.LayoutModel;
 import com.ahheng.latt2d.render.AndroidViewRenderer;
+import com.ahheng.latt2d.render.FreezePaneDividerStyle;
+import com.ahheng.latt2d.render.LineFreezePaneDividerStyle;
 import com.ahheng.latt2d.service.DebugPanel;
 import com.ahheng.latt2d.service.EventListenerManager;
 import com.ahheng.latt2d.service.FreezePanes;
@@ -60,6 +62,7 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
     private int renderStamp; // 排版/测量去重戳计数器
 
     private LattUserInputEdgeEffect edgeEffect; // 边缘触摸效果
+    private FreezePaneDividerStyle freezePaneDividerStyle; // 冻结窗格分割线样式
 
     private boolean firstStart = true; // 是否首次启动
     private boolean seekEnabled; // 是否有待 onLayout 执行的距离无关跳转
@@ -260,6 +263,7 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         getServiceManager().register(LattUserInputEdgeEffect.KEY, (
             edgeEffect = new LattUserInputEdgeEffect(context))
         );
+        freezePaneDividerStyle = new LineFreezePaneDividerStyle(context);
         getServiceManager().get(EventListenerManager.KEY).subscribe(LayoutScope.LayoutEventListener.KEY, layoutEventListener);
         SizeManager sm = getServiceManager().get(SizeManager.KEY);
         if (sm != null) {
@@ -267,6 +271,17 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
             sm.setDefaultWidth((int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 80, getResources().getDisplayMetrics()));
             sm.setDefaultHeight((int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 45, getResources().getDisplayMetrics()));
         }
+    }
+
+    @Override
+    public FreezePaneDividerStyle getFreezePaneDividerStyle() {
+        return freezePaneDividerStyle;
+    }
+
+    @Override
+    public void setFreezePaneDividerStyle(FreezePaneDividerStyle style) {
+        freezePaneDividerStyle = style;
+        invalidate();
     }
 
     @Override
@@ -667,6 +682,7 @@ public class LattLayout extends ViewGroup implements AndroidViewRenderer {
         if (edgeEffect.draw(canvas)) {
             postInvalidateOnAnimation();
         }
+        drawFreezePaneDivider(canvas);
         if (debugPanel != null) debugPanel.onPostDraw(canvas);
     }
 

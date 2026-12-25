@@ -7,6 +7,8 @@
 
 package com.ahheng.latt2d.render;
 
+import android.graphics.Canvas;
+
 import com.ahheng.latt2d.LayoutModel;
 import com.ahheng.latt2d.map.intmap.IntIntMap;
 import com.ahheng.latt2d.map.longmap.LongObjectMap;
@@ -280,6 +282,41 @@ public interface AndroidViewRenderer {
     default void clearFreeze() {
         FreezePanes fp = getFreezePanes();
         if (fp != null) fp.clear();
+    }
+
+    // 冻结窗格分割线样式
+
+    default FreezePaneDividerStyle getFreezePaneDividerStyle() {
+        return null;
+    }
+
+    default void setFreezePaneDividerStyle(FreezePaneDividerStyle style) {
+    }
+
+    // 在内容之后绘制冻结窗格分割线
+    default void drawFreezePaneDivider(Canvas canvas) {
+        FreezePaneDividerStyle style = getFreezePaneDividerStyle();
+        if (style == null || canvas == null) {
+            return;
+        }
+        FreezePanes fp = getFreezePanes();
+        Scheduler s = getScheduler();
+        if (fp == null || s == null) {
+            return;
+        }
+        int freezeWidth = fp.getFreezeWidth();
+        int freezeHeight = fp.getFreezeHeight();
+        if (freezeWidth <= 0 && freezeHeight <= 0) {
+            return;
+        }
+        int left = s.getWindowLeft();
+        int top = s.getWindowTop();
+        int right = left + s.getWindowWidth();
+        int bottom = top + s.getWindowHeight();
+        if (left >= right || top >= bottom) {
+            return;
+        }
+        style.draw(canvas, left, top, right, bottom, freezeWidth, freezeHeight);
     }
 
     // 数据更新

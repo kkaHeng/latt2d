@@ -9,7 +9,21 @@ public class ExcelDefaultData {
     public static ExcelWorkbook create(ExcelCellStyle defaultStyle, ExcelCellStyle headerStyle) {
         var workbook = new ExcelWorkbook();
         var defaultStyleId = workbook.addStyle(defaultStyle);
-        var headerStyleId = workbook.addStyle(headerStyle);
+        var headerStyleId = workbook.addStyle(headerStyle.withHorizontal(ExcelCellStyle.Horizontal.CENTER).withBorder(true));
+        var titleStyleId = workbook.addStyle(headerStyle.withHorizontal(ExcelCellStyle.Horizontal.CENTER)
+            .withBorder(true).withTextSizeSp(16f).withUnderline(true));
+        var idStyleId = workbook.addStyle(defaultStyle.withFontFamily("monospace"));
+        var englishStyleId = workbook.addStyle(defaultStyle.withFontFamily("serif").withItalic(true));
+        var itemStyleId = workbook.addStyle(defaultStyle.withHorizontal(ExcelCellStyle.Horizontal.CENTER));
+        var levelStyleId = workbook.addStyle(defaultStyle.withHorizontal(ExcelCellStyle.Horizontal.RIGHT)
+            .withNumberFormat("0"));
+        var weightStyleId = workbook.addStyle(defaultStyle.withHorizontal(ExcelCellStyle.Horizontal.RIGHT)
+            .withNumberFormat("0.00"));
+        var treasureStyleId = workbook.addStyle(headerStyle.withHorizontal(ExcelCellStyle.Horizontal.CENTER).withBorder(true));
+        var treasureCellStyleId = workbook.addStyle(defaultStyle.withHorizontal(ExcelCellStyle.Horizontal.CENTER).withBorder(true));
+        var conflictStyleId = workbook.addStyle(defaultStyle.withWrapText(true).withVertical(ExcelCellStyle.Vertical.TOP));
+        var noteStyleId = workbook.addStyle(defaultStyle.withWrapText(true).withVertical(ExcelCellStyle.Vertical.TOP)
+            .withFontFamily("serif"));
         var sheet = workbook.addSheet("附魔表", defaultStyleId);
         for (int row = 0; row < ROWS.length; row++) {
             for (int col = 0; col < ROWS[row].length; col++) {
@@ -18,20 +32,36 @@ public class ExcelDefaultData {
                     continue;
                 }
                 if (row == 0) {
-                    sheet.setText(row, col, value).setStyleId(headerStyleId);
-                } else if (col == COL_LEVEL || col == COL_WEIGHT) {
-                    sheet.setNumber(row, col, Double.parseDouble(value));
+                    sheet.setText(row, col, value).setStyleId(col == 0 ? titleStyleId : headerStyleId);
+                } else if (col == COL_LEVEL) {
+                    sheet.setNumber(row, col, Double.parseDouble(value)).setStyleId(levelStyleId);
+                } else if (col == COL_WEIGHT) {
+                    sheet.setNumber(row, col, Double.parseDouble(value)).setStyleId(weightStyleId);
                 } else {
-                    sheet.setText(row, col, value);
+                    var cell = sheet.setText(row, col, value);
+                    if (col == 0) {
+                        cell.setStyleId(idStyleId);
+                    } else if (col == 2) {
+                        cell.setStyleId(englishStyleId);
+                    } else if (col == 3) {
+                        cell.setStyleId(itemStyleId);
+                    } else if (col == 6) {
+                        cell.setStyleId("是".equals(value) ? treasureStyleId : treasureCellStyleId);
+                    } else if (col == 7) {
+                        cell.setStyleId(conflictStyleId);
+                    } else if (col == 8) {
+                        cell.setStyleId(noteStyleId);
+                    }
                 }
             }
         }
+        sheet.merge(0, 0, 0, 2);
         return workbook;
     }
 
     private final static String[][] ROWS = {
         // 表头
-        {"附魔ID", "中文名", "英文名", "适用物品", "最大等级", "权重", "是否宝藏", "冲突附魔", "备注"},
+        {"名称", "", "", "适用物品", "最大等级", "权重", "是否宝藏", "冲突附魔", "备注"},
 
         {"minecraft:protection", "保护", "Protection", "盔甲", "4", "10", "否", "火焰保护/爆炸保护/弹射物保护",
          "适用于头盔、胸甲、护腿、靴子\n不可用于盾牌"},
