@@ -116,6 +116,36 @@ public class ExcelSheet {
         return cell;
     }
 
+    // 清空区域内的值和格式
+    public void clearRange(int rowStart, int colStart, int rowEnd, int colEnd) {
+        validateRange(rowStart, colStart, rowEnd, colEnd);
+        for (Iterator<Map.Entry<Long, ExcelCell>> it = cells.entrySet().iterator(); it.hasNext();) {
+            var entry = it.next();
+            var row = (int) (entry.getKey() >>> 32);
+            var col = (int) (entry.getKey() & 0xFFFFFFFFL);
+            if (row >= rowStart && row <= rowEnd && col >= colStart && col <= colEnd) {
+                it.remove();
+            }
+        }
+    }
+
+    // 清空区域内的值,保留单元格样式
+    public void clearContents(int rowStart, int colStart, int rowEnd, int colEnd) {
+        validateRange(rowStart, colStart, rowEnd, colEnd);
+        for (Iterator<Map.Entry<Long, ExcelCell>> it = cells.entrySet().iterator(); it.hasNext();) {
+            var entry = it.next();
+            var row = (int) (entry.getKey() >>> 32);
+            var col = (int) (entry.getKey() & 0xFFFFFFFFL);
+            if (row >= rowStart && row <= rowEnd && col >= colStart && col <= colEnd) {
+                if (entry.getValue().getStyleId() < 0) {
+                    it.remove();
+                } else {
+                    entry.getValue().setBlank();
+                }
+            }
+        }
+    }
+
     // 清空值;非默认样式的空单元格仍保留，方便保持格式
     public void clearCellValue(int row, int col) {
         checkRange(row, col);
@@ -316,6 +346,14 @@ public class ExcelSheet {
                     && !(row == rowStart && col == colStart)) {
                 it.remove();
             }
+        }
+    }
+
+    private void validateRange(int rowStart, int colStart, int rowEnd, int colEnd) {
+        checkRange(rowStart, colStart);
+        checkRange(rowEnd, colEnd);
+        if (rowStart > rowEnd || colStart > colEnd) {
+            throw new IllegalArgumentException("区域起止坐标反了");
         }
     }
 

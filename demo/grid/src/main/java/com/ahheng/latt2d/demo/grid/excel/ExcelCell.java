@@ -136,4 +136,16 @@ public class ExcelCell {
         this.styleId = styleId;
     }
 
+    public String getText() {
+        return text;
+    }
+
+    public double getNumber() {
+        return number;
+    }
+
+    public boolean getBoolean() {
+        return bool;
+    }
+
 }
