@@ -1,9 +1,14 @@
 package com.ahheng.latt2d.demo.grid.excel;
 
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
@@ -27,22 +32,22 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
-import java.util.HashMap;
-import java.util.Map;
-
 // Excel 表格编辑器
 public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
-    private final static int LATT_TYPE_BLANK = 0; // 空格
+    private final static int LATT_TYPE_CORNER = 0; // 左上角
     private final static int LATT_TYPE_NAV = 1; // 导航栏
-    private final static int LATT_TYPE_TEXT = 2; // 标准单元格
+    private final static int STYLE_TYPE_BASE = 100; // 单元格样式持有者类型起点
 
+    private ExcelWorkbook workbook; // 工作簿
+    private ExcelSheet sheet; // 当前工作表
+    private ExcelCellStyle navStyle; // 导航栏样式
     private LattLayout lattLayout; // 主渲染控件
     private ExcelSelector selector; // 选择器
     private View bottomBar; // 底部输入栏
+    private TextView addressView; // 当前单元格名称
     private TextInputEditText inputEdit; // 单元格输入框
     private MaterialButton confirmButton; // 确认编辑
-    private final Map<Long, String> editedValues = new HashMap<>(); // 编辑后的单元格内容
     private int leftNavWidth = 0; // 左侧导航栏宽度
 
     private int selectCol = 1; // 当前选中列
@@ -55,76 +60,147 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             (getActivity().getWindow().getAttributes().softInputMode & ~WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
             | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         setTitle("Excel 表格");
+        var defaultStyle = new ExcelCellStyle(
+            color(M_COLOR_SURFACE_CONTAINER_LOWEST),
+            color(M_COLOR_ON_SURFACE),
+            14f, false, false, false,
+            ExcelCellStyle.Horizontal.LEFT,
+            ExcelCellStyle.Vertical.MIDDLE,
+            false
+        );
+        var headerStyle = new ExcelCellStyle(
+            color(M_COLOR_SECONDARY_CONTAINER),
+            color(M_COLOR_ON_SECONDARY_CONTAINER),
+            14f, true, false, false,
+            ExcelCellStyle.Horizontal.LEFT,
+            ExcelCellStyle.Vertical.MIDDLE,
+            false
+        );
+        workbook = ExcelDefaultData.create(defaultStyle, headerStyle);
+        sheet = workbook.getActiveSheet();
+        navStyle = new ExcelCellStyle(
+            color(M_COLOR_SURFACE_CONTAINER_HIGH),
+            color(M_COLOR_ON_SURFACE_VARIANT),
+            12f, true, false, false,
+            ExcelCellStyle.Horizontal.CENTER,
+            ExcelCellStyle.Vertical.MIDDLE,
+            false
+        );
         setContentView(Linear(root -> {
             root.size(-1, -1)
-            .vertical();
-            root.add(Frame(content -> {
-                content.marginTopDp(8);
-                root.weight(content, 1);
-                content.view(LattLayout.class, latt -> {
-                    latt.size(-1, -1);
-                    lattLayout = latt.ref();
-                    lattLayout.setDefaultHeight(dp2px(22));
-                    lattLayout.setAdapter(new Adapter());
-                    lattLayout.setFreezeCols(1);
-                    lattLayout.setFreezeRows(1);
-                });
-                content.view(ExcelSelector.class, s -> {
-                    s.size(-1, -1);
-                    selector = s.ref();
-                    selector.setRenderer(lattLayout);
-                    selector.select(1, 1); // 选中单元格文本单元格
-                    selector.setCallback(new ExcelSelector.Callback() {
-                        @Override
-                        public void onStartSelect() {
-                            hideKeyboard();
-                        }
-
-                        @Override
-                        public void onSelect(int colStart, int rowStart, int colEnd, int rowEnd) {
-                            selectCol = colStart;
-                            selectRow = rowStart;
-                            syncInput();
-                        }
-
-                        @Override
-                        public void onEndSelect() {
-                            syncInput();
-                        }
+            .vertical()
+            .backgroundColor(color(M_COLOR_SURFACE_CONTAINER_LOW));
+            root.add(Linear(card -> {
+                root.weight(card, 1);
+                card.vertical()
+                .marginDp(12, 8, 12, 8)
+                .background(panelBackground(color(M_COLOR_SURFACE_CONTAINER_LOWEST), 18, 1, color(M_COLOR_OUTLINE_VARIANT)));
+                card.ref().setClipToOutline(true);
+                card.ref().setElevation(dp2px(1));
+                card.add(Linear(header -> {
+                    header.size(-1, -2)
+                    .paddingDp(14, 10, 14, 10)
+                    .gravity(Gravity.CENTER_VERTICAL)
+                    .backgroundColor(color(M_COLOR_SURFACE_CONTAINER_LOW));
+                    header.add(Text(title -> {
+                        header.weight(title, 1);
+                        title.text(sheet.getName())
+                        .textSizeDp(16)
+                        .textColor(color(M_COLOR_ON_SURFACE))
+                        .typeface(Typeface.BOLD);
+                    }));
+                    header.add(Text(badge -> {
+                        badge.text("工作表 " + (workbook.getActiveSheetIndex() + 1))
+                        .textSizeDp(11)
+                        .textColor(color(M_COLOR_ON_PRIMARY_CONTAINER))
+                        .paddingDp(10, 4, 10, 4)
+                        .background(panelBackground(color(M_COLOR_PRIMARY_CONTAINER), 12, 0, 0));
+                    }));
+                }));
+                card.add(Frame(content -> {
+                    card.weight(content, 1);
+                    content.view(LattLayout.class, latt -> {
+                        latt.size(-1, -1);
+                        lattLayout = latt.ref();
+                        lattLayout.setDefaultHeight(dp2px(30));
+                        lattLayout.setAdapter(new Adapter());
+                        lattLayout.setFreezeCols(1);
+                        lattLayout.setFreezeRows(1);
                     });
-                    var em = lattLayout.getServiceManager().get(EventListenerManager.KEY);
-                    if (em != null) {
-                        em.subscribe(LayoutScope.LayoutEventListener.KEY, new LayoutScope.LayoutEventListener() {
+                    content.view(ExcelSelector.class, s -> {
+                        s.size(-1, -1);
+                        selector = s.ref();
+                        selector.setRenderer(lattLayout);
+                        selector.select(1, 1); // 选中单元格文本单元格
+                        selector.setCallback(new ExcelSelector.Callback() {
                             @Override
-                            public void onEnterScope(LayoutScope scope) {
+                            public void onStartSelect() {
+                                hideKeyboard();
                             }
+
                             @Override
-                            public void onExitScope(LayoutScope scope) {
-                                if (scope.isIdle()) {
-                                    selector.invalidate();
-                                }
+                            public void onSelect(int colStart, int rowStart, int colEnd, int rowEnd) {
+                                selectCol = colStart;
+                                selectRow = rowStart;
+                                syncInput();
+                            }
+
+                            @Override
+                            public void onEndSelect() {
+                                syncInput();
                             }
                         });
-                    }
-                });
+                        var em = lattLayout.getServiceManager().get(EventListenerManager.KEY);
+                        if (em != null) {
+                            em.subscribe(LayoutScope.LayoutEventListener.KEY, new LayoutScope.LayoutEventListener() {
+                                @Override
+                                public void onEnterScope(LayoutScope scope) {
+                                }
+                                @Override
+                                public void onExitScope(LayoutScope scope) {
+                                    if (scope.isIdle()) {
+                                        selector.invalidate();
+                                    }
+                                }
+                            });
+                        }
+                    });
+                }));
             }));
             root.add(Linear(bottom -> {
                 bottom.size(-1, -2)
-                .paddingVerticalDp(8)
-                .backgroundColor(color(M_COLOR_SURFACE_CONTAINER))
+                .marginDp(12, 0, 12, 12)
+                .paddingDp(8)
+                .background(panelBackground(color(M_COLOR_SURFACE_CONTAINER_HIGH), 20, 1, color(M_COLOR_OUTLINE_VARIANT)))
                 .vertical();
+                bottom.ref().setClipToOutline(true);
+                bottom.ref().setElevation(dp2px(1));
                 bottom.add(Linear(input -> {
                     input.size(-1, -2)
                     .gravity(Gravity.CENTER_VERTICAL);
+                    input.add(Text(address -> {
+                        addressView = address.ref();
+                        address.text("A1")
+                        .textSizeDp(13)
+                        .textColor(color(M_COLOR_ON_PRIMARY_CONTAINER))
+                        .gravity(Gravity.CENTER)
+                        .typeface(Typeface.BOLD)
+                        .singleLine(true)
+                        .ellipsize(TextUtils.TruncateAt.END)
+                        .widthDp(78)
+                        .heightDp(40)
+                        .marginStartDp(4)
+                        .background(panelBackground(color(M_COLOR_PRIMARY_CONTAINER), 12, 0, 0));
+                    }));
                     input.layout(TextInputLayout.class, -1, -2, il -> {
                         il.height(-2)
-                        .marginDp(12, 12, 8, 12);
+                        .marginDp(8, 0, 8, 0);
                         input.weight(il, 1);
                         il.add(Text(TextInputEditText.class, iv -> {
                             inputEdit = iv.ref();
                             iv.hint("输入内容")
                             .hintColor(color(M_COLOR_ON_SURFACE_VARIANT))
-                            .textSizeDp(18)
+                            .textSizeDp(17)
                             .textColor(color(M_COLOR_ON_SURFACE))
                             .background(null)
                             .paddingDp(8, 4, 8, 4)
@@ -135,8 +211,8 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                     input.add(Button(MaterialButton.class, btn -> {
                         confirmButton = btn.ref();
                         btn.text("确定")
-                        .marginRightDp(12)
-                        .marginVerticalDp(12)
+                        .marginRightDp(0)
+                        .marginVerticalDp(6)
                         .onClick(v -> commitInput());
                     }));
                 }));
@@ -155,13 +231,14 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 同步输入栏到当前选中单元格
     private void syncInput() {
-        if (selector == null || inputEdit == null || confirmButton == null) {
+        if (selector == null || inputEdit == null || confirmButton == null || addressView == null) {
             return;
         }
         var col = selector.getColStart();
         var row = selector.getRowStart();
         selectCol = col;
         selectRow = row;
+        addressView.setText(selectionAddress(col, row));
         var editable = col >= 1 && row >= 1;
         inputEdit.setEnabled(editable);
         confirmButton.setEnabled(editable);
@@ -188,11 +265,10 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             return;
         }
         var text = inputEdit.getText() == null ? "" : inputEdit.getText().toString();
-        var key = cellKey(col, row);
-        if (text.isEmpty() && !isDefaultCell(col, row)) {
-            editedValues.remove(key);
+        if (text.isEmpty()) {
+            sheet.clearCellValue(row - 1, col - 1);
         } else {
-            editedValues.put(key, text);
+            sheet.setText(row - 1, col - 1, text);
         }
         var us = lattLayout.getServiceManager().get(UpdateService.KEY);
         if (us != null) {
@@ -212,29 +288,91 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
     }
 
+    private String selectionAddress(int col, int row) {
+        if (col == 0 && row == 0) {
+            return "—";
+        }
+        if (row == 0) {
+            return excelColumnName(col) + " 列";
+        }
+        if (col == 0) {
+            return row + " 行";
+        }
+        return excelColumnName(col) + row;
+    }
+
     private String cellText(int col, int row) {
-        var edited = editedValues.get(cellKey(col, row));
-        if (edited != null) {
-            return edited;
-        }
-        if (isDefaultCell(col, row)) {
-            return defaults[row - 1][col - 1];
-        }
         if (row == 0 && col != 0) {
             return excelColumnName(col);
         }
         if (col == 0 && row != 0) {
             return String.valueOf(row);
         }
-        return "";
+        var cell = sheet.getCell(row - 1, col - 1);
+        return cell == null ? "" : cell.getDisplayText();
     }
 
-    private static boolean isDefaultCell(int col, int row) {
-        return col >= 1 && row >= 1 && col < defaults[0].length && row < defaults.length;
+    private Drawable panelBackground(int fill, float radiusDp, float strokeDp, int strokeColor) {
+        var bg = new GradientDrawable();
+        bg.setColor(fill);
+        bg.setCornerRadius(dp2px(radiusDp));
+        if (strokeDp > 0) {
+            bg.setStroke(dp2px(strokeDp), strokeColor);
+        }
+        return bg;
     }
 
-    private static long cellKey(int col, int row) {
-        return ((long) col << 32) | (row & 0xFFFFFFFFL);
+    private Drawable gridBackground(int fill, boolean ripple) {
+        var bg = new GradientDrawable();
+        bg.setColor(fill);
+        bg.setStroke((int) dpToPx(0.5f), color(M_COLOR_OUTLINE_VARIANT));
+        if (!ripple) {
+            return bg;
+        }
+        return new LayerDrawable(new Drawable[] {
+            bg, drawable(android.R.attr.selectableItemBackground)
+        });
+    }
+
+    private TextHolder textHolder(ExcelCellStyle style) {
+        return new TextHolder(Text(text -> {
+            text.size(-2, -2)
+            .textSizeDp(style.textSizeSp())
+            .textColor(style.textColor())
+            .gravity(gravity(style))
+            .paddingHorizontalDp(8)
+            .background(gridBackground(style.fillColor(), true));
+            var typeface = 0;
+            if (style.bold()) {
+                typeface |= Typeface.BOLD;
+            }
+            if (style.italic()) {
+                typeface |= Typeface.ITALIC;
+            }
+            if (typeface != 0) {
+                text.typeface(typeface);
+            }
+            if (style.underline()) {
+                text.ref().setPaintFlags(text.ref().getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
+            }
+            if (!style.wrapText()) {
+                text.singleLine(true).ellipsize(TextUtils.TruncateAt.END);
+            }
+        }));
+    }
+
+    private int gravity(ExcelCellStyle style) {
+        var h = switch (style.horizontal()) {
+            case LEFT -> Gravity.START;
+            case CENTER -> Gravity.CENTER_HORIZONTAL;
+            case RIGHT -> Gravity.END;
+        };
+        var v = switch (style.vertical()) {
+            case TOP -> Gravity.TOP;
+            case MIDDLE -> Gravity.CENTER_VERTICAL;
+            case BOTTOM -> Gravity.BOTTOM;
+        };
+        return h | v;
     }
 
     private class Adapter extends LattLayout.Adapter {
@@ -251,84 +389,56 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
         @Override
         public int getRightBound() {
-        	return 16384;
+            return ExcelSheet.MAX_COLUMNS;
         }
 
         @Override
         public int getBottomBound() {
-        	return 1048576;
+            return ExcelSheet.MAX_ROWS;
         }
 
         @Override
         public LattLayout.LattHolder onCreateLattHolder(int type) {
-            switch(type) {
-                case LATT_TYPE_NAV -> {
-                    return new TextHolder(Text(text -> {
-                        text.size(-2, -2)
-                        .textSizeDp(14)
-                        .textColor(color(M_COLOR_ON_SURFACE_VARIANT))
-                        .gravity(Gravity.CENTER)
-                        .paddingHorizontalDp(12);
-
-                        var gd = new GradientDrawable();
-                        gd.setColor(isDarkMode() ? 0x1affffff : 0x1a000000);
-                        gd.setStroke((int) dpToPx(0.5f), color(M_COLOR_OUTLINE));
-                        text.background(new LayerDrawable(new Drawable[] {
-                            gd, drawable(android.R.attr.selectableItemBackground)
-                        }));
-                    }));
-                }
-                case LATT_TYPE_TEXT -> {
-                    return new TextHolder(Text(text -> {
-                        text.size(-2, -2)
-                        .textSizeDp(16)
-                        .textColor(color(M_COLOR_ON_SURFACE));
-
-                        var gd = new GradientDrawable();
-                        gd.setStroke((int) dpToPx(0.5f), color(M_COLOR_OUTLINE));
-                        text.background(new LayerDrawable(new Drawable[] {
-                            gd, drawable(android.R.attr.selectableItemBackground)
-                        }));
-                    }));
-                }
+            if (type >= STYLE_TYPE_BASE) {
+                return textHolder(workbook.getStyle(type - STYLE_TYPE_BASE));
             }
-            return new BlankHolder();
+            if (type == LATT_TYPE_CORNER) {
+                return new CornerHolder();
+            }
+            return textHolder(navStyle);
         }
 
         @Override
         public void onBindLattHolder(LattLayout.LattHolder holder, int col, int row) {
-            var latt = (Holder) holder;
-            switch (getHolderType(col, row)) {
-                case LATT_TYPE_NAV -> {
-                    var t = (TextHolder) latt;
-                    t.text.text(
-                        row == 0
-                        ? excelColumnName(col)
-                        : String.valueOf(row)
-                    );
-                    t.text.ref().measure(-2, -2);
-                    var w = t.text.ref().getMeasuredWidth();
-                    if (w > leftNavWidth) {
-                        leftNavWidth = w;
-                        runOnUI(() -> lattLayout.setUserWidth(0, w, LattLayout.DIMEN_GRAVITY_START));
-                    }
+            var type = getHolderType(col, row);
+            if (type == LATT_TYPE_NAV) {
+                var t = (TextHolder) holder;
+                t.text.text(
+                    row == 0
+                    ? excelColumnName(col)
+                    : String.valueOf(row)
+                );
+                t.text.ref().measure(-2, -2);
+                var w = t.text.ref().getMeasuredWidth();
+                if (w > leftNavWidth) {
+                    leftNavWidth = w;
+                    runOnUI(() -> lattLayout.setUserWidth(0, w, LattLayout.DIMEN_GRAVITY_START));
                 }
-                case LATT_TYPE_TEXT -> {
-                    var t = (TextHolder) latt;
-                    t.text.text(cellText(col, row));
-                }
+            } else if (type >= STYLE_TYPE_BASE) {
+                var t = (TextHolder) holder;
+                t.text.text(cellText(col, row));
             }
         }
 
         @Override
         public int getHolderType(int col, int row) {
+            if (col == 0 && row == 0) {
+                return LATT_TYPE_CORNER;
+            }
             if ((col == 0 && row != 0) || (col != 0 && row == 0)) {
                 return LATT_TYPE_NAV;
             }
-            if (isDefaultCell(col, row) || editedValues.containsKey(cellKey(col, row))) {
-                return LATT_TYPE_TEXT;
-            }
-            return LATT_TYPE_BLANK;
+            return STYLE_TYPE_BASE + sheet.getStyleId(row - 1, col - 1);
         }
 
     }
@@ -365,23 +475,41 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     }
 
-    private class BlankHolder extends Holder {
+    private class CornerView extends View {
 
-        public BlankHolder() {
-            super(new View(myContext()));
-            contentView.setOnClickListener(v -> {
-                if (col == 0 && row == 0) {
-                    return; // 是左上角空白
-                }
-                select();
-            });
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        public CornerView() {
+            super(myContext());
+            paint.setColor(color(M_COLOR_ON_SURFACE_VARIANT));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            var size = Math.min(getWidth(), getHeight()) * 0.38f;
+            var path = new Path();
+            path.moveTo(getWidth() - size, getHeight());
+            path.lineTo(getWidth(), getHeight() - size);
+            path.lineTo(getWidth(), getHeight());
+            path.close();
+            canvas.drawPath(path, paint);
+        }
+
+    }
+
+    private class CornerHolder extends Holder {
+
+        public CornerHolder() {
+            super(new CornerView());
+            contentView.setBackground(gridBackground(navStyle.fillColor(), false));
         }
 
     }
 
     public static String excelColumnName(int columnIndex) {
-        if (columnIndex < 1 || columnIndex > 16384) {
-            throw new IllegalArgumentException("columnIndex must be in [1, 16384]");
+        if (columnIndex < 1 || columnIndex > ExcelSheet.MAX_COLUMNS) {
+            throw new IllegalArgumentException("columnIndex must be in [1, " + ExcelSheet.MAX_COLUMNS + "]");
         }
 
         var sb = new StringBuilder(8);
@@ -396,93 +524,5 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         return sb.reverse().toString();
     }
 
-    private final static String[][] defaults = {
-        // 表头
-        {"附魔ID", "中文名", "英文名", "适用物品", "最大等级", "权重", "是否宝藏", "冲突附魔", "备注"},
-
-        {"minecraft:protection", "保护", "Protection", "盔甲", "4", "10", "否", "火焰保护/爆炸保护/弹射物保护",
-         "适用于头盔、胸甲、护腿、靴子\n不可用于盾牌"},
-
-        {"minecraft:fire_protection", "火焰保护", "Fire Protection", "盔甲", "4", "5", "否", "保护/爆炸保护/弹射物保护",
-         "减少火焰伤害"},
-
-        {"minecraft:feather_falling", "摔落保护", "Feather Falling", "靴子", "4", "5", "否", "",
-         "减少摔落伤害"},
-
-        {"minecraft:blast_protection", "爆炸保护", "Blast Protection", "盔甲", "4", "2", "否", "保护/火焰保护/弹射物保护",
-         "减少爆炸伤害"},
-
-        {"minecraft:projectile_protection", "弹射物保护", "Projectile Protection", "盔甲", "4", "5", "否", "保护/火焰保护/爆炸保护",
-         "减少弹射物伤害"},
-
-        {"minecraft:respiration", "水下呼吸", "Respiration", "头盔", "3", "2", "否", "",
-         "延长水下呼吸时间"},
-
-        {"minecraft:thorns", "荆棘", "Thorns", "盔甲", "3", "1", "否", "",
-         "受击时概率反伤"},
-
-        {"minecraft:sharpness", "锋利", "Sharpness", "剑/斧", "5", "10", "否", "亡灵杀手/节肢杀手",
-         "提高近战伤害"},
-
-        {"minecraft:smite", "亡灵杀手", "Smite", "剑/斧", "5", "5", "否", "锋利/节肢杀手",
-         "对亡灵额外伤害"},
-
-        {"minecraft:bane_of_arthropods", "节肢杀手", "Bane of Arthropods", "剑/斧", "5", "5", "否", "锋利/亡灵杀手",
-         "对节肢生物额外伤害"},
-
-        {"minecraft:knockback", "击退", "Knockback", "剑", "2", "5", "否", "",
-         "增加击退距离"},
-
-        {"minecraft:looting", "抢夺", "Looting", "剑", "3", "2", "否", "",
-         "增加生物掉落"},
-
-        {"minecraft:efficiency", "效率", "Efficiency", "工具", "5", "10", "否", "",
-         "提高挖掘速度"},
-
-        {"minecraft:silk_touch", "精准采集", "Silk Touch", "工具", "1", "1", "否", "时运",
-         "掉落原方块"},
-
-        {"minecraft:fortune", "时运", "Fortune", "工具", "3", "2", "否", "精准采集",
-         "增加方块掉落"},
-
-        {"minecraft:unbreaking", "耐久", "Unbreaking", "可损坏物品", "3", "5", "否", "",
-         "概率不消耗耐久"},
-
-        {"minecraft:mending", "经验修补", "Mending", "可损坏物品", "1", "2", "是", "无限",
-         "用经验修复耐久；与“无限”冲突。这是一段用于测试自动换行和列宽自适应的较长备注（符号 < > & 仅作渲染测试）"},
-
-        {"minecraft:infinity", "无限", "Infinity", "弓", "1", "1", "否", "经验修补",
-         "弓不消耗箭矢；与“经验修补”冲突"},
-
-        {"minecraft:loyalty", "忠诚", "Loyalty", "三叉戟", "3", "5", "否", "激流",
-         "投掷后返回"},
-
-        {"minecraft:riptide", "激流", "Riptide", "三叉戟", "3", "2", "否", "忠诚/引雷",
-         "水中或雨中发射自身"},
-
-        {"minecraft:multishot", "多重射击", "Multishot", "弩", "1", "2", "否", "穿透",
-         "一次发射三支箭"},
-
-        {"minecraft:piercing", "穿透", "Piercing", "弩", "4", "10", "否", "多重射击",
-         "箭矢可穿透多个目标"},
-
-        {"minecraft:soul_speed", "灵魂疾行", "Soul Speed", "靴子", "3", "1", "是", "",
-         "在灵魂沙/灵魂土上加速"},
-
-        {"minecraft:swift_sneak", "迅捷潜行", "Swift Sneak", "护腿", "3", "1", "是", "",
-         "提高潜行速度"},
-
-        {"minecraft:frost_walker", "冰霜行者", "Frost Walker", "靴子", "2", "2", "是", "深海探索者",
-         "水面结冰；与“深海探索者”冲突"},
-
-        {"minecraft:depth_strider", "深海探索者", "Depth Strider", "靴子", "3", "2", "否", "冰霜行者",
-         "提高水中移动速度"},
-
-        {"minecraft:binding_curse", "绑定诅咒", "Binding Curse", "盔甲", "1", "1", "是", "",
-         "无法卸下"},
-
-        {"minecraft:vanishing_curse", "消失诅咒", "Vanishing Curse", "可损坏物品", "1", "1", "是", "",
-         "死亡后物品消失"}
-    };
 
 }
