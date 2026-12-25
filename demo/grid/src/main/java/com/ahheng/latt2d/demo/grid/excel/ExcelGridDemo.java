@@ -69,6 +69,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private PopupWindow editMenu; // 单元格菜单
     private BottomSheetDialog styleDialog; // 样式面板
     private BottomSheetDialog selectionDialog; // 选区操作面板
+    private BottomSheetDialog rowColumnDialog; // 行列操作面板
     private SheetClipboard clipboard; // 内部剪贴板
     private Runnable pendingEditMenu; // 等待双击判定的菜单
     private boolean editorShowing; // 输入层是否显示
@@ -271,6 +272,12 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                     chip.ref().setChipText("选区");
                     chip.onClick(v -> showSelectionPanel());
                 }));
+                tools.add(Text(Chip.class, chip -> {
+                    chip.width(-2);
+                    chip.marginStartDp(8);
+                    chip.ref().setChipText("行列");
+                    chip.onClick(v -> showRowColumnPanel());
+                }));
             }));
             }));
             layer.add(Frame(overlay -> {
@@ -451,6 +458,10 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             selectionDialog.dismiss();
             selectionDialog = null;
         }
+        if (rowColumnDialog != null) {
+            rowColumnDialog.dismiss();
+            rowColumnDialog = null;
+        }
         super.onPause();
     }
 
@@ -466,11 +477,19 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             selectionDialog.dismiss();
             selectionDialog = null;
         }
+        if (rowColumnDialog != null) {
+            rowColumnDialog.dismiss();
+            rowColumnDialog = null;
+        }
         super.onDestroy();
     }
 
     @Override
     protected boolean onBack() {
+        if (rowColumnDialog != null && rowColumnDialog.isShowing()) {
+            rowColumnDialog.dismiss();
+            return true;
+        }
         if (selectionDialog != null && selectionDialog.isShowing()) {
             selectionDialog.dismiss();
             return true;
@@ -576,8 +595,431 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
     }
 
+    private void showRowColumnPanel() {
+        if (selector == null || lattLayout == null) {
+            return;
+        }
+        var kind = selector.getSelectionKind();
+        var showRows = kind != ExcelSelector.SELECTION_COLUMN && selector.getRowStart() >= 1;
+        var showCols = kind != ExcelSelector.SELECTION_ROW && selector.getColStart() >= 1;
+        if (!showRows && !showCols) {
+            postText("请选择数据行列");
+            return;
+        }
+        cancelPendingEditMenu();
+        dismissEditMenu();
+        if (styleDialog != null) {
+            styleDialog.dismiss();
+        }
+        if (selectionDialog != null) {
+            selectionDialog.dismiss();
+        }
+        if (rowColumnDialog != null) {
+            rowColumnDialog.dismiss();
+        }
+        var dialog = new BottomSheetDialog(getActivity(),
+            com.ahheng.latt2d.demo.R.style.Theme_App_BottomSheetDialog);
+        dialog.setOnDismissListener(d -> {
+            if (rowColumnDialog == dialog) {
+                rowColumnDialog = null;
+            }
+        });
+        rowColumnDialog = dialog;
+        var titleText = showRows && showCols ? "行列操作" : showRows ? "行操作" : "列操作";
+        var content = Scroll(scroll -> {
+            scroll.size(-1, -2);
+            scroll.add(Linear(panel -> {
+                panel.size(-1, -2)
+                .paddingDp(16)
+                .vertical();
+                panel.add(Text(title -> {
+                    title.text(titleText)
+                    .textSizeDp(18)
+                    .textColor(color(M_COLOR_ON_SURFACE))
+                    .typeface(Typeface.BOLD);
+                }));
+                if (showRows) {
+                    panel.add(Linear(line -> {
+                        line.size(-1, -2)
+                        .marginTopDp(8)
+                        .gravity(Gravity.CENTER_VERTICAL)
+                        .horizontal();
+                        line.add(actionChip("上方插入行", () -> {
+                            dialog.dismiss();
+                            insertSelectedRows(true);
+                        }));
+                        line.add(actionChip("下方插入行", () -> {
+                            dialog.dismiss();
+                            insertSelectedRows(false);
+                        }));
+                    }));
+                    panel.add(Linear(line -> {
+                        line.size(-1, -2)
+                        .marginTopDp(8)
+                        .gravity(Gravity.CENTER_VERTICAL)
+                        .horizontal();
+                        line.add(actionChip("删除行", () -> {
+                            dialog.dismiss();
+                            deleteSelectedRows();
+                        }));
+                        line.add(actionChip("隐藏行", () -> {
+                            dialog.dismiss();
+                            hideSelectedRows();
+                        }));
+                    }));
+                    panel.add(Linear(line -> {
+                        line.size(-1, -2)
+                        .marginTopDp(8)
+                        .gravity(Gravity.CENTER_VERTICAL)
+                        .horizontal();
+                        line.add(actionChip("取消隐藏行", () -> {
+                            dialog.dismiss();
+                            unhideRows();
+                        }));
+                    }));
+                }
+                if (showCols) {
+                    panel.add(Linear(line -> {
+                        line.size(-1, -2)
+                        .marginTopDp(8)
+                        .gravity(Gravity.CENTER_VERTICAL)
+                        .horizontal();
+                        line.add(actionChip("左侧插入列", () -> {
+                            dialog.dismiss();
+                            insertSelectedColumns(true);
+                        }));
+                        line.add(actionChip("右侧插入列", () -> {
+                            dialog.dismiss();
+                            insertSelectedColumns(false);
+                        }));
+                    }));
+                    panel.add(Linear(line -> {
+                        line.size(-1, -2)
+                        .marginTopDp(8)
+                        .gravity(Gravity.CENTER_VERTICAL)
+                        .horizontal();
+                        line.add(actionChip("删除列", () -> {
+                            dialog.dismiss();
+                            deleteSelectedColumns();
+                        }));
+                        line.add(actionChip("隐藏列", () -> {
+                            dialog.dismiss();
+                            hideSelectedColumns();
+                        }));
+                    }));
+                    panel.add(Linear(line -> {
+                        line.size(-1, -2)
+                        .marginTopDp(8)
+                        .gravity(Gravity.CENTER_VERTICAL)
+                        .horizontal();
+                        line.add(actionChip("取消隐藏列", () -> {
+                            dialog.dismiss();
+                            unhideColumns();
+                        }));
+                    }));
+                }
+            }));
+        }).get();
+        dialog.setContentView(content);
+        dialog.show();
+    }
+
+    private int[] rowOperationRange() {
+        if (selector == null) {
+            return null;
+        }
+        var rowStart = selector.getRowStart();
+        var rowEnd = selector.getRowEnd();
+        if (rowStart < 1) {
+            postText("请选择数据行");
+            return null;
+        }
+        return new int[]{rowStart, rowEnd};
+    }
+
+    private int[] columnOperationRange() {
+        if (selector == null) {
+            return null;
+        }
+        var colStart = selector.getColStart();
+        var colEnd = selector.getColEnd();
+        if (colStart < 1) {
+            postText("请选择数据列");
+            return null;
+        }
+        return new int[]{colStart, colEnd};
+    }
+
+    private void insertSelectedRows(boolean above) {
+        var range = rowOperationRange();
+        if (range == null) {
+            return;
+        }
+        var count = range[1] - range[0] + 1;
+        var at = above ? range[0] - 1 : range[1];
+        try {
+            sheet.insertRows(at, count);
+        } catch (IllegalArgumentException e) {
+            postText(e.getMessage());
+            return;
+        }
+        reloadGrid();
+        var displayStart = above ? range[0] : range[1] + 1;
+        selectWholeRowsAfterLayout(displayStart, displayStart + count - 1);
+        postText("已插入行");
+    }
+
+    private void deleteSelectedRows() {
+        var range = rowOperationRange();
+        if (range == null) {
+            return;
+        }
+        var count = range[1] - range[0] + 1;
+        try {
+            sheet.deleteRows(range[0] - 1, count);
+        } catch (IllegalArgumentException e) {
+            postText(e.getMessage());
+            return;
+        }
+        reloadGrid();
+        selectWholeRowsAfterLayout(range[0], range[0]);
+        postText("已删除行");
+    }
+
+    private void hideSelectedRows() {
+        var range = rowOperationRange();
+        if (range == null) {
+            return;
+        }
+        var rowStart = range[0] - 1;
+        var rowEnd = range[1] - 1;
+        if (hasMergesInRows(rowStart, rowEnd)) {
+            postText("含合并单元格的行暂不支持隐藏");
+            return;
+        }
+        for (var row = rowStart; row <= rowEnd; row++) {
+            sheet.setRowHidden(row, true);
+            lattLayout.setUserHeight(row + 1, 0, LattLayout.DIMEN_GRAVITY_START);
+        }
+        var next = range[1] + 1;
+        while (next <= ExcelSheet.MAX_ROWS && sheet.isRowHidden(next - 1)) {
+            next++;
+        }
+        if (next > ExcelSheet.MAX_ROWS) {
+            next = range[0] - 1;
+            while (next >= 1 && sheet.isRowHidden(next - 1)) {
+                next--;
+            }
+        }
+        if (next >= 1) {
+            selector.selectWholeRows(next, next);
+            afterSelectionChange();
+        } else {
+            selector.invalidate();
+        }
+        postText("已隐藏行");
+    }
+
+    private void unhideRows() {
+        var hidden = new ArrayList<Integer>(sheet.getHiddenRows());
+        if (hidden.isEmpty()) {
+            postText("没有隐藏的行");
+            return;
+        }
+        for (var row : hidden) {
+            sheet.setRowHidden(row, false);
+            lattLayout.setUserHeight(row + 1, dp2px(sheet.getRowHeightDp(row)),
+                LattLayout.DIMEN_GRAVITY_START);
+        }
+        selector.invalidate();
+        postText("已取消隐藏行");
+    }
+
+    private void insertSelectedColumns(boolean left) {
+        var range = columnOperationRange();
+        if (range == null) {
+            return;
+        }
+        var count = range[1] - range[0] + 1;
+        var at = left ? range[0] - 1 : range[1];
+        try {
+            sheet.insertColumns(at, count);
+        } catch (IllegalArgumentException e) {
+            postText(e.getMessage());
+            return;
+        }
+        reloadGrid();
+        var displayStart = left ? range[0] : range[1] + 1;
+        selectWholeColumnsAfterLayout(displayStart, displayStart + count - 1);
+        postText("已插入列");
+    }
+
+    private void deleteSelectedColumns() {
+        var range = columnOperationRange();
+        if (range == null) {
+            return;
+        }
+        var count = range[1] - range[0] + 1;
+        try {
+            sheet.deleteColumns(range[0] - 1, count);
+        } catch (IllegalArgumentException e) {
+            postText(e.getMessage());
+            return;
+        }
+        reloadGrid();
+        selectWholeColumnsAfterLayout(range[0], range[0]);
+        postText("已删除列");
+    }
+
+    private void hideSelectedColumns() {
+        var range = columnOperationRange();
+        if (range == null) {
+            return;
+        }
+        var colStart = range[0] - 1;
+        var colEnd = range[1] - 1;
+        if (hasMergesInColumns(colStart, colEnd)) {
+            postText("含合并单元格的列暂不支持隐藏");
+            return;
+        }
+        for (var col = colStart; col <= colEnd; col++) {
+            sheet.setColumnHidden(col, true);
+            lattLayout.setUserWidth(col + 1, 0, LattLayout.DIMEN_GRAVITY_START);
+        }
+        var next = range[1] + 1;
+        while (next <= ExcelSheet.MAX_COLUMNS && sheet.isColumnHidden(next - 1)) {
+            next++;
+        }
+        if (next > ExcelSheet.MAX_COLUMNS) {
+            next = range[0] - 1;
+            while (next >= 1 && sheet.isColumnHidden(next - 1)) {
+                next--;
+            }
+        }
+        if (next >= 1) {
+            selector.selectWholeColumns(next, next);
+            afterSelectionChange();
+        } else {
+            selector.invalidate();
+        }
+        postText("已隐藏列");
+    }
+
+    private void unhideColumns() {
+        var hidden = new ArrayList<Integer>(sheet.getHiddenColumns());
+        if (hidden.isEmpty()) {
+            postText("没有隐藏的列");
+            return;
+        }
+        for (var col : hidden) {
+            sheet.setColumnHidden(col, false);
+            lattLayout.setUserWidth(col + 1, dp2px(sheet.getColumnWidthDp(col)),
+                LattLayout.DIMEN_GRAVITY_START);
+        }
+        selector.invalidate();
+        postText("已取消隐藏列");
+    }
+
+    private boolean hasMergesInRows(int rowStart, int rowEnd) {
+        for (var merge : sheet.getMerges()) {
+            if (merge.rowStart() <= rowEnd && merge.rowEnd() >= rowStart) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasMergesInColumns(int colStart, int colEnd) {
+        for (var merge : sheet.getMerges()) {
+            if (merge.colStart() <= colEnd && merge.colEnd() >= colStart) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void afterSelectionChange() {
+        if (selector != null) {
+            selector.invalidate();
+        }
+        syncInput();
+        lastTapTime = 0;
+        lastTapCol = -1;
+        lastTapRow = -1;
+    }
+
+    private void selectWholeRowsAfterLayout(int rowStart, int rowEnd) {
+        if (lattLayout == null || selector == null) {
+            return;
+        }
+        lattLayout.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                       int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                v.removeOnLayoutChangeListener(this);
+                selector.selectWholeRows(rowStart, rowEnd);
+                afterSelectionChange();
+            }
+        });
+    }
+
+    private void selectWholeColumnsAfterLayout(int colStart, int colEnd) {
+        if (lattLayout == null || selector == null) {
+            return;
+        }
+        lattLayout.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                       int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                v.removeOnLayoutChangeListener(this);
+                selector.selectWholeColumns(colStart, colEnd);
+                afterSelectionChange();
+            }
+        });
+    }
+
+    private void reloadGrid() {
+        if (lattLayout == null) {
+            return;
+        }
+        lattLayout.setAdapter(new Adapter());
+        lattLayout.setDefaultWidth(dp2px(sheet.getDefaultColumnWidthDp()));
+        lattLayout.setDefaultHeight(dp2px(sheet.getDefaultRowHeightDp()));
+        for (var entry : sheet.getColumnWidthsDp().entrySet()) {
+            lattLayout.setUserWidth(entry.getKey() + 1,
+                sheet.isColumnHidden(entry.getKey()) ? 0 : dp2px(entry.getValue()),
+                LattLayout.DIMEN_GRAVITY_START);
+        }
+        for (var col : sheet.getHiddenColumns()) {
+            if (!sheet.getColumnWidthsDp().containsKey(col)) {
+                lattLayout.setUserWidth(col + 1, 0, LattLayout.DIMEN_GRAVITY_START);
+            }
+        }
+        for (var entry : sheet.getRowHeightsDp().entrySet()) {
+            lattLayout.setUserHeight(entry.getKey() + 1,
+                sheet.isRowHidden(entry.getKey()) ? 0 : dp2px(entry.getValue()),
+                LattLayout.DIMEN_GRAVITY_START);
+        }
+        for (var row : sheet.getHiddenRows()) {
+            if (!sheet.getRowHeightsDp().containsKey(row)) {
+                lattLayout.setUserHeight(row + 1, 0, LattLayout.DIMEN_GRAVITY_START);
+            }
+        }
+        lattLayout.setFreezeCols(1 + sheet.getFrozenColumns());
+        lattLayout.setFreezeRows(1 + sheet.getFrozenRows());
+        for (var merge : sheet.getMerges()) {
+            lattLayout.mergeRect(merge.colStart() + 1, merge.rowStart() + 1,
+                merge.colEnd() + 1, merge.rowEnd() + 1);
+        }
+        lattLayout.updateAll();
+    }
+
     private void showSelectionPanel() {
         if (selector == null || lattLayout == null) {
+            return;
+        }
+        if (selector.getSelectionKind() != ExcelSelector.SELECTION_NORMAL) {
+            postText("整行/整列选区请使用行列操作");
             return;
         }
         if (selector.getColStart() < 1 || selector.getRowStart() < 1) {
@@ -591,6 +1033,9 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
         if (selectionDialog != null) {
             selectionDialog.dismiss();
+        }
+        if (rowColumnDialog != null) {
+            rowColumnDialog.dismiss();
         }
         var dialog = new BottomSheetDialog(getActivity(),
             com.ahheng.latt2d.demo.R.style.Theme_App_BottomSheetDialog);
@@ -687,6 +1132,10 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (selector == null || lattLayout == null) {
             return;
         }
+        if (selector.getSelectionKind() != ExcelSelector.SELECTION_NORMAL) {
+            postText("整行/整列选区请使用行列操作");
+            return;
+        }
         var col = selector.getColStart();
         var row = selector.getRowStart();
         if (col < 1 || row < 1) {
@@ -700,6 +1149,9 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
         if (selectionDialog != null) {
             selectionDialog.dismiss();
+        }
+        if (rowColumnDialog != null) {
+            rowColumnDialog.dismiss();
         }
         var current = new ExcelCellStyle[]{sheet.getStyle(row - 1, col - 1)};
         var fillColors = new int[]{
@@ -1217,6 +1669,10 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (selector == null || lattLayout == null) {
             return;
         }
+        if (selector.getSelectionKind() != ExcelSelector.SELECTION_NORMAL) {
+            postText("整行/整列选区请使用行列操作");
+            return;
+        }
         cancelPendingEditMenu();
         dismissEditMenu();
         var colStart = selector.getColStart();
@@ -1317,11 +1773,32 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     }
 
     private boolean onCellLongPress(int col, int row) {
-        if (col < 1 || row < 1) {
+        if (col == 0 && row == 0) {
             return false;
         }
         cancelPendingEditMenu();
         dismissEditMenu();
+        if (col == 0) {
+            selector.selectWholeRows(row, row);
+            syncInput();
+            lastTapTime = 0;
+            lastTapCol = -1;
+            lastTapRow = -1;
+            showRowColumnPanel();
+            return true;
+        }
+        if (row == 0) {
+            selector.selectWholeColumns(col, col);
+            syncInput();
+            lastTapTime = 0;
+            lastTapCol = -1;
+            lastTapRow = -1;
+            showRowColumnPanel();
+            return true;
+        }
+        if (col < 1 || row < 1) {
+            return false;
+        }
         var target = normalizeSelectionForMerges(col, row, col, row);
         selector.selectRangeImmediate(target[0], target[1], target[2], target[3]);
         syncInput();

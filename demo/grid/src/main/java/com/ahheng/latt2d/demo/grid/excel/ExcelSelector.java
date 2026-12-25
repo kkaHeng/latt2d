@@ -19,6 +19,9 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
 
     public final static int MODE_TEXT = 0; // 普通选择框
     public final static int MODE_NAV = 1; // 导航栏选择框
+    public final static int SELECTION_NORMAL = 0; // 普通单元格选区
+    public final static int SELECTION_ROW = 1; // 整行选区
+    public final static int SELECTION_COLUMN = 2; // 整列选区
 
     private final static long JUMP_DURATION = 160_000_000L; // 跳转动画时长
 
@@ -34,6 +37,7 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
     private final Paint paint; // 画笔
 
     private int mode; // 当前选中模式
+    private int selectionKind; // 选区类型
     private int colStart; // 当前选中起始列
     private int rowStart; // 当前选中起始行
     private int colEnd; // 当前选中结尾列
@@ -225,7 +229,7 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
         var width = getWidth();
         var height = getHeight();
 
-        if (colStart >= 1) {
+        if (colStart >= 1 && selectionKind != SELECTION_ROW) {
             var y = renderer.getRowY(0);
             var bottom = y + renderer.getRowHeight(0);
             var frozenEnd = Math.min(colEnd, freezeCols - 1);
@@ -243,7 +247,7 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
                     freezeWidth, 0, width, freezeHeight);
             }
         }
-        if (rowStart >= 1) {
+        if (rowStart >= 1 && selectionKind != SELECTION_COLUMN) {
             var x = renderer.getColX(0);
             var right = x + renderer.getColWidth(0);
             var frozenEnd = Math.min(rowEnd, freezeRows - 1);
@@ -371,8 +375,10 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
         drawSelectionOutline(canvas, displayRect);
         paint.setStyle(Paint.Style.FILL);
         if (mode == MODE_TEXT) {
-            drawSelectionHandle(canvas, displayRect.left, displayRect.top);
-            drawSelectionHandle(canvas, displayRect.right, displayRect.bottom);
+            if (selectionKind == SELECTION_NORMAL) {
+                drawSelectionHandle(canvas, displayRect.left, displayRect.top);
+                drawSelectionHandle(canvas, displayRect.right, displayRect.bottom);
+            }
         } else {
             var xEnd = displayRect.right;
             var yEnd = displayRect.bottom;
@@ -413,7 +419,7 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
         var y = event.getY();
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
-                if (mode == MODE_TEXT && startTextDrag(x, y)) {
+                if (mode == MODE_TEXT && selectionKind == SELECTION_NORMAL && startTextDrag(x, y)) {
                     return true;
                 }
                 if (mode == MODE_NAV && startNavDrag(x, y)) {
@@ -552,6 +558,10 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
         postInvalidate();
     }
 
+    public int getSelectionKind() {
+        return selectionKind;
+    }
+
     public int getColStart() {
     	return colStart;
     }
@@ -580,6 +590,18 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
         selectRange(colStart, rowStart, colEnd, rowEnd, true);
     }
 
+    public void selectWholeRows(int rowStart, int rowEnd) {
+        selectRange(1, rowStart, ExcelSheet.MAX_COLUMNS, rowEnd, false);
+        selectionKind = SELECTION_ROW;
+        postInvalidate();
+    }
+
+    public void selectWholeColumns(int colStart, int colEnd) {
+        selectRange(colStart, 1, colEnd, ExcelSheet.MAX_ROWS, false);
+        selectionKind = SELECTION_COLUMN;
+        postInvalidate();
+    }
+
     public void selectRangeImmediate(int colStart, int rowStart, int colEnd, int rowEnd) {
         selectRange(colStart, rowStart, colEnd, rowEnd, false);
     }
@@ -587,6 +609,7 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
     private void selectRange(int colStart, int rowStart, int colEnd, int rowEnd, boolean animate) {
         var oldColStart = this.colStart;
         var oldRowStart = this.rowStart;
+        selectionKind = SELECTION_NORMAL;
         var oldVisible = rectReady && isVisible(displayRect, oldColStart, oldRowStart)
             && computeTargetRect(targetRect) && isVisible(targetRect, oldColStart, oldRowStart);
         this.colStart = colStart;
@@ -617,6 +640,7 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
     }
 
     public void setSelection(int colStart, int rowStart, int colEnd, int rowEnd) {
+        selectionKind = SELECTION_NORMAL;
         this.colStart = colStart;
         this.rowStart = rowStart;
         this.colEnd = colEnd;
