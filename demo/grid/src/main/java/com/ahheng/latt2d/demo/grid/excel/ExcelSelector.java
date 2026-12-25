@@ -4,6 +4,8 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RectF;
+import android.view.Choreographer;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -13,10 +15,12 @@ import com.ahheng.latt2d.render.AndroidViewRenderer;
 import com.ahheng.latt2d.render.layout.LattLayout;
 
 // 表格单元格选择器
-public class ExcelSelector extends View implements MResMod, UiMod {
+public class ExcelSelector extends View implements MResMod, UiMod, Choreographer.FrameCallback {
 
     public final static int MODE_TEXT = 0; // 普通选择框
     public final static int MODE_NAV = 1; // 导航栏选择框
+
+    private final static long JUMP_DURATION = 160_000_000L; // 跳转动画时长
 
     private final static int DRAG_NONE = 0; // 无拖动
     private final static int DRAG_START = 1; // 拖动选区起点
@@ -48,6 +52,15 @@ public class ExcelSelector extends View implements MResMod, UiMod {
     private int dragStartWidth; // 拖动前的列宽
     private int dragStartHeight; // 拖动前的行高
 
+    private final RectF displayRect = new RectF(); // 当前显示的选区矩形
+    private final RectF targetRect = new RectF(); // 选区目标矩形
+    private final RectF jumpFrom = new RectF(); // 跳转动画起点
+    private boolean rectReady; // 选区矩形是否已经初始化
+    private boolean animating; // 是否正在播放帧动画
+    private boolean jumpAnimating; // 是否处于跳转动画
+    private long jumpStartTime; // 跳转动画起始帧时间
+    private long lastFrameTime; // 上一帧时间
+
     public ExcelSelector(Context context) {
         super(context);
         paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -58,34 +71,191 @@ public class ExcelSelector extends View implements MResMod, UiMod {
     }
 
     @Override
-    protected void onDraw(Canvas canvas) {
-        super.onDraw(canvas);
-        if (renderer == null) {
+    protected void onDetachedFromWindow() {
+        stopAnimation();
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    public void doFrame(long frameTimeNanos) {
+        if (!animating) {
             return;
         }
+        if (!computeTargetRect(targetRect)) {
+            animating = false;
+            jumpAnimating = false;
+            rectReady = false;
+            return;
+        }
+        if (!isVisible(targetRect, colStart, rowStart)) {
+            displayRect.set(targetRect);
+            rectReady = true;
+            animating = false;
+            jumpAnimating = false;
+            invalidate();
+            return;
+        }
+        if (jumpAnimating) {
+            if (jumpStartTime == 0) {
+                jumpStartTime = frameTimeNanos;
+            }
+            var t = Math.min(1f, (frameTimeNanos - jumpStartTime) / (float) JUMP_DURATION);
+            if (t >= 1f) {
+                displayRect.set(targetRect);
+                rectReady = true;
+                animating = false;
+                jumpAnimating = false;
+                invalidate();
+                return;
+            }
+            var e = 1f - (1f - t) * (1f - t);
+            displayRect.set(
+                jumpFrom.left + (targetRect.left - jumpFrom.left) * e,
+                jumpFrom.top + (targetRect.top - jumpFrom.top) * e,
+                jumpFrom.right + (targetRect.right - jumpFrom.right) * e,
+                jumpFrom.bottom + (targetRect.bottom - jumpFrom.bottom) * e
+            );
+            rectReady = true;
+            invalidate();
+            Choreographer.getInstance().postFrameCallback(this);
+            return;
+        }
+        var dt = lastFrameTime == 0 ? 1f / 60f : Math.min((frameTimeNanos - lastFrameTime) / 1_000_000_000f, 0.05f);
+        lastFrameTime = frameTimeNanos;
+        var k = 1f - (float) Math.exp(-22.0 * dt);
+        var dl = targetRect.left - displayRect.left;
+        var dtTop = targetRect.top - displayRect.top;
+        var dr = targetRect.right - displayRect.right;
+        var db = targetRect.bottom - displayRect.bottom;
+        if (Math.abs(dl) < 0.5f && Math.abs(dtTop) < 0.5f && Math.abs(dr) < 0.5f && Math.abs(db) < 0.5f) {
+            displayRect.set(targetRect);
+            rectReady = true;
+            animating = false;
+            invalidate();
+            return;
+        }
+        displayRect.left += dl * k;
+        displayRect.top += dtTop * k;
+        displayRect.right += dr * k;
+        displayRect.bottom += db * k;
+        rectReady = true;
+        invalidate();
+        Choreographer.getInstance().postFrameCallback(this);
+    }
+
+    private void ensureFrame() {
+        Choreographer.getInstance().removeFrameCallback(this);
+        Choreographer.getInstance().postFrameCallback(this);
+    }
+
+    private void stopAnimation() {
+        animating = false;
+        jumpAnimating = false;
+        Choreographer.getInstance().removeFrameCallback(this);
+    }
+
+    private void startDamping() {
+        if (!rectReady) {
+            if (!computeTargetRect(targetRect)) {
+                return;
+            }
+            displayRect.set(targetRect);
+            rectReady = true;
+        }
+        if (!animating || jumpAnimating) {
+            jumpAnimating = false;
+            lastFrameTime = 0;
+            animating = true;
+            ensureFrame();
+        }
+    }
+
+    private boolean computeTargetRect(RectF out) {
+        if (renderer == null) {
+            return false;
+        }
+        try {
+            out.set(
+                renderer.getColX(colStart),
+                renderer.getRowY(rowStart),
+                renderer.getColX(colEnd) + renderer.getColWidth(colEnd),
+                renderer.getRowY(rowEnd) + renderer.getRowHeight(rowEnd)
+            );
+            return true;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private boolean isVisible(RectF rect, int col, int row) {
+        if (renderer == null) {
+            return false;
+        }
+        var clipLeft = col != 0 ? renderer.getFreezeWidth() : 0;
+        var clipTop = row != 0 ? renderer.getFreezeHeight() : 0;
+        return rect.right > clipLeft && rect.bottom > clipTop && rect.left < getWidth() && rect.top < getHeight();
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        if (renderer == null || !computeTargetRect(targetRect)) {
+            return;
+        }
+        if (!animating) {
+            displayRect.set(targetRect);
+            rectReady = true;
+        } else if (!rectReady) {
+            displayRect.set(targetRect);
+            rectReady = true;
+            stopAnimation();
+        }
+        if (!isVisible(targetRect, colStart, rowStart)) {
+            if (animating) {
+                displayRect.set(targetRect);
+                rectReady = true;
+                stopAnimation();
+            }
+            return;
+        }
+        var clipLeft = colStart != 0 ? renderer.getFreezeWidth() : 0;
+        var clipTop = rowStart != 0 ? renderer.getFreezeHeight() : 0;
+        // 选中行列对应的导航栏背景
+        if (colStart >= 1 || rowStart >= 1) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(isDarkMode() ? 0x14FFFFFF : 0x14000000);
+            if (colStart >= 1) {
+                canvas.save();
+                canvas.clipRect(clipLeft, 0, getWidth(), getHeight());
+                var x = renderer.getColX(colStart);
+                var y = renderer.getRowY(0);
+                canvas.drawRect(x, y, x + renderer.getColWidth(colStart), y + renderer.getRowHeight(0), paint);
+                canvas.restore();
+            }
+            if (rowStart >= 1) {
+                canvas.save();
+                canvas.clipRect(0, clipTop, getWidth(), getHeight());
+                var x = renderer.getColX(0);
+                var y = renderer.getRowY(rowStart);
+                canvas.drawRect(x, y, x + renderer.getColWidth(0), y + renderer.getRowHeight(rowStart), paint);
+                canvas.restore();
+            }
+        }
         canvas.save();
-        canvas.clipRect(
-            colStart != 0 ? renderer.getFreezeWidth() : 0,
-            rowStart != 0 ? renderer.getFreezeHeight() : 0,
-            getWidth(), getHeight()
-        );
-        var xStart = renderer.getColX(colStart);
-        var yStart = renderer.getRowY(rowStart);
-        var width = renderer.getColWidth(colEnd);
-        var height = renderer.getRowHeight(rowEnd);
-        var xEnd = renderer.getColX(colEnd) + width;
-        var yEnd = renderer.getRowY(rowEnd) + height;
+        canvas.clipRect(clipLeft, clipTop, getWidth(), getHeight());
         paint.setStyle(Paint.Style.STROKE);
         paint.setColor(mainColor);
-        canvas.drawRect(xStart, yStart, xEnd, yEnd, paint);
+        canvas.drawRect(displayRect, paint);
 
         paint.setStyle(Paint.Style.FILL);
         canvas.restore();
         if (mode == MODE_TEXT) {
             var r = buttonSize / 2f;
-            canvas.drawRect(xStart - r, yStart - r, xStart + r, yStart + r, paint);
-            canvas.drawRect(xEnd - r, yEnd - r, xEnd + r, yEnd + r, paint);
+            canvas.drawRect(displayRect.left - r, displayRect.top - r, displayRect.left + r, displayRect.top + r, paint);
+            canvas.drawRect(displayRect.right - r, displayRect.bottom - r, displayRect.right + r, displayRect.bottom + r, paint);
         } else {
+            var xEnd = displayRect.right;
+            var yEnd = displayRect.bottom;
             canvas.drawRect(
                 colStart == 0 ? 0 : xEnd,
                 rowStart == 0 ? 0 : yEnd,
@@ -239,6 +409,7 @@ public class ExcelSelector extends View implements MResMod, UiMod {
         if (callback != null) {
             callback.onSelect(colStart, rowStart, colEnd, rowEnd);
         }
+        startDamping();
         postInvalidate();
     }
 
@@ -251,6 +422,7 @@ public class ExcelSelector extends View implements MResMod, UiMod {
             var height = Math.max(dp2px(22), dragStartHeight + (int) (y - dragY));
             renderer.setUserHeight(rowStart, height, LattLayout.DIMEN_GRAVITY_START);
         }
+        stopAnimation();
         postInvalidate();
     }
 
@@ -271,15 +443,39 @@ public class ExcelSelector extends View implements MResMod, UiMod {
     }
 
     public void select(int colStart, int rowStart) {
+        var oldColStart = this.colStart;
+        var oldRowStart = this.rowStart;
+        var oldVisible = rectReady && isVisible(displayRect, oldColStart, oldRowStart)
+            && computeTargetRect(targetRect) && isVisible(targetRect, oldColStart, oldRowStart);
         this.colStart = colEnd = colStart;
         this.rowStart = rowEnd = rowStart;
         this.mode = (colStart == 0 && rowStart != 0) || (colStart != 0 && rowStart == 0)
         ? MODE_NAV : MODE_TEXT;
+        if (!computeTargetRect(targetRect)) {
+            rectReady = false;
+            stopAnimation();
+            postInvalidate();
+            return;
+        }
+        if (rectReady && oldVisible && isVisible(targetRect, colStart, rowStart)) {
+            jumpFrom.set(displayRect);
+            jumpAnimating = true;
+            jumpStartTime = 0;
+            lastFrameTime = 0;
+            animating = true;
+            ensureFrame();
+        } else {
+            displayRect.set(targetRect);
+            rectReady = true;
+            stopAnimation();
+        }
         postInvalidate();
     }
 
     public void setRenderer(AndroidViewRenderer r) {
     	this.renderer = r;
+        rectReady = false;
+        stopAnimation();
         invalidate();
     }
 
