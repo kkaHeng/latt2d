@@ -4,11 +4,10 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.RadialGradient;
-import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -65,7 +64,7 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
     private ViewPager viewPager; // 分页器
     private BottomNavigationView navigation; // 底部导航
     private BlurTarget blurTarget; // 被模糊的内容(背景)
-    private BackdropView backdrop; // 漂浮光斑背景
+    private BackdropView backdrop; // 彩色方块物理背景
 
     private final List<DemoInfo> breadthDemos = Arrays.asList(
         new DemoInfo("基础渲染", "网格摆放样式化文本：自动测量换行、底色与描边", "广度", BaseGridDemo.class),
@@ -101,10 +100,13 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         var root = new FrameLayout(this);
         blurTarget = new BlurTarget(this);
         backdrop = new BackdropView(this, color(M_COLOR_SURFACE),
-            withAlpha(0xFFFF8A3D, 0x80), // 橙
-            withAlpha(0xFF3D7BFF, 0x80), // 蓝
-            withAlpha(0xFF9B5CFF, 0x73), // 紫
-            withAlpha(0xFF2FC4C9, 0x66)); // 青
+            0xFFFF8A3D, // 橙
+            0xFF3D7BFF, // 蓝
+            0xFF9B5CFF, // 紫
+            0xFF2FC4C9, // 青
+            0xFFFF5C8A, // 粉
+            0xFF4CD964, // 绿
+            0xFFFFC93D); // 黄
         blurTarget.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
         root.addView(blurTarget, new FrameLayout.LayoutParams(-1, -1));
         var column = new LinearLayout(this);
@@ -327,90 +329,209 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         return card;
     }
 
-    // 背景:四块柔边彩色光斑，缓慢随机漂浮
+    // 背景:多块彩色正方形在屏幕内碰撞、移动、旋转
     private static class BackdropView extends View {
 
-        private static final int FRAME_MS = 40; // 25fps 足够表现缓慢漂浮
+        private final static float DIAGONAL = (float) Math.sqrt(2);
 
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Random random = new Random();
         private final int base; // 底色
-        private final int[] colors; // 光斑颜色
-        private final float[] x; // 当前位置
-        private final float[] y;
-        private final float[] targetX; // 漂浮目标
-        private final float[] targetY;
+        private final Body[] bodies;
         private boolean running; // 是否在动画中
+        private long lastStep;
+
+        private static class Body {
+            float x, y; // 中心
+            float vx, vy; // 线速度
+            float angle, angularVelocity; // 旋转
+            float half, invMass, cos, sin;
+            int color;
+
+            void updateAxes() {
+                cos = (float) Math.cos(angle);
+                sin = (float) Math.sin(angle);
+            }
+        }
 
         private final Runnable frame = new Runnable() {
             @Override
             public void run() {
                 step();
                 invalidate();
-                if (running) postDelayed(this, FRAME_MS);
+                if (running) postOnAnimation(this);
             }
         };
 
         BackdropView(Context context, int base, int... colors) {
             super(context);
             this.base = base;
-            this.colors = colors;
-            x = new float[colors.length];
-            y = new float[colors.length];
-            targetX = new float[colors.length];
-            targetY = new float[colors.length];
+            bodies = new Body[colors.length];
+            for (var i = 0; i < colors.length; i++) {
+                bodies[i] = new Body();
+                bodies[i].color = colors[i];
+            }
         }
 
         @Override
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
-            for (var i = 0; i < x.length; i++) {
-                x[i] = random.nextFloat() * w;
-                y[i] = random.nextFloat() * h;
-                newTarget(i, w, h);
+            initBodies(w, h);
+            lastStep = 0;
+        }
+
+        // 初始位置互不重叠，避免开局挤在一起
+        private void initBodies(int w, int h) {
+            var unit = Math.min(w, h);
+            for (var i = 0; i < bodies.length; i++) {
+                var body = bodies[i];
+                var size = unit * (0.13f + random.nextFloat() * 0.09f);
+                body.half = size / 2f;
+                body.invMass = 1f / (size * size);
+                body.angle = random.nextFloat() * (float) (Math.PI * 2);
+                body.angularVelocity = (random.nextBoolean() ? 1f : -1f)
+                    * (0.45f + random.nextFloat() * 0.85f);
+                body.updateAxes();
+                var radius = body.half * DIAGONAL;
+                var x = radius;
+                var y = radius;
+                for (var attempt = 0; attempt < 40; attempt++) {
+                    var nextX = radius + random.nextFloat() * Math.max(1f, w - radius * 2);
+                    var nextY = radius + random.nextFloat() * Math.max(1f, h - radius * 2);
+                    if (!overlaps(nextX, nextY, radius, i)) {
+                        x = nextX;
+                        y = nextY;
+                        break;
+                    }
+                }
+                body.x = x;
+                body.y = y;
+                var speed = unit * (0.14f + random.nextFloat() * 0.10f);
+                var direction = random.nextFloat() * (float) (Math.PI * 2);
+                body.vx = (float) Math.cos(direction) * speed;
+                body.vy = (float) Math.sin(direction) * speed;
             }
         }
 
-        // 每帧朝目标缓慢移动，到达后换新目标
+        private boolean overlaps(float x, float y, float radius, int count) {
+            for (var i = 0; i < count; i++) {
+                var other = bodies[i];
+                var dx = x - other.x;
+                var dy = y - other.y;
+                var reach = radius + other.half * DIAGONAL;
+                if (dx * dx + dy * dy < reach * reach) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // 每帧推进一步:移动、旋转、碰撞
         private void step() {
             var w = getWidth();
             var h = getHeight();
-            if (w == 0 || h == 0) return;
-            var speed = Math.max(1f, Math.min(w, h) * 0.0032f);
-            for (var i = 0; i < x.length; i++) {
-                var dx = targetX[i] - x[i];
-                var dy = targetY[i] - y[i];
-                var distance = (float) Math.hypot(dx, dy);
-                if (distance <= speed) {
-                    x[i] = targetX[i];
-                    y[i] = targetY[i];
-                    newTarget(i, w, h);
-                } else {
-                    x[i] += dx / distance * speed;
-                    y[i] += dy / distance * speed;
+            if (w <= 0 || h <= 0) return;
+            var now = SystemClock.uptimeMillis();
+            var dt = lastStep == 0 ? 1f / 60f : Math.min(0.05f, (now - lastStep) / 1000f);
+            lastStep = now;
+            for (var body : bodies) {
+                body.x += body.vx * dt;
+                body.y += body.vy * dt;
+                body.angle += body.angularVelocity * dt;
+                body.updateAxes();
+            }
+            for (var pass = 0; pass < 2; pass++) {
+                for (var i = 0; i < bodies.length; i++) {
+                    for (var j = i + 1; j < bodies.length; j++) {
+                        collidePair(bodies[i], bodies[j]);
+                    }
+                }
+                for (var body : bodies) {
+                    collideWalls(body, w, h);
                 }
             }
         }
 
-        // 生成新目标(允许略微越界，让光斑从边缘进出)
-        private void newTarget(int index, int w, int h) {
-            targetX[index] = random.nextFloat() * (w * 1.2f) - w * 0.1f;
-            targetY[index] = random.nextFloat() * (h * 1.2f) - h * 0.1f;
+        // 旋转正方形与屏幕边界的碰撞
+        private void collideWalls(Body body, int w, int h) {
+            var extent = body.half * (Math.abs(body.cos) + Math.abs(body.sin));
+            if (body.x - extent < 0) {
+                body.x = extent;
+                body.vx = Math.abs(body.vx);
+            } else if (body.x + extent > w) {
+                body.x = w - extent;
+                body.vx = -Math.abs(body.vx);
+            }
+            if (body.y - extent < 0) {
+                body.y = extent;
+                body.vy = Math.abs(body.vy);
+            } else if (body.y + extent > h) {
+                body.y = h - extent;
+                body.vy = -Math.abs(body.vy);
+            }
+        }
+
+        // 分离轴判定两个旋转正方形，取最小重叠轴做弹性碰撞
+        private void collidePair(Body a, Body b) {
+            var dx = b.x - a.x;
+            var dy = b.y - a.y;
+            var axes = new float[]{
+                a.cos, a.sin, -a.sin, a.cos,
+                b.cos, b.sin, -b.sin, b.cos
+            };
+            var bestOverlap = Float.MAX_VALUE;
+            var nx = 0f;
+            var ny = 0f;
+            for (var i = 0; i < 8; i += 2) {
+                var ax = axes[i];
+                var ay = axes[i + 1];
+                var overlap = projectionRadius(a, ax, ay) + projectionRadius(b, ax, ay)
+                    - Math.abs(dx * ax + dy * ay);
+                if (overlap <= 0) return;
+                if (overlap < bestOverlap) {
+                    bestOverlap = overlap;
+                    if (dx * ax + dy * ay < 0) {
+                        nx = -ax;
+                        ny = -ay;
+                    } else {
+                        nx = ax;
+                        ny = ay;
+                    }
+                }
+            }
+            var inverseMass = a.invMass + b.invMass;
+            if (inverseMass <= 0) return;
+            var push = bestOverlap / inverseMass;
+            a.x -= nx * push * a.invMass;
+            a.y -= ny * push * a.invMass;
+            b.x += nx * push * b.invMass;
+            b.y += ny * push * b.invMass;
+            var relativeX = b.vx - a.vx;
+            var relativeY = b.vy - a.vy;
+            var alongNormal = relativeX * nx + relativeY * ny;
+            if (alongNormal > 0) return;
+            var impulse = -2f * alongNormal / inverseMass;
+            a.vx -= nx * impulse * a.invMass;
+            a.vy -= ny * impulse * a.invMass;
+            b.vx += nx * impulse * b.invMass;
+            b.vy += ny * impulse * b.invMass;
+        }
+
+        private float projectionRadius(Body body, float ax, float ay) {
+            return body.half * (Math.abs(ax * body.cos + ay * body.sin)
+                + Math.abs(-ax * body.sin + ay * body.cos));
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
             canvas.drawColor(base);
-            var unit = Math.min(getWidth(), getHeight());
-            for (var i = 0; i < x.length; i++) {
-                var radius = unit * (0.45f + 0.08f * (i % 3));
-                var color = colors[i];
-                // 中心实色、边缘渐隐，看起来像一颗被模糊过的光斑
-                paint.setShader(new RadialGradient(x[i], y[i], radius,
-                    new int[]{color, color, withAlpha(color, 0)},
-                    new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
-                canvas.drawCircle(x[i], y[i], radius, paint);
-                paint.setShader(null);
+            for (var body : bodies) {
+                paint.setColor(body.color);
+                canvas.save();
+                canvas.translate(body.x, body.y);
+                canvas.rotate((float) Math.toDegrees(body.angle));
+                canvas.drawRect(-body.half, -body.half, body.half, body.half, paint);
+                canvas.restore();
             }
         }
 
@@ -419,7 +540,8 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
             super.onAttachedToWindow();
             if (!running) {
                 running = true;
-                postDelayed(frame, FRAME_MS);
+                lastStep = 0;
+                postOnAnimation(frame);
             }
         }
 
@@ -432,6 +554,7 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         // 暂停动画(页面不可见时调用)
         void pause() {
             running = false;
+            lastStep = 0;
             removeCallbacks(frame);
         }
 
@@ -439,12 +562,8 @@ public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
         void resume() {
             if (running || !isAttachedToWindow()) return;
             running = true;
-            postDelayed(frame, FRAME_MS);
-        }
-
-        // 叠加透明度(保留 RGB)
-        private static int withAlpha(int color, int alpha) {
-            return (color & 0x00FFFFFF) | (alpha << 24);
+            lastStep = 0;
+            postOnAnimation(frame);
         }
 
     }
