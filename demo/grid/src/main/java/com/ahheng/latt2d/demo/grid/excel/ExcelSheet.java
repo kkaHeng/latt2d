@@ -374,6 +374,14 @@ public class ExcelSheet {
         }
     }
 
+    public void visitCells(CellVisitor visitor) {
+        for (var entry : cells.entrySet()) {
+            var row = (int) (entry.getKey() >>> 32);
+            var col = (int) (entry.getKey() & 0xFFFFFFFFL);
+            visitor.visit(row, col, entry.getValue());
+        }
+    }
+
     public ExcelCell setText(int row, int col, String text) {
         var cell = getOrCreateCell(row, col);
         cell.setText(text);

@@ -1,16 +1,14 @@
 package com.ahheng.latt2d.demo.grid.excel;
 
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.Rect;
 import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.content.res.ColorStateList;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.TextUtils;
@@ -23,9 +21,10 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
-import android.widget.PopupWindow;
 import android.widget.TextView;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.viewpager.widget.PagerAdapter;
@@ -48,10 +47,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Consumer;
 
 // Excel 表格编辑器
 public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
@@ -60,28 +57,29 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private final static int LATT_TYPE_NAV = 1; // 导航栏
     private final static int STYLE_TYPE_BASE = 100; // 单元格样式持有者类型起点
     private final static long DOUBLE_TAP_TIMEOUT = 200; // 双击判定时长(毫秒)
-    private final static int HISTORY_LIMIT = 50; // 历史快照上限
-    private final static float[] STYLE_TEXT_SIZES = {12f, 14f, 18f, 24f}; // 可选字号
-    private final static String[] STYLE_FONT_FAMILIES = {"sans-serif", "serif", "monospace"}; // 可选字体
-    private final static String[] STYLE_FONT_LABELS = {"无衬线", "衬线", "等宽"};
-    private final static String[] STYLE_NUMBER_FORMATS = {"General", "0", "0.00", "0%"}; // 可选数字格式
-    private final static String[] STYLE_NUMBER_LABELS = {"常规", "整数", "两位小数", "百分比"};
 
     private ExcelWorkbook workbook; // 工作簿
-    private ExcelSheet sheet; // 当前工作表
+    ExcelSheet sheet; // 当前工作表
+    private ExcelCellStyle defaultStyle; // 默认单元格样式
+    private ExcelCellStyle headerStyle; // 表头样式
     private ExcelCellStyle navStyle; // 导航栏样式
-    private LattLayout lattLayout; // 主渲染控件
-    private ExcelSelector selector; // 选择器
+    LattLayout lattLayout; // 主渲染控件
+    ExcelSelector selector; // 选择器
     private TextHolder measureHolder; // 长期持有的唯一测量 Holder
     private View editorLayer; // 输入层
     private View bottomBar; // 底部输入栏
     private TextInputLayout inputLayout; // 输入框外框
     private TextInputEditText inputEdit; // 单元格输入框
-    private TextView confirmButton; // 确认编辑
-    private PopupWindow editMenu; // 单元格菜单
-    private BottomSheetDialog styleDialog; // 样式面板
-    private BottomSheetDialog selectionDialog; // 选区操作面板
-    private BottomSheetDialog rowColumnDialog; // 行列操作面板
+    private Chip confirmButton; // 确认编辑
+    private Chip editButton; // 底部编辑
+    private Chip mergeButton; // 底部合并/取消合并
+    private Chip styleButton; // 底部样式
+    private Chip selectionButton; // 底部选区
+    private Chip rowColumnButton; // 底部行列
+    BottomSheetDialog styleDialog; // 样式面板
+    BottomSheetDialog selectionDialog; // 选区操作面板
+    BottomSheetDialog rowColumnDialog; // 行列操作面板
+    private ExcelGridPanels panels; // 底部操作面板
     private PopupMenu sheetMenu; // 工作表标签菜单
     private NoSwipeViewPager sheetPager; // 工作表分页
     private SheetPagerAdapter sheetPagerAdapter; // 工作表分页适配器
@@ -89,34 +87,21 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private SheetPage activePage; // 当前工作表页面
     private LinearLayout sheetTabs; // 工作表标签
     private HorizontalScrollView sheetTabsScroll; // 工作表标签滚动
-    private SheetClipboard clipboard; // 内部剪贴板
-    private final ArrayDeque<ExcelWorkbook> undoHistory = new ArrayDeque<>(); // 撤销历史
-    private final ArrayDeque<ExcelWorkbook> redoHistory = new ArrayDeque<>(); // 重做历史
+    private final ExcelGridClipboard clipboard = new ExcelGridClipboard(); // 内部剪贴板
+    private final ExcelGridHistory history = new ExcelGridHistory(); // 撤销/重做历史
     private MenuItem undoMenuItem; // 撤销菜单项
     private MenuItem redoMenuItem; // 重做菜单项
+    private ActivityResultLauncher<String[]> openXlsxLauncher; // 打开 xlsx
+    private ActivityResultLauncher<String> createXlsxLauncher; // 保存 xlsx
     private boolean resizeHistoryPending; // 尺寸拖动是否已准备历史
-    private Runnable pendingEditMenu; // 等待双击判定的菜单
     private boolean editorShowing; // 输入层是否显示
     private boolean batchEditing; // 是否批量编辑选区
     private boolean imeVisible; // 输入法是否已展开
     private long lastTapTime; // 上次点击时间
     private int lastTapCol = -1; // 上次点击列
     private int lastTapRow = -1; // 上次点击行
-    private int leftNavWidth = 0; // 左侧导航栏宽度
-
     private int selectCol = 1; // 当前选中列
     private int selectRow = 1; // 当前选中行
-
-    private record ClipboardCell(int row, int col, ExcelCell.Type type, String text,
-                                 double number, boolean bool, int styleId) {
-    }
-
-    private record ClipboardMerge(int rowStart, int colStart, int rowEnd, int colEnd) {
-    }
-
-    private record SheetClipboard(int rows, int cols, List<ClipboardCell> cells,
-                                  List<ClipboardMerge> merges) {
-    }
 
     private class SheetPage {
         ExcelSheet sheet;
@@ -124,6 +109,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         LattLayout lattLayout;
         ExcelSelector selector;
         LayoutScope.LayoutEventListener layoutListener;
+        int leftNavWidth; // 左侧导航栏宽度
     }
 
     private class SheetPagerAdapter extends PagerAdapter {
@@ -165,7 +151,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 latt.size(-1, -1);
                 var layout = latt.ref();
                 page.lattLayout = layout;
-                configureSheetLayout(layout, target);
+                configureSheetLayout(page, layout, target);
             });
             frame.view(ExcelSelector.class, s -> {
                 s.size(-1, -1);
@@ -182,8 +168,6 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                             return;
                         }
                         hideKeyboard();
-                        cancelPendingEditMenu();
-                        dismissEditMenu();
                     }
 
                     @Override
@@ -198,8 +182,6 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                             colStart = normalized[0];
                             rowStart = normalized[1];
                         }
-                        cancelPendingEditMenu();
-                        dismissEditMenu();
                         selectCol = colStart;
                         selectRow = rowStart;
                         syncInput();
@@ -259,7 +241,6 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                         public void onExitScope(LayoutScope scope) {
                             if (scope.isIdle()) {
                                 if (page == activePage) {
-                                    cancelPendingEditMenu();
                                 }
                                 sel.invalidate();
                             }
@@ -276,11 +257,13 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        panels = new ExcelGridPanels(getActivity(), this);
+        registerXlsxLaunchers();
         getActivity().getWindow().setSoftInputMode(
             (getActivity().getWindow().getAttributes().softInputMode & ~WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
             | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         setTitle("Excel 表格");
-        var defaultStyle = new ExcelCellStyle(
+        defaultStyle = new ExcelCellStyle(
             color(M_COLOR_SURFACE_CONTAINER_LOWEST),
             color(M_COLOR_ON_SURFACE),
             14f, false, false, false,
@@ -288,7 +271,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             ExcelCellStyle.Vertical.MIDDLE,
             false
         );
-        var headerStyle = new ExcelCellStyle(
+        headerStyle = new ExcelCellStyle(
             color(M_COLOR_SECONDARY_CONTAINER),
             color(M_COLOR_ON_SECONDARY_CONTAINER),
             14f, true, false, false,
@@ -306,7 +289,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             ExcelCellStyle.Horizontal.CENTER,
             ExcelCellStyle.Vertical.MIDDLE,
             false
-        );
+        ).withBorder(true);
         setContentView(Frame(layer -> {
             layer.size(-1, -1);
             layer.add(Linear(root -> {
@@ -352,25 +335,48 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 .horizontal();
                 tools.add(Text(Chip.class, chip -> {
                     chip.width(-2);
-                    chip.ref().setChipText("合并");
-                    chip.onClick(v -> mergeSelection());
+                    editButton = chip.ref();
+                    editButton.setChipText("编辑");
+                    chip.onClick(v -> {
+                        if (selectionIsSingleCell()) {
+                            showEditor();
+                        } else {
+                            showEditor(true);
+                        }
+                    });
                 }));
                 tools.add(Text(Chip.class, chip -> {
                     chip.width(-2);
                     chip.marginStartDp(8);
-                    chip.ref().setChipText("样式");
+                    mergeButton = chip.ref();
+                    mergeButton.setChipText("合并");
+                    chip.onClick(v -> {
+                        if (isSelectionExactMerge()) {
+                            unmergeSelection();
+                        } else {
+                            mergeSelection();
+                        }
+                    });
+                }));
+                tools.add(Text(Chip.class, chip -> {
+                    chip.width(-2);
+                    chip.marginStartDp(8);
+                    styleButton = chip.ref();
+                    styleButton.setChipText("样式");
                     chip.onClick(v -> showStylePanel());
                 }));
                 tools.add(Text(Chip.class, chip -> {
                     chip.width(-2);
                     chip.marginStartDp(8);
-                    chip.ref().setChipText("选区");
+                    selectionButton = chip.ref();
+                    selectionButton.setChipText("选区");
                     chip.onClick(v -> showSelectionPanel());
                 }));
                 tools.add(Text(Chip.class, chip -> {
                     chip.width(-2);
                     chip.marginStartDp(8);
-                    chip.ref().setChipText("行列");
+                    rowColumnButton = chip.ref();
+                    rowColumnButton.setChipText("行列");
                     chip.onClick(v -> showRowColumnPanel());
                 }));
             }));
@@ -409,22 +415,27 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                             .minHeightDp(40);
                         }));
                     });
-                    input.add(Text(btn -> {
+                    input.add(Text(Chip.class, btn -> {
                         confirmButton = btn.ref();
                         btn.heightDp(40)
-                        .text("确定")
-                        .textSizeDp(15)
-                        .textColor(color(M_COLOR_ON_PRIMARY))
-                        .typeface(Typeface.BOLD)
-                        .gravity(Gravity.CENTER)
-                        .paddingHorizontalDp(12)
-                        .background(buttonBackground())
                         .marginRightDp(0)
                         .marginVerticalDp(6)
                         .onClick(v -> {
                             commitInput();
                             hideEditor(true);
                         });
+                        var chip = btn.ref();
+                        chip.setChipText("确定");
+                        chip.setTextSize(15);
+                        chip.setTextColor(color(M_COLOR_ON_PRIMARY));
+                        chip.setTypeface(Typeface.DEFAULT_BOLD);
+                        chip.setGravity(Gravity.CENTER);
+                        chip.setChipBackgroundColor(ColorStateList.valueOf(color(X_COLOR_PRIMARY)));
+                        chip.setChipStrokeWidth(0f);
+                        chip.setChipIconVisible(false);
+                        chip.setCloseIconVisible(false);
+                        chip.setCheckable(false);
+                        chip.setEnsureMinTouchTargetSize(false);
                     }));
                 }));
                 bottomBar = bottom.ref();
@@ -483,11 +494,17 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     }
 
     private void closeOverlaysForSheetSwitch() {
-        cancelPendingEditMenu();
-        dismissEditMenu();
         if (editorShowing) {
             hideEditor(true);
         }
+        dismissPanels();
+        if (sheetMenu != null) {
+            sheetMenu.dismiss();
+            sheetMenu = null;
+        }
+    }
+
+    void dismissPanels() {
         if (styleDialog != null) {
             styleDialog.dismiss();
             styleDialog = null;
@@ -499,10 +516,6 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (rowColumnDialog != null) {
             rowColumnDialog.dismiss();
             rowColumnDialog = null;
-        }
-        if (sheetMenu != null) {
-            sheetMenu.dismiss();
-            sheetMenu = null;
         }
     }
 
@@ -698,6 +711,8 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     private void promptSheetName(String title, String initial, SheetNameAction action) {
         var input = new TextInputEditText(getActivity());
+        input.setBackground(null);
+        input.setPadding(dp2px(12), dp2px(8), dp2px(12), dp2px(8));
         input.setSingleLine(true);
         input.setText(initial);
         if (input.getText() != null) {
@@ -746,53 +761,123 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             redo();
             return true;
         });
+        addMenuItem("打开 xlsx").setOnMenuItemClickListener(item -> {
+            openXlsxLauncher.launch(new String[]{ExcelXlsx.MIME});
+            return true;
+        });
+        addMenuItem("保存 xlsx").setOnMenuItemClickListener(item -> {
+            createXlsxLauncher.launch("Excel表格.xlsx");
+            return true;
+        });
         updateHistoryMenu();
     }
 
+    private void registerXlsxLaunchers() {
+        openXlsxLauncher = getActivity().registerForActivityResult(
+            new ActivityResultContracts.OpenDocument(), this::loadXlsx);
+        createXlsxLauncher = getActivity().registerForActivityResult(
+            new ActivityResultContracts.CreateDocument(ExcelXlsx.MIME), this::saveXlsx);
+    }
+
+    // 读取 xlsx 文件后替换当前工作簿
+    private void loadXlsx(Uri uri) {
+        if (uri == null) {
+            return;
+        }
+        postText("正在打开 xlsx...");
+        var fallback = defaultStyle;
+        new Thread(() -> {
+            try (var in = getContentResolver().openInputStream(uri)) {
+                if (in == null) {
+                    runOnUI(() -> postText("无法打开文件"));
+                    return;
+                }
+                var loaded = ExcelXlsx.read(in, fallback);
+                runOnUI(() -> applyLoadedWorkbook(loaded));
+            } catch (Exception e) {
+                runOnUI(() -> postText("打开失败：" + e.getMessage()));
+            }
+        }).start();
+    }
+
+    private void applyLoadedWorkbook(ExcelWorkbook loaded) {
+        if (loaded == null || sheetPager == null) {
+            return;
+        }
+        history.clear();
+        clipboard.clear();
+        resizeHistoryPending = false;
+        restoreWorkbook(loaded, false);
+        updateHistoryMenu();
+        postText("已打开 " + loaded.getSheets().size() + " 个工作表");
+    }
+
+    // 把当前工作区写入 xlsx，包括初始自动创建的默认数据
+    private void saveXlsx(Uri uri) {
+        if (uri == null) {
+            return;
+        }
+        var target = workbook.copy();
+        postText("正在保存 xlsx...");
+        new Thread(() -> {
+            try (var out = getContentResolver().openOutputStream(uri)) {
+                if (out == null) {
+                    runOnUI(() -> postText("无法写入文件"));
+                    return;
+                }
+                ExcelXlsx.write(target, out);
+                runOnUI(() -> postText("已保存 xlsx"));
+            } catch (Exception e) {
+                runOnUI(() -> postText("保存失败：" + e.getMessage()));
+            }
+        }).start();
+    }
+
     private void saveHistory() {
-        pushHistory(workbook.copy());
+        history.save(workbook);
+        updateHistoryMenu();
     }
 
     private void pushHistory(ExcelWorkbook snapshot) {
-        undoHistory.push(snapshot);
-        while (undoHistory.size() > HISTORY_LIMIT) {
-            undoHistory.removeLast();
-        }
-        redoHistory.clear();
+        history.push(snapshot);
         updateHistoryMenu();
     }
 
     private void updateHistoryMenu() {
         if (undoMenuItem != null) {
-            undoMenuItem.setEnabled(!undoHistory.isEmpty());
+            undoMenuItem.setEnabled(history.canUndo());
         }
         if (redoMenuItem != null) {
-            redoMenuItem.setEnabled(!redoHistory.isEmpty());
+            redoMenuItem.setEnabled(history.canRedo());
         }
     }
 
     private void undo() {
-        if (undoHistory.isEmpty()) {
+        var previous = history.undo(workbook);
+        if (previous == null) {
             return;
         }
-        redoHistory.push(workbook.copy());
-        restoreWorkbook(undoHistory.pop());
+        restoreWorkbook(previous);
         updateHistoryMenu();
         postText("已撤销");
     }
 
     private void redo() {
-        if (redoHistory.isEmpty()) {
+        var next = history.redo(workbook);
+        if (next == null) {
             return;
         }
-        undoHistory.push(workbook.copy());
-        restoreWorkbook(redoHistory.pop());
+        restoreWorkbook(next);
         updateHistoryMenu();
         postText("已重做");
     }
 
     // 用历史快照替换工作簿，并重建各工作表页面
     private void restoreWorkbook(ExcelWorkbook snapshot) {
+        restoreWorkbook(snapshot, true);
+    }
+
+    private void restoreWorkbook(ExcelWorkbook snapshot, boolean keepStyles) {
         closeOverlaysForSheetSwitch();
         if (sheetPager == null) {
             return;
@@ -811,7 +896,9 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         sheetPages.clear();
         activePage = null;
         resizeHistoryPending = false;
-        snapshot.mergeStylesFrom(workbook);
+        if (keepStyles) {
+            snapshot.mergeStylesFrom(workbook);
+        }
         workbook = snapshot;
         for (var target : workbook.getSheets()) {
             sheetPages.add(createSheetPage(target));
@@ -828,6 +915,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 同步输入栏到当前选中单元格
     private void syncInput() {
+        updateBottomButtons();
         if (selector == null || inputLayout == null || inputEdit == null || confirmButton == null) {
             return;
         }
@@ -836,9 +924,11 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         selectCol = col;
         selectRow = row;
         inputLayout.setHint(batchEditing ? "批量编辑" : selectionAddress(col, row));
-        var editable = col >= 1 && row >= 1;
+        var editable = selector.getSelectionKind() == ExcelSelector.SELECTION_NORMAL
+            && col >= 1 && row >= 1;
         inputEdit.setEnabled(editable);
         confirmButton.setEnabled(editable);
+        confirmButton.setAlpha(editable ? 1f : 0.38f);
         if (editable) {
             inputEdit.setText(cellText(col, row));
         } else {
@@ -917,23 +1007,10 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     @Override
     protected void onPause() {
-        cancelPendingEditMenu();
-        dismissEditMenu();
         if (editorShowing) {
             hideEditor(true);
         }
-        if (styleDialog != null) {
-            styleDialog.dismiss();
-            styleDialog = null;
-        }
-        if (selectionDialog != null) {
-            selectionDialog.dismiss();
-            selectionDialog = null;
-        }
-        if (rowColumnDialog != null) {
-            rowColumnDialog.dismiss();
-            rowColumnDialog = null;
-        }
+        dismissPanels();
         if (sheetMenu != null) {
             sheetMenu.dismiss();
             sheetMenu = null;
@@ -943,20 +1020,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     @Override
     protected void onDestroy() {
-        cancelPendingEditMenu();
-        dismissEditMenu();
-        if (styleDialog != null) {
-            styleDialog.dismiss();
-            styleDialog = null;
-        }
-        if (selectionDialog != null) {
-            selectionDialog.dismiss();
-            selectionDialog = null;
-        }
-        if (rowColumnDialog != null) {
-            rowColumnDialog.dismiss();
-            rowColumnDialog = null;
-        }
+        dismissPanels();
         if (sheetMenu != null) {
             sheetMenu.dismiss();
             sheetMenu = null;
@@ -983,10 +1047,6 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             styleDialog.dismiss();
             return true;
         }
-        if (editMenu != null && editMenu.isShowing()) {
-            dismissEditMenu();
-            return true;
-        }
         if (editorShowing) {
             hideEditor(true);
             return true;
@@ -994,7 +1054,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         return super.onBack();
     }
 
-    // 点击单元格:首次只选中，再点打开菜单，双击直接编辑
+    // 点击单元格:首次选中,双击直接编辑
     private int[] normalizeSelectionForMerges(int colStart, int rowStart, int colEnd, int rowEnd) {
         return normalizeSelectionForMerges(sheet, colStart, rowStart, colEnd, rowEnd);
     }
@@ -1043,8 +1103,6 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         lastTapCol = col;
         lastTapRow = row;
         lastTapTime = now;
-        cancelPendingEditMenu();
-        dismissEditMenu();
         if (!sameSelection) {
             selector.selectRange(target[0], target[1], target[2], target[3]);
             syncInput();
@@ -1058,20 +1116,13 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             } else if (col >= 1 && row >= 1) {
                 showEditor();
             }
-            return;
         }
-        if (col < 1 || row < 1) {
-            return;
-        }
-        scheduleEditMenu();
     }
 
     private void scrollToOrigin() {
         if (lattLayout == null) {
             return;
         }
-        cancelPendingEditMenu();
-        dismissEditMenu();
         lastTapTime = 0;
         lastTapCol = -1;
         lastTapRow = -1;
@@ -1085,350 +1136,146 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     }
 
     private void showRowColumnPanel() {
-        if (selector == null || lattLayout == null) {
+        panels.showRowColumnPanel();
+    }
+
+    private int[] operationRange(boolean columns) {
+        if (selector == null) {
+            return null;
+        }
+        var start = columns ? selector.getColStart() : selector.getRowStart();
+        var end = columns ? selector.getColEnd() : selector.getRowEnd();
+        if (start < 1) {
+            postText(columns ? "请选择数据列" : "请选择数据行");
+            return null;
+        }
+        return new int[]{start, end};
+    }
+
+    void insertSelectedLines(boolean columns, boolean before) {
+        var range = operationRange(columns);
+        if (range == null) {
             return;
         }
-        var kind = selector.getSelectionKind();
-        var showRows = kind != ExcelSelector.SELECTION_COLUMN && selector.getRowStart() >= 1;
-        var showCols = kind != ExcelSelector.SELECTION_ROW && selector.getColStart() >= 1;
-        if (!showRows && !showCols) {
-            postText("请选择数据行列");
-            return;
-        }
-        cancelPendingEditMenu();
-        dismissEditMenu();
-        if (styleDialog != null) {
-            styleDialog.dismiss();
-        }
-        if (selectionDialog != null) {
-            selectionDialog.dismiss();
-        }
-        if (rowColumnDialog != null) {
-            rowColumnDialog.dismiss();
-        }
-        var dialog = new BottomSheetDialog(getActivity(),
-            com.ahheng.latt2d.demo.R.style.Theme_App_BottomSheetDialog);
-        dialog.setOnDismissListener(d -> {
-            if (rowColumnDialog == dialog) {
-                rowColumnDialog = null;
+        var count = range[1] - range[0] + 1;
+        var at = before ? range[0] - 1 : range[1];
+        saveHistory();
+        try {
+            if (columns) {
+                sheet.insertColumns(at, count);
+            } else {
+                sheet.insertRows(at, count);
             }
-        });
-        rowColumnDialog = dialog;
-        var titleText = showRows && showCols ? "行列操作" : showRows ? "行操作" : "列操作";
-        var content = Scroll(scroll -> {
-            scroll.size(-1, -2);
-            scroll.add(Linear(panel -> {
-                panel.size(-1, -2)
-                .paddingDp(16)
-                .vertical();
-                panel.add(Text(title -> {
-                    title.text(titleText)
-                    .textSizeDp(18)
-                    .textColor(color(M_COLOR_ON_SURFACE))
-                    .typeface(Typeface.BOLD);
-                }));
-                if (showRows) {
-                    panel.add(Linear(line -> {
-                        line.size(-1, -2)
-                        .marginTopDp(8)
-                        .gravity(Gravity.CENTER_VERTICAL)
-                        .horizontal();
-                        line.add(actionChip("上方插入行", () -> {
-                            dialog.dismiss();
-                            insertSelectedRows(true);
-                        }));
-                        line.add(actionChip("下方插入行", () -> {
-                            dialog.dismiss();
-                            insertSelectedRows(false);
-                        }));
-                    }));
-                    panel.add(Linear(line -> {
-                        line.size(-1, -2)
-                        .marginTopDp(8)
-                        .gravity(Gravity.CENTER_VERTICAL)
-                        .horizontal();
-                        line.add(actionChip("删除行", () -> {
-                            dialog.dismiss();
-                            deleteSelectedRows();
-                        }));
-                        line.add(actionChip("隐藏行", () -> {
-                            dialog.dismiss();
-                            hideSelectedRows();
-                        }));
-                    }));
-                    panel.add(Linear(line -> {
-                        line.size(-1, -2)
-                        .marginTopDp(8)
-                        .gravity(Gravity.CENTER_VERTICAL)
-                        .horizontal();
-                        line.add(actionChip("取消隐藏行", () -> {
-                            dialog.dismiss();
-                            unhideRows();
-                        }));
-                    }));
-                }
-                if (showCols) {
-                    panel.add(Linear(line -> {
-                        line.size(-1, -2)
-                        .marginTopDp(8)
-                        .gravity(Gravity.CENTER_VERTICAL)
-                        .horizontal();
-                        line.add(actionChip("左侧插入列", () -> {
-                            dialog.dismiss();
-                            insertSelectedColumns(true);
-                        }));
-                        line.add(actionChip("右侧插入列", () -> {
-                            dialog.dismiss();
-                            insertSelectedColumns(false);
-                        }));
-                    }));
-                    panel.add(Linear(line -> {
-                        line.size(-1, -2)
-                        .marginTopDp(8)
-                        .gravity(Gravity.CENTER_VERTICAL)
-                        .horizontal();
-                        line.add(actionChip("删除列", () -> {
-                            dialog.dismiss();
-                            deleteSelectedColumns();
-                        }));
-                        line.add(actionChip("隐藏列", () -> {
-                            dialog.dismiss();
-                            hideSelectedColumns();
-                        }));
-                    }));
-                    panel.add(Linear(line -> {
-                        line.size(-1, -2)
-                        .marginTopDp(8)
-                        .gravity(Gravity.CENTER_VERTICAL)
-                        .horizontal();
-                        line.add(actionChip("取消隐藏列", () -> {
-                            dialog.dismiss();
-                            unhideColumns();
-                        }));
-                    }));
-                }
-            }));
-        }).get();
-        dialog.setContentView(content);
-        dialog.show();
-    }
-
-    private int[] rowOperationRange() {
-        if (selector == null) {
-            return null;
-        }
-        var rowStart = selector.getRowStart();
-        var rowEnd = selector.getRowEnd();
-        if (rowStart < 1) {
-            postText("请选择数据行");
-            return null;
-        }
-        return new int[]{rowStart, rowEnd};
-    }
-
-    private int[] columnOperationRange() {
-        if (selector == null) {
-            return null;
-        }
-        var colStart = selector.getColStart();
-        var colEnd = selector.getColEnd();
-        if (colStart < 1) {
-            postText("请选择数据列");
-            return null;
-        }
-        return new int[]{colStart, colEnd};
-    }
-
-    private void insertSelectedRows(boolean above) {
-        var range = rowOperationRange();
-        if (range == null) {
-            return;
-        }
-        var count = range[1] - range[0] + 1;
-        var at = above ? range[0] - 1 : range[1];
-        saveHistory();
-        try {
-            sheet.insertRows(at, count);
         } catch (IllegalArgumentException e) {
             postText(e.getMessage());
             return;
         }
         reloadGrid();
-        var displayStart = above ? range[0] : range[1] + 1;
-        selectWholeRowsAfterLayout(displayStart, displayStart + count - 1);
-        postText("已插入行");
+        var displayStart = before ? range[0] : range[1] + 1;
+        selectWholeLinesAfterLayout(columns, displayStart, displayStart + count - 1);
+        postText(columns ? "已插入列" : "已插入行");
     }
 
-    private void deleteSelectedRows() {
-        var range = rowOperationRange();
+    void deleteSelectedLines(boolean columns) {
+        var range = operationRange(columns);
         if (range == null) {
             return;
         }
         var count = range[1] - range[0] + 1;
         saveHistory();
         try {
-            sheet.deleteRows(range[0] - 1, count);
+            if (columns) {
+                sheet.deleteColumns(range[0] - 1, count);
+            } else {
+                sheet.deleteRows(range[0] - 1, count);
+            }
         } catch (IllegalArgumentException e) {
             postText(e.getMessage());
             return;
         }
         reloadGrid();
-        selectWholeRowsAfterLayout(range[0], range[0]);
-        postText("已删除行");
+        selectWholeLinesAfterLayout(columns, range[0], range[0]);
+        postText(columns ? "已删除列" : "已删除行");
     }
 
-    private void hideSelectedRows() {
-        var range = rowOperationRange();
+    void hideSelectedLines(boolean columns) {
+        var range = operationRange(columns);
         if (range == null) {
             return;
         }
-        var rowStart = range[0] - 1;
-        var rowEnd = range[1] - 1;
-        if (hasMergesInRows(rowStart, rowEnd)) {
-            postText("含合并单元格的行暂不支持隐藏");
+        var start = range[0] - 1;
+        var end = range[1] - 1;
+        if (hasMergesInLines(columns, start, end)) {
+            postText(columns ? "含合并单元格的列暂不支持隐藏" : "含合并单元格的行暂不支持隐藏");
             return;
         }
         saveHistory();
-        for (var row = rowStart; row <= rowEnd; row++) {
-            sheet.setRowHidden(row, true);
-            lattLayout.setUserHeight(row + 1, 0, LattLayout.DIMEN_GRAVITY_START);
+        for (var index = start; index <= end; index++) {
+            if (columns) {
+                sheet.setColumnHidden(index, true);
+                lattLayout.setUserWidth(index + 1, 0, LattLayout.DIMEN_GRAVITY_START);
+            } else {
+                sheet.setRowHidden(index, true);
+                lattLayout.setUserHeight(index + 1, 0, LattLayout.DIMEN_GRAVITY_START);
+            }
         }
+        var limit = columns ? ExcelSheet.MAX_COLUMNS : ExcelSheet.MAX_ROWS;
         var next = range[1] + 1;
-        while (next <= ExcelSheet.MAX_ROWS && sheet.isRowHidden(next - 1)) {
+        while (next <= limit && isHidden(columns, next - 1)) {
             next++;
         }
-        if (next > ExcelSheet.MAX_ROWS) {
+        if (next > limit) {
             next = range[0] - 1;
-            while (next >= 1 && sheet.isRowHidden(next - 1)) {
+            while (next >= 1 && isHidden(columns, next - 1)) {
                 next--;
             }
         }
         if (next >= 1) {
-            selector.selectWholeRows(next, next);
+            if (columns) {
+                selector.selectWholeColumns(next, next);
+            } else {
+                selector.selectWholeRows(next, next);
+            }
             afterSelectionChange();
         } else {
             selector.invalidate();
         }
-        postText("已隐藏行");
+        postText(columns ? "已隐藏列" : "已隐藏行");
     }
 
-    private void unhideRows() {
-        var hidden = new ArrayList<Integer>(sheet.getHiddenRows());
+    void unhideLines(boolean columns) {
+        var hidden = new ArrayList<Integer>(columns ? sheet.getHiddenColumns() : sheet.getHiddenRows());
         if (hidden.isEmpty()) {
-            postText("没有隐藏的行");
+            postText(columns ? "没有隐藏的列" : "没有隐藏的行");
             return;
         }
         saveHistory();
-        for (var row : hidden) {
-            sheet.setRowHidden(row, false);
-            lattLayout.setUserHeight(row + 1, dp2px(sheet.getRowHeightDp(row)),
-                LattLayout.DIMEN_GRAVITY_START);
-        }
-        selector.invalidate();
-        postText("已取消隐藏行");
-    }
-
-    private void insertSelectedColumns(boolean left) {
-        var range = columnOperationRange();
-        if (range == null) {
-            return;
-        }
-        var count = range[1] - range[0] + 1;
-        var at = left ? range[0] - 1 : range[1];
-        saveHistory();
-        try {
-            sheet.insertColumns(at, count);
-        } catch (IllegalArgumentException e) {
-            postText(e.getMessage());
-            return;
-        }
-        reloadGrid();
-        var displayStart = left ? range[0] : range[1] + 1;
-        selectWholeColumnsAfterLayout(displayStart, displayStart + count - 1);
-        postText("已插入列");
-    }
-
-    private void deleteSelectedColumns() {
-        var range = columnOperationRange();
-        if (range == null) {
-            return;
-        }
-        var count = range[1] - range[0] + 1;
-        saveHistory();
-        try {
-            sheet.deleteColumns(range[0] - 1, count);
-        } catch (IllegalArgumentException e) {
-            postText(e.getMessage());
-            return;
-        }
-        reloadGrid();
-        selectWholeColumnsAfterLayout(range[0], range[0]);
-        postText("已删除列");
-    }
-
-    private void hideSelectedColumns() {
-        var range = columnOperationRange();
-        if (range == null) {
-            return;
-        }
-        var colStart = range[0] - 1;
-        var colEnd = range[1] - 1;
-        if (hasMergesInColumns(colStart, colEnd)) {
-            postText("含合并单元格的列暂不支持隐藏");
-            return;
-        }
-        saveHistory();
-        for (var col = colStart; col <= colEnd; col++) {
-            sheet.setColumnHidden(col, true);
-            lattLayout.setUserWidth(col + 1, 0, LattLayout.DIMEN_GRAVITY_START);
-        }
-        var next = range[1] + 1;
-        while (next <= ExcelSheet.MAX_COLUMNS && sheet.isColumnHidden(next - 1)) {
-            next++;
-        }
-        if (next > ExcelSheet.MAX_COLUMNS) {
-            next = range[0] - 1;
-            while (next >= 1 && sheet.isColumnHidden(next - 1)) {
-                next--;
+        for (var index : hidden) {
+            if (columns) {
+                sheet.setColumnHidden(index, false);
+                lattLayout.setUserWidth(index + 1, dp2px(sheet.getColumnWidthDp(index)),
+                    LattLayout.DIMEN_GRAVITY_START);
+            } else {
+                sheet.setRowHidden(index, false);
+                lattLayout.setUserHeight(index + 1, dp2px(sheet.getRowHeightDp(index)),
+                    LattLayout.DIMEN_GRAVITY_START);
             }
         }
-        if (next >= 1) {
-            selector.selectWholeColumns(next, next);
-            afterSelectionChange();
-        } else {
-            selector.invalidate();
-        }
-        postText("已隐藏列");
-    }
-
-    private void unhideColumns() {
-        var hidden = new ArrayList<Integer>(sheet.getHiddenColumns());
-        if (hidden.isEmpty()) {
-            postText("没有隐藏的列");
-            return;
-        }
-        saveHistory();
-        for (var col : hidden) {
-            sheet.setColumnHidden(col, false);
-            lattLayout.setUserWidth(col + 1, dp2px(sheet.getColumnWidthDp(col)),
-                LattLayout.DIMEN_GRAVITY_START);
-        }
         selector.invalidate();
-        postText("已取消隐藏列");
+        postText(columns ? "已取消隐藏列" : "已取消隐藏行");
     }
 
-    private boolean hasMergesInRows(int rowStart, int rowEnd) {
-        for (var merge : sheet.getMerges()) {
-            if (merge.rowStart() <= rowEnd && merge.rowEnd() >= rowStart) {
-                return true;
-            }
-        }
-        return false;
+    private boolean isHidden(boolean columns, int index) {
+        return columns ? sheet.isColumnHidden(index) : sheet.isRowHidden(index);
     }
 
-    private boolean hasMergesInColumns(int colStart, int colEnd) {
+    private boolean hasMergesInLines(boolean columns, int start, int end) {
         for (var merge : sheet.getMerges()) {
-            if (merge.colStart() <= colEnd && merge.colEnd() >= colStart) {
+            if (columns) {
+                if (merge.colStart() <= end && merge.colEnd() >= start) {
+                    return true;
+                }
+            } else if (merge.rowStart() <= end && merge.rowEnd() >= start) {
                 return true;
             }
         }
@@ -1445,7 +1292,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         lastTapRow = -1;
     }
 
-    private void selectWholeRowsAfterLayout(int rowStart, int rowEnd) {
+    private void selectWholeLinesAfterLayout(boolean columns, int start, int end) {
         if (lattLayout == null || selector == null) {
             return;
         }
@@ -1454,36 +1301,25 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             public void onLayoutChange(View v, int left, int top, int right, int bottom,
                                        int oldLeft, int oldTop, int oldRight, int oldBottom) {
                 v.removeOnLayoutChangeListener(this);
-                selector.selectWholeRows(rowStart, rowEnd);
-                afterSelectionChange();
-            }
-        });
-    }
-
-    private void selectWholeColumnsAfterLayout(int colStart, int colEnd) {
-        if (lattLayout == null || selector == null) {
-            return;
-        }
-        lattLayout.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
-            @Override
-            public void onLayoutChange(View v, int left, int top, int right, int bottom,
-                                       int oldLeft, int oldTop, int oldRight, int oldBottom) {
-                v.removeOnLayoutChangeListener(this);
-                selector.selectWholeColumns(colStart, colEnd);
+                if (columns) {
+                    selector.selectWholeColumns(start, end);
+                } else {
+                    selector.selectWholeRows(start, end);
+                }
                 afterSelectionChange();
             }
         });
     }
 
     private void reloadGrid() {
-        if (lattLayout == null) {
+        if (lattLayout == null || activePage == null) {
             return;
         }
-        configureSheetLayout(lattLayout, sheet);
+        configureSheetLayout(activePage, lattLayout, sheet);
     }
 
-    private void configureSheetLayout(LattLayout layout, ExcelSheet target) {
-        layout.setAdapter(new Adapter(target, layout));
+    private void configureSheetLayout(SheetPage page, LattLayout layout, ExcelSheet target) {
+        layout.setAdapter(new Adapter(page, target, layout));
         layout.setDefaultWidth(dp2px(target.getDefaultColumnWidthDp()));
         layout.setDefaultHeight(dp2px(target.getDefaultRowHeightDp()));
         for (var entry : target.getColumnWidthsDp().entrySet()) {
@@ -1516,102 +1352,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     }
 
     private void showSelectionPanel() {
-        if (selector == null || lattLayout == null) {
-            return;
-        }
-        if (selector.getSelectionKind() != ExcelSelector.SELECTION_NORMAL) {
-            postText("整行/整列选区请使用行列操作");
-            return;
-        }
-        if (selector.getColStart() < 1 || selector.getRowStart() < 1) {
-            postText("请选择数据区域");
-            return;
-        }
-        cancelPendingEditMenu();
-        dismissEditMenu();
-        if (styleDialog != null) {
-            styleDialog.dismiss();
-        }
-        if (selectionDialog != null) {
-            selectionDialog.dismiss();
-        }
-        if (rowColumnDialog != null) {
-            rowColumnDialog.dismiss();
-        }
-        var dialog = new BottomSheetDialog(getActivity(),
-            com.ahheng.latt2d.demo.R.style.Theme_App_BottomSheetDialog);
-        dialog.setOnDismissListener(d -> {
-            if (selectionDialog == dialog) {
-                selectionDialog = null;
-            }
-        });
-        selectionDialog = dialog;
-        var content = Scroll(scroll -> {
-            scroll.size(-1, -2);
-            scroll.add(Linear(panel -> {
-                panel.size(-1, -2)
-                .paddingDp(16)
-                .vertical();
-                panel.add(Text(title -> {
-                    title.text("选区操作")
-                    .textSizeDp(18)
-                    .textColor(color(M_COLOR_ON_SURFACE))
-                    .typeface(Typeface.BOLD);
-                }));
-                panel.add(Linear(line -> {
-                    line.size(-1, -2)
-                    .marginTopDp(8)
-                    .gravity(Gravity.CENTER_VERTICAL)
-                    .horizontal();
-                    line.add(actionChip("复制", () -> {
-                        dialog.dismiss();
-                        copySelection();
-                    }));
-                    line.add(actionChip("剪切", () -> {
-                        dialog.dismiss();
-                        cutSelection();
-                    }));
-                    line.add(actionChip("粘贴", () -> {
-                        dialog.dismiss();
-                        pasteClipboard();
-                    }));
-                }));
-                panel.add(Linear(line -> {
-                    line.size(-1, -2)
-                    .marginTopDp(8)
-                    .gravity(Gravity.CENTER_VERTICAL)
-                    .horizontal();
-                    line.add(actionChip("清除内容", () -> {
-                        dialog.dismiss();
-                        clearSelectionContents();
-                    }));
-                    line.add(actionChip("向下填充", () -> {
-                        dialog.dismiss();
-                        fillDown();
-                    }));
-                }));
-                panel.add(Linear(line -> {
-                    line.size(-1, -2)
-                    .marginTopDp(8)
-                    .gravity(Gravity.CENTER_VERTICAL)
-                    .horizontal();
-                    line.add(actionChip("向右填充", () -> {
-                        dialog.dismiss();
-                        fillRight();
-                    }));
-                    line.add(actionChip("批量编辑", () -> {
-                        dialog.dismiss();
-                        showEditor(true);
-                    }));
-                }));
-            }));
-        }).get();
-        dialog.setContentView(content);
-        dialog.show();
-    }
-
-    private Component<Chip, RefText<Chip, ?>> actionChip(String label, Runnable action) {
-        return styleCycleChip(label, chip -> action.run());
+        panels.showSelectionPanel();
     }
 
     private int[] selectedDataRange() {
@@ -1630,192 +1371,104 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     }
 
     private void showStylePanel() {
-        if (selector == null || lattLayout == null) {
+        panels.showStylePanel();
+    }
+
+    private void updateBottomButtons() {
+        if (selector == null || editButton == null || mergeButton == null
+                || styleButton == null || selectionButton == null || rowColumnButton == null) {
             return;
         }
-        if (selector.getSelectionKind() != ExcelSelector.SELECTION_NORMAL) {
-            postText("整行/整列选区请使用行列操作");
+        var kind = selector.getSelectionKind();
+        var colStart = selector.getColStart();
+        var rowStart = selector.getRowStart();
+        var dataSelection = kind == ExcelSelector.SELECTION_NORMAL && colStart >= 1 && rowStart >= 1;
+        var singleCell = dataSelection && selectionIsSingleCell();
+        setToolChip(editButton, dataSelection,
+            dataSelection && !singleCell, dataSelection && !singleCell ? "批量编辑" : "编辑");
+        var exactMerge = isSelectionExactMerge();
+        setToolChip(mergeButton, dataSelection && (exactMerge || canMergeSelection()),
+            exactMerge, exactMerge ? "取消合并" : "合并");
+        setToolChip(styleButton, dataSelection, false, "样式");
+        setToolChip(selectionButton, dataSelection, false, "选区");
+        var showRows = kind != ExcelSelector.SELECTION_COLUMN && rowStart >= 1;
+        var showCols = kind != ExcelSelector.SELECTION_ROW && colStart >= 1;
+        var rowColumnLabel = showRows && showCols ? "行列" : showRows ? "行" : showCols ? "列" : "行列";
+        setToolChip(rowColumnButton, showRows || showCols, false, rowColumnLabel);
+    }
+
+    private void setToolChip(Chip chip, boolean enabled, boolean alternate, String label) {
+        if (chip == null) {
             return;
         }
-        var col = selector.getColStart();
-        var row = selector.getRowStart();
-        if (col < 1 || row < 1) {
-            postText("请选择数据区域");
-            return;
+        chip.setChipText(label);
+        chip.setEnabled(enabled);
+        chip.setAlpha(enabled ? 1f : 0.38f);
+        if (!enabled) {
+            chip.setChipBackgroundColor(ColorStateList.valueOf(color(M_COLOR_SURFACE_CONTAINER_LOWEST)));
+            chip.setChipStrokeColor(ColorStateList.valueOf(color(M_COLOR_OUTLINE_VARIANT)));
+            chip.setTextColor(color(M_COLOR_ON_SURFACE_VARIANT));
+        } else if (alternate) {
+            chip.setChipBackgroundColor(ColorStateList.valueOf(color(M_COLOR_PRIMARY_CONTAINER)));
+            chip.setChipStrokeColor(ColorStateList.valueOf(color(X_COLOR_PRIMARY)));
+            chip.setTextColor(color(M_COLOR_ON_PRIMARY_CONTAINER));
+        } else {
+            chip.setChipBackgroundColor(ColorStateList.valueOf(color(M_COLOR_SURFACE_CONTAINER_LOWEST)));
+            chip.setChipStrokeColor(ColorStateList.valueOf(color(M_COLOR_OUTLINE_VARIANT)));
+            chip.setTextColor(color(M_COLOR_ON_SURFACE_VARIANT));
         }
-        cancelPendingEditMenu();
-        dismissEditMenu();
-        if (styleDialog != null) {
-            styleDialog.dismiss();
-        }
-        if (selectionDialog != null) {
-            selectionDialog.dismiss();
-        }
-        if (rowColumnDialog != null) {
-            rowColumnDialog.dismiss();
-        }
-        var current = new ExcelCellStyle[]{sheet.getStyle(row - 1, col - 1)};
-        var fillColors = new int[]{
-            color(M_COLOR_SURFACE_CONTAINER_LOWEST),
-            color(M_COLOR_PRIMARY_CONTAINER),
-            color(M_COLOR_SECONDARY_CONTAINER),
-            color(M_COLOR_TERTIARY_CONTAINER)
-        };
-        var fillLabels = new String[]{"默认", "主色", "次色", "三级"};
-        var textColors = new int[]{
-            color(M_COLOR_ON_SURFACE),
-            color(X_COLOR_PRIMARY),
-            color(X_COLOR_ERROR),
-            color(M_COLOR_ON_TERTIARY_CONTAINER)
-        };
-        var textLabels = new String[]{"默认", "主色", "错误", "三级"};
-        var dialog = new BottomSheetDialog(getActivity(),
-            com.ahheng.latt2d.demo.R.style.Theme_App_BottomSheetDialog);
-        dialog.setOnDismissListener(d -> {
-            if (styleDialog == dialog) {
-                styleDialog = null;
-            }
-        });
-        styleDialog = dialog;
-        var content = Scroll(scroll -> {
-            scroll.size(-1, -2);
-            scroll.add(Linear(panel -> {
-                panel.size(-1, -2)
-                .paddingDp(16)
-                .vertical();
-                panel.add(Text(title -> {
-                    title.text("单元格样式")
-                    .textSizeDp(18)
-                    .textColor(color(M_COLOR_ON_SURFACE))
-                    .typeface(Typeface.BOLD);
-                }));
-                panel.add(Linear(line -> {
-                    line.size(-1, -2)
-                    .marginTopDp(8)
-                    .gravity(Gravity.CENTER_VERTICAL)
-                    .horizontal();
-                    line.add(styleToggleChip("粗体", current[0].bold(), checked -> {
-                        current[0] = current[0].withBold(checked);
-                        applyStyleToSelection(current[0]);
-                    }));
-                    line.add(styleToggleChip("斜体", current[0].italic(), checked -> {
-                        current[0] = current[0].withItalic(checked);
-                        applyStyleToSelection(current[0]);
-                    }));
-                    line.add(styleToggleChip("下划线", current[0].underline(), checked -> {
-                        current[0] = current[0].withUnderline(checked);
-                        applyStyleToSelection(current[0]);
-                    }));
-                }));
-                panel.add(Linear(line -> {
-                    line.size(-1, -2)
-                    .marginTopDp(8)
-                    .gravity(Gravity.CENTER_VERTICAL)
-                    .horizontal();
-                    line.add(styleToggleChip("换行", current[0].wrapText(), checked -> {
-                        current[0] = current[0].withWrapText(checked);
-                        applyStyleToSelection(current[0]);
-                    }));
-                    line.add(styleToggleChip("边框", current[0].border(), checked -> {
-                        current[0] = current[0].withBorder(checked);
-                        applyStyleToSelection(current[0]);
-                    }));
-                }));
-                panel.add(Linear(line -> {
-                    line.size(-1, -2)
-                    .marginTopDp(8)
-                    .gravity(Gravity.CENTER_VERTICAL)
-                    .horizontal();
-                    line.add(styleCycleChip("字号 " + styleSizeLabel(current[0].textSizeSp()), chip -> {
-                        current[0] = current[0].withTextSizeSp(nextStyleTextSize(current[0].textSizeSp()));
-                        chip.setChipText("字号 " + styleSizeLabel(current[0].textSizeSp()));
-                        applyStyleToSelection(current[0]);
-                    }));
-                    line.add(styleCycleChip("字体 " + styleFontLabel(current[0].fontFamily()), chip -> {
-                        current[0] = current[0].withFontFamily(nextStyleFont(current[0].fontFamily()));
-                        chip.setChipText("字体 " + styleFontLabel(current[0].fontFamily()));
-                        applyStyleToSelection(current[0]);
-                    }));
-                }));
-                panel.add(Linear(line -> {
-                    line.size(-1, -2)
-                    .marginTopDp(8)
-                    .gravity(Gravity.CENTER_VERTICAL)
-                    .horizontal();
-                    line.add(styleCycleChip("水平 " + styleHorizontalLabel(current[0].horizontal()), chip -> {
-                        current[0] = current[0].withHorizontal(nextStyleHorizontal(current[0].horizontal()));
-                        chip.setChipText("水平 " + styleHorizontalLabel(current[0].horizontal()));
-                        applyStyleToSelection(current[0]);
-                    }));
-                    line.add(styleCycleChip("垂直 " + styleVerticalLabel(current[0].vertical()), chip -> {
-                        current[0] = current[0].withVertical(nextStyleVertical(current[0].vertical()));
-                        chip.setChipText("垂直 " + styleVerticalLabel(current[0].vertical()));
-                        applyStyleToSelection(current[0]);
-                    }));
-                }));
-                panel.add(Linear(line -> {
-                    line.size(-1, -2)
-                    .marginTopDp(8)
-                    .gravity(Gravity.CENTER_VERTICAL)
-                    .horizontal();
-                    line.add(styleCycleChip("填充 " + styleColorLabel(fillColors, fillLabels, current[0].fillColor()), chip -> {
-                        var index = nextStyleColorIndex(fillColors, current[0].fillColor());
-                        current[0] = current[0].withFillColor(fillColors[index]);
-                        chip.setChipText("填充 " + fillLabels[index]);
-                        applyStyleToSelection(current[0]);
-                    }));
-                    line.add(styleCycleChip("文字 " + styleColorLabel(textColors, textLabels, current[0].textColor()), chip -> {
-                        var index = nextStyleColorIndex(textColors, current[0].textColor());
-                        current[0] = current[0].withTextColor(textColors[index]);
-                        chip.setChipText("文字 " + textLabels[index]);
-                        applyStyleToSelection(current[0]);
-                    }));
-                }));
-                panel.add(Linear(line -> {
-                    line.size(-1, -2)
-                    .marginTopDp(8)
-                    .gravity(Gravity.CENTER_VERTICAL)
-                    .horizontal();
-                    line.add(styleCycleChip("数字 " + styleNumberLabel(current[0].numberFormat()), chip -> {
-                        var index = nextStyleStringIndex(STYLE_NUMBER_FORMATS, current[0].numberFormat());
-                        current[0] = current[0].withNumberFormat(STYLE_NUMBER_FORMATS[index]);
-                        chip.setChipText("数字 " + STYLE_NUMBER_LABELS[index]);
-                        applyStyleToSelection(current[0]);
-                    }));
-                }));
-            }));
-        }).get();
-        dialog.setContentView(content);
-        dialog.show();
     }
 
-    private Component<Chip, RefText<Chip, ?>> styleToggleChip(String label, boolean checked,
-                                                               Consumer<Boolean> listener) {
-        return Text(Chip.class, chip -> {
-            chip.width(-2).marginEndDp(8);
-            updateToggleChipLabel(chip.ref(), label, checked);
-            chip.ref().setCheckable(true);
-            chip.ref().setChecked(checked);
-            chip.ref().setOnCheckedChangeListener((v, isChecked) -> {
-                updateToggleChipLabel(chip.ref(), label, isChecked);
-                listener.accept(isChecked);
-            });
-        });
+    private boolean selectionIsSingleCell() {
+        if (selector == null || selector.getSelectionKind() != ExcelSelector.SELECTION_NORMAL) {
+            return false;
+        }
+        if (isSelectionExactMerge()) {
+            return true;
+        }
+        return selector.getColStart() == selector.getColEnd()
+            && selector.getRowStart() == selector.getRowEnd();
     }
 
-    private Component<Chip, RefText<Chip, ?>> styleCycleChip(String label, Consumer<Chip> listener) {
-        return Text(Chip.class, chip -> {
-            chip.width(-2).marginEndDp(8);
-            chip.ref().setChipText(label);
-            chip.onClick(v -> listener.accept(chip.ref()));
-        });
+    private boolean isSelectionExactMerge() {
+        if (selector == null || sheet == null
+                || selector.getSelectionKind() != ExcelSelector.SELECTION_NORMAL) {
+            return false;
+        }
+        var colStart = selector.getColStart();
+        var rowStart = selector.getRowStart();
+        var colEnd = selector.getColEnd();
+        var rowEnd = selector.getRowEnd();
+        if (colStart < 1 || rowStart < 1) {
+            return false;
+        }
+        var merge = sheet.getMergeAt(rowStart - 1, colStart - 1);
+        return merge != null
+            && merge.colStart() + 1 == colStart && merge.colEnd() + 1 == colEnd
+            && merge.rowStart() + 1 == rowStart && merge.rowEnd() + 1 == rowEnd;
     }
 
-    private void updateToggleChipLabel(Chip chip, String label, boolean checked) {
-        chip.setChipText(checked ? "✓ " + label : label);
+    private boolean canMergeSelection() {
+        if (selector == null || sheet == null
+                || selector.getSelectionKind() != ExcelSelector.SELECTION_NORMAL) {
+            return false;
+        }
+        var colStart = selector.getColStart();
+        var rowStart = selector.getRowStart();
+        var colEnd = selector.getColEnd();
+        var rowEnd = selector.getRowEnd();
+        if (colStart < 1 || rowStart < 1 || (colStart == colEnd && rowStart == rowEnd)) {
+            return false;
+        }
+        try {
+            sheet.validateMerge(rowStart - 1, colStart - 1, rowEnd - 1, colEnd - 1);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
-    private void applyStyleToSelection(ExcelCellStyle style) {
+    void applyStyleToSelection(ExcelCellStyle style) {
         if (selector == null || lattLayout == null) {
             return;
         }
@@ -1836,110 +1489,17 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         lattLayout.updateRange(colStart, rowStart, colEnd, rowEnd);
     }
 
-    private String styleSizeLabel(float size) {
-        return String.valueOf(Math.round(size));
-    }
-
-    private float nextStyleTextSize(float current) {
-        for (var size : STYLE_TEXT_SIZES) {
-            if (size > current + 0.01f) {
-                return size;
-            }
-        }
-        return STYLE_TEXT_SIZES[0];
-    }
-
-    private String styleFontLabel(String family) {
-        return styleStringLabel(STYLE_FONT_FAMILIES, STYLE_FONT_LABELS, family);
-    }
-
-    private String nextStyleFont(String family) {
-        return STYLE_FONT_FAMILIES[nextStyleStringIndex(STYLE_FONT_FAMILIES, family)];
-    }
-
-    private String styleNumberLabel(String format) {
-        return styleStringLabel(STYLE_NUMBER_FORMATS, STYLE_NUMBER_LABELS, format);
-    }
-
-    private String styleStringLabel(String[] values, String[] labels, String value) {
-        for (var i = 0; i < values.length; i++) {
-            if (values[i].equals(value)) {
-                return labels[i];
-            }
-        }
-        return "自定义";
-    }
-
-    private int nextStyleStringIndex(String[] values, String value) {
-        for (var i = 0; i < values.length; i++) {
-            if (values[i].equals(value)) {
-                return (i + 1) % values.length;
-            }
-        }
-        return 0;
-    }
-
-    private String styleHorizontalLabel(ExcelCellStyle.Horizontal horizontal) {
-        return switch (horizontal) {
-            case LEFT -> "左";
-            case CENTER -> "中";
-            case RIGHT -> "右";
-        };
-    }
-
-    private ExcelCellStyle.Horizontal nextStyleHorizontal(ExcelCellStyle.Horizontal horizontal) {
-        return switch (horizontal) {
-            case LEFT -> ExcelCellStyle.Horizontal.CENTER;
-            case CENTER -> ExcelCellStyle.Horizontal.RIGHT;
-            case RIGHT -> ExcelCellStyle.Horizontal.LEFT;
-        };
-    }
-
-    private String styleVerticalLabel(ExcelCellStyle.Vertical vertical) {
-        return switch (vertical) {
-            case TOP -> "上";
-            case MIDDLE -> "中";
-            case BOTTOM -> "下";
-        };
-    }
-
-    private ExcelCellStyle.Vertical nextStyleVertical(ExcelCellStyle.Vertical vertical) {
-        return switch (vertical) {
-            case TOP -> ExcelCellStyle.Vertical.MIDDLE;
-            case MIDDLE -> ExcelCellStyle.Vertical.BOTTOM;
-            case BOTTOM -> ExcelCellStyle.Vertical.TOP;
-        };
-    }
-
-    private String styleColorLabel(int[] colors, String[] labels, int color) {
-        for (var i = 0; i < colors.length; i++) {
-            if (colors[i] == color) {
-                return labels[i];
-            }
-        }
-        return "自定义";
-    }
-
-    private int nextStyleColorIndex(int[] colors, int color) {
-        for (var i = 0; i < colors.length; i++) {
-            if (colors[i] == color) {
-                return (i + 1) % colors.length;
-            }
-        }
-        return 0;
-    }
-
-    private void copySelection() {
+    void copySelection() {
         var range = selectedDataRange();
-        if (range == null || !captureClipboard(range)) {
+        if (range == null || !clipboard.capture(sheet, range)) {
             return;
         }
         postText("已复制");
     }
 
-    private void cutSelection() {
+    void cutSelection() {
         var range = selectedDataRange();
-        if (range == null || !captureClipboard(range)) {
+        if (range == null || !clipboard.capture(sheet, range)) {
             return;
         }
         saveHistory();
@@ -1956,11 +1516,19 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
         sheet.clearRange(sheetRowStart, sheetColStart, sheetRowEnd, sheetColEnd);
         lattLayout.updateRange(range[0], range[1], range[2], range[3]);
-        selector.invalidate();
+        selector.selectRangeImmediate(range[0], range[1], range[2], range[3]);
+        syncInput();
+        var cutPage = activePage;
+        selector.post(() -> {
+            if (selector != null && activePage == cutPage) {
+                selector.selectRangeImmediate(range[0], range[1], range[2], range[3]);
+                syncInput();
+            }
+        });
         postText("已剪切");
     }
 
-    private void clearSelectionContents() {
+    void clearSelectionContents() {
         var range = selectedDataRange();
         if (range == null) {
             return;
@@ -1976,7 +1544,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         postText("已清除内容");
     }
 
-    private void fillDown() {
+    void fillDown() {
         var range = selectedDataRange();
         if (range == null) {
             return;
@@ -1994,12 +1562,12 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             return;
         }
         saveHistory();
-        var sources = snapshotCells(sheetRowStart, sheetColStart, sheetRowStart, sheetColEnd,
+        var sources = clipboard.snapshotCells(sheet, sheetRowStart, sheetColStart, sheetRowStart, sheetColEnd,
             sheetRowStart, sheetColStart);
         sheet.clearRange(sheetRowStart + 1, sheetColStart, sheetRowEnd, sheetColEnd);
         for (var row = sheetRowStart + 1; row <= sheetRowEnd; row++) {
             for (var source : sources) {
-                applyClipboardCell(row, sheetColStart + source.col(), source);
+                clipboard.applyCell(sheet, row, sheetColStart + source.col(), source);
             }
         }
         lattLayout.updateRange(range[0], range[1], range[2], range[3]);
@@ -2007,7 +1575,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         postText("已向下填充");
     }
 
-    private void fillRight() {
+    void fillRight() {
         var range = selectedDataRange();
         if (range == null) {
             return;
@@ -2025,12 +1593,12 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             return;
         }
         saveHistory();
-        var sources = snapshotCells(sheetRowStart, sheetColStart, sheetRowEnd, sheetColStart,
+        var sources = clipboard.snapshotCells(sheet, sheetRowStart, sheetColStart, sheetRowEnd, sheetColStart,
             sheetRowStart, sheetColStart);
         sheet.clearRange(sheetRowStart, sheetColStart + 1, sheetRowEnd, sheetColEnd);
         for (var col = sheetColStart + 1; col <= sheetColEnd; col++) {
             for (var source : sources) {
-                applyClipboardCell(sheetRowStart + source.row(), col, source);
+                clipboard.applyCell(sheet, sheetRowStart + source.row(), col, source);
             }
         }
         lattLayout.updateRange(range[0], range[1], range[2], range[3]);
@@ -2038,24 +1606,25 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         postText("已向右填充");
     }
 
-    private void pasteClipboard() {
+    void pasteClipboard() {
         var range = selectedDataRange();
         if (range == null) {
             return;
         }
-        if (clipboard == null) {
+        var content = clipboard.data();
+        if (content == null) {
             postText("剪贴板为空");
             return;
         }
         var targetRowStart = range[1] - 1;
         var targetColStart = range[0] - 1;
-        if (targetRowStart + clipboard.rows() > ExcelSheet.MAX_ROWS
-                || targetColStart + clipboard.cols() > ExcelSheet.MAX_COLUMNS) {
+        if (targetRowStart + content.rows() > ExcelSheet.MAX_ROWS
+                || targetColStart + content.cols() > ExcelSheet.MAX_COLUMNS) {
             postText("粘贴范围超出工作表");
             return;
         }
-        var targetRowEnd = targetRowStart + clipboard.rows() - 1;
-        var targetColEnd = targetColStart + clipboard.cols() - 1;
+        var targetRowEnd = targetRowStart + content.rows() - 1;
+        var targetColEnd = targetColStart + content.cols() - 1;
         var targetMerges = new ArrayList<ExcelMerge>();
         for (var merge : sheet.getMerges()) {
             if (!merge.intersects(targetRowStart, targetColStart, targetRowEnd, targetColEnd)) {
@@ -2067,7 +1636,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             }
             targetMerges.add(merge);
         }
-        for (var merge : clipboard.merges()) {
+        for (var merge : content.merges()) {
             var rowStart = targetRowStart + merge.rowStart();
             var colStart = targetColStart + merge.colStart();
             var rowEnd = targetRowStart + merge.rowEnd();
@@ -2097,10 +1666,11 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             sheet.unmerge(merge.rowStart(), merge.colStart());
         }
         sheet.clearRange(targetRowStart, targetColStart, targetRowEnd, targetColEnd);
-        for (var cell : clipboard.cells()) {
-            applyClipboardCell(targetRowStart + cell.row(), targetColStart + cell.col(), cell);
+        for (var cell : content.cells()) {
+            clipboard.applyCell(sheet, targetRowStart + cell.row(), targetColStart + cell.col(), cell);
         }
-        for (var merge : clipboard.merges()) {
+        lattLayout.updateRange(targetColStart + 1, targetRowStart + 1, targetColEnd + 1, targetRowEnd + 1);
+        for (var merge : content.merges()) {
             var rowStart = targetRowStart + merge.rowStart();
             var colStart = targetColStart + merge.colStart();
             var rowEnd = targetRowStart + merge.rowEnd();
@@ -2118,58 +1688,20 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
         lattLayout.updateRange(targetColStart + 1, targetRowStart + 1, targetColEnd + 1, targetRowEnd + 1);
         selector.invalidate();
+        syncInput();
+        var pastePage = activePage;
+        var pasteColStart = targetColStart;
+        var pasteRowStart = targetRowStart;
+        var pasteColEnd = targetColEnd;
+        var pasteRowEnd = targetRowEnd;
+        selector.post(() -> {
+            if (selector != null && activePage == pastePage) {
+                selector.selectRangeImmediate(pasteColStart + 1, pasteRowStart + 1,
+                    pasteColEnd + 1, pasteRowEnd + 1);
+                syncInput();
+            }
+        });
         postText("已粘贴");
-    }
-
-    private boolean captureClipboard(int[] range) {
-        var rowStart = range[1] - 1;
-        var colStart = range[0] - 1;
-        var rowEnd = range[3] - 1;
-        var colEnd = range[2] - 1;
-        var cells = snapshotCells(rowStart, colStart, rowEnd, colEnd, rowStart, colStart);
-        var merges = new ArrayList<ClipboardMerge>();
-        for (var merge : sheet.getContainedMerges(rowStart, colStart, rowEnd, colEnd)) {
-            merges.add(new ClipboardMerge(
-                merge.rowStart() - rowStart, merge.colStart() - colStart,
-                merge.rowEnd() - rowStart, merge.colEnd() - colStart
-            ));
-        }
-        clipboard = new SheetClipboard(rowEnd - rowStart + 1, colEnd - colStart + 1, cells, merges);
-        return true;
-    }
-
-    private List<ClipboardCell> snapshotCells(int rowStart, int colStart, int rowEnd, int colEnd,
-                                             int originRow, int originCol) {
-        var cells = new ArrayList<ClipboardCell>();
-        for (var row = rowStart; row <= rowEnd; row++) {
-            for (var col = colStart; col <= colEnd; col++) {
-                var cell = sheet.getCell(row, col);
-                if (cell == null) {
-                    continue;
-                }
-                cells.add(new ClipboardCell(
-                    row - originRow, col - originCol, cell.getType(), cell.getText(),
-                    cell.getNumber(), cell.getBoolean(), cell.getStyleId()
-                ));
-            }
-        }
-        return cells;
-    }
-
-    private void applyClipboardCell(int row, int col, ClipboardCell source) {
-        var styleId = source.styleId();
-        switch (source.type()) {
-            case BLANK -> {
-                if (styleId >= 0) {
-                    sheet.setCellStyle(row, col, styleId);
-                }
-            }
-            case TEXT -> sheet.setText(row, col, source.text()).setStyleId(styleId);
-            case NUMBER -> sheet.setNumber(row, col, source.number()).setStyleId(styleId);
-            case BOOLEAN -> sheet.setBoolean(row, col, source.bool()).setStyleId(styleId);
-            case FORMULA -> sheet.setFormula(row, col, source.text()).setStyleId(styleId);
-            case ERROR -> sheet.setError(row, col, source.text()).setStyleId(styleId);
-        }
     }
 
     private void mergeSelection() {
@@ -2180,8 +1712,6 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             postText("整行/整列选区请使用行列操作");
             return;
         }
-        cancelPendingEditMenu();
-        dismissEditMenu();
         var colStart = selector.getColStart();
         var rowStart = selector.getRowStart();
         var colEnd = selector.getColEnd();
@@ -2234,6 +1764,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             return;
         }
         selector.invalidate();
+        updateBottomButtons();
         postText("已合并");
     }
 
@@ -2265,6 +1796,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             return;
         }
         selector.invalidate();
+        updateBottomButtons();
         postText("已取消合并");
     }
 
@@ -2285,8 +1817,6 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (col == 0 && row == 0) {
             return false;
         }
-        cancelPendingEditMenu();
-        dismissEditMenu();
         if (col == 0) {
             selector.selectWholeRows(row, row);
             syncInput();
@@ -2314,7 +1844,6 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         lastTapTime = 0;
         lastTapCol = -1;
         lastTapRow = -1;
-        showEditMenu();
         return true;
     }
 
@@ -2366,7 +1895,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
     }
 
-    private void freezeAtSelectedCell() {
+    void freezeAtSelectedCell() {
         if (selector == null || lattLayout == null) {
             return;
         }
@@ -2387,130 +1916,14 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         lattLayout.setFreezeCols(1 + frozenColumns);
         lattLayout.setFreezeRows(1 + frozenRows);
         selector.invalidate();
-    }
-
-    private void scheduleEditMenu() {
-        cancelPendingEditMenu();
-        pendingEditMenu = () -> {
-            pendingEditMenu = null;
-            showEditMenu();
-        };
-        selector.postDelayed(pendingEditMenu, DOUBLE_TAP_TIMEOUT);
-    }
-
-    private void cancelPendingEditMenu() {
-        if (pendingEditMenu != null && selector != null) {
-            selector.removeCallbacks(pendingEditMenu);
-        }
-        pendingEditMenu = null;
-    }
-
-    private void dismissEditMenu() {
-        if (editMenu != null && editMenu.isShowing()) {
-            editMenu.dismiss();
-        }
-    }
-
-    // 单元格操作菜单
-    private PopupWindow createEditMenu(boolean merged) {
-        var menu = Linear(panel -> {
-            panel.widthDp(120)
-            .paddingDp(4)
-            .vertical();
-            panel.background(panelBackground(color(M_COLOR_SURFACE_CONTAINER_HIGH), 12, 1, color(M_COLOR_OUTLINE_VARIANT)));
-            panel.add(Text(item -> {
-                item.size(-1, -2)
-                .text("编辑")
-                .textSizeDp(15)
-                .textColor(color(M_COLOR_ON_SURFACE))
-                .paddingDp(16, 10, 16, 10)
-                .background(drawable(android.R.attr.selectableItemBackground))
-                .onClick(v -> {
-                    dismissEditMenu();
-                    showEditor();
-                });
-            }));
-            panel.add(Text(item -> {
-                item.size(-1, -2)
-                .text("冻结窗格")
-                .textSizeDp(15)
-                .textColor(color(M_COLOR_ON_SURFACE))
-                .paddingDp(16, 10, 16, 10)
-                .background(drawable(android.R.attr.selectableItemBackground))
-                .onClick(v -> {
-                    dismissEditMenu();
-                    freezeAtSelectedCell();
-                });
-            }));
-            if (merged) {
-                panel.add(Text(item -> {
-                    item.size(-1, -2)
-                    .text("取消合并")
-                    .textSizeDp(15)
-                    .textColor(color(M_COLOR_ON_SURFACE))
-                    .paddingDp(16, 10, 16, 10)
-                    .background(drawable(android.R.attr.selectableItemBackground))
-                    .onClick(v -> {
-                        dismissEditMenu();
-                        unmergeSelection();
-                    });
-                }));
-            }
-        }).get();
-        var width = dp2px(120);
-        menu.measure(
-            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-        );
-        var popup = new PopupWindow(menu, width, menu.getMeasuredHeight(), true);
-        popup.setOutsideTouchable(true);
-        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        return popup;
-    }
-
-    private void showEditMenu() {
-        if (selector == null || lattLayout == null) {
-            return;
-        }
-        var col = selector.getColStart();
-        var row = selector.getRowStart();
-        if (col < 1 || row < 1) {
-            return;
-        }
-        if (editMenu != null && editMenu.isShowing()) {
-            editMenu.dismiss();
-        }
-        editMenu = createEditMenu(sheet.getMergeAt(row - 1, col - 1) != null);
-        var display = new Rect();
-        selector.getWindowVisibleDisplayFrame(display);
-        var menuWidth = editMenu.getWidth();
-        var menuHeight = editMenu.getHeight();
-        if (display.width() <= 0 || display.height() <= 0) {
-            return;
-        }
-        try {
-            var location = new int[2];
-            lattLayout.getLocationOnScreen(location);
-            var cellLeft = location[0] + (int) lattLayout.getColX(col);
-            var cellTop = location[1] + (int) lattLayout.getRowY(row);
-            var cellBottom = cellTop + lattLayout.getRowHeight(row);
-            var gap = dp2px(4);
-            var x = Math.max(display.left, Math.min(cellLeft, display.right - menuWidth));
-            var y = cellBottom + gap;
-            if (y + menuHeight > display.bottom) {
-                y = cellTop - menuHeight - gap;
-            }
-            y = Math.max(display.top, Math.min(y, display.bottom - menuHeight));
-            editMenu.showAtLocation(selector, Gravity.TOP | Gravity.START, x, y);
-        } catch (RuntimeException ignored) {
-        }
+        updateBottomButtons();
     }
 
     private void showEditor() {
         showEditor(false);
     }
 
-    private void showEditor(boolean batch) {
+    void showEditor(boolean batch) {
         if (selector == null || editorLayer == null || inputEdit == null) {
             return;
         }
@@ -2519,8 +1932,6 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (col < 1 || row < 1) {
             return;
         }
-        cancelPendingEditMenu();
-        dismissEditMenu();
         batchEditing = batch;
         syncInput();
         editorShowing = true;
@@ -2596,19 +2007,10 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         return bg;
     }
 
-    private Drawable buttonBackground() {
-        var bg = panelBackground(color(X_COLOR_PRIMARY), 20, 0, 0);
-        return new LayerDrawable(new Drawable[] {
-            bg, drawable(android.R.attr.selectableItemBackground)
-        });
-    }
-
     private Drawable gridBackground(ExcelCellStyle style, boolean ripple) {
         var bg = new GradientDrawable();
         bg.setColor(style.fillColor());
         if (style.border()) {
-            bg.setStroke(dp2px(1), color(X_COLOR_PRIMARY));
-        } else {
             bg.setStroke((int) dpToPx(0.5f), color(M_COLOR_OUTLINE_VARIANT));
         }
         if (!ripple) {
@@ -2620,7 +2022,11 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     }
 
     private TextHolder textHolder(ExcelCellStyle style) {
-        return new TextHolder(Text(text -> applyTextStyle(text, style)));
+        return new TextHolder(Text(text -> applyTextStyle(text, style, 0, 0)));
+    }
+
+    private TextHolder navTextHolder() {
+        return new TextHolder(Text(text -> applyTextStyle(text, navStyle, 8, 6)));
     }
 
     private void bindMeasureHolder(ExcelCellStyle style, String text) {
@@ -2629,14 +2035,19 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     }
 
     private void applyTextStyle(RefText<TextView, ?> text, ExcelCellStyle style) {
+        applyTextStyle(text, style, 0, 0);
+    }
+
+    private void applyTextStyle(RefText<TextView, ?> text, ExcelCellStyle style,
+                                float horizontalPaddingDp, float verticalPaddingDp) {
         var view = text.ref();
         text.size(-2, -2)
         .textSizeDp(style.textSizeSp())
         .textColor(style.textColor())
         .gravity(gravity(style))
-        .paddingHorizontalDp(8)
-        .paddingVerticalDp(6)
-        .background(gridBackground(style, true));
+        .paddingHorizontalDp(horizontalPaddingDp)
+        .paddingVerticalDp(verticalPaddingDp)
+        .background(gridBackground(style, false));
         var typeface = 0;
         if (style.bold()) {
             typeface |= Typeface.BOLD;
@@ -2670,10 +2081,12 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     private class Adapter extends LattLayout.Adapter {
 
+        private final SheetPage page;
         private final ExcelSheet targetSheet;
         private final LattLayout targetLayout;
 
-        public Adapter(ExcelSheet targetSheet, LattLayout targetLayout) {
+        public Adapter(SheetPage page, ExcelSheet targetSheet, LattLayout targetLayout) {
+            this.page = page;
             this.targetSheet = targetSheet;
             this.targetLayout = targetLayout;
         }
@@ -2706,7 +2119,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             if (type == LATT_TYPE_CORNER) {
                 return new CornerHolder();
             }
-            return textHolder(navStyle);
+            return navTextHolder();
         }
 
         @Override
@@ -2721,8 +2134,8 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 );
                 t.text.ref().measure(-2, -2);
                 var w = t.text.ref().getMeasuredWidth();
-                if (w > leftNavWidth) {
-                    leftNavWidth = w;
+                if (w > page.leftNavWidth) {
+                    page.leftNavWidth = w;
                     runOnUI(() -> targetLayout.setUserWidth(0, w, LattLayout.DIMEN_GRAVITY_START));
                 }
             } else if (type >= STYLE_TYPE_BASE) {
@@ -2800,7 +2213,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
         public CornerHolder() {
             super(new CornerView());
-            contentView.setBackground(gridBackground(navStyle, true));
+            contentView.setBackground(gridBackground(navStyle, false));
             contentView.setOnClickListener(v -> scrollToOrigin());
         }
 

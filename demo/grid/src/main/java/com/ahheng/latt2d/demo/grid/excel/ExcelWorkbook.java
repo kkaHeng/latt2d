@@ -23,6 +23,10 @@ public class ExcelWorkbook {
         return styles.get(styleId);
     }
 
+    public int getStyleCount() {
+        return styles.size();
+    }
+
     public void mergeStylesFrom(ExcelWorkbook other) {
         for (var style : other.styles) {
             addStyle(style);

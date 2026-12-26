@@ -585,14 +585,6 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
     	return rowEnd;
     }
 
-    public void select(int colStart, int rowStart) {
-        selectRange(colStart, rowStart, colStart, rowStart, true);
-    }
-
-    public void selectImmediate(int colStart, int rowStart) {
-        selectRange(colStart, rowStart, colStart, rowStart, false);
-    }
-
     public void selectRange(int colStart, int rowStart, int colEnd, int rowEnd) {
         selectRange(colStart, rowStart, colEnd, rowEnd, true);
     }
