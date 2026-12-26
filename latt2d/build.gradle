@@ -10,6 +10,7 @@ android {
     defaultConfig {
         minSdk 21
         versionName project.findProperty('version.name')
+        consumerProguardFiles 'consumer-rules.pro'
     }
 
     compileOptions {
