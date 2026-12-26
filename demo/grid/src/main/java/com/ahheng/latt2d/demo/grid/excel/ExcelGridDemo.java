@@ -21,6 +21,7 @@ import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.PopupWindow;
 import android.widget.TextView;
 
@@ -78,7 +79,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private BottomSheetDialog styleDialog; // 样式面板
     private BottomSheetDialog selectionDialog; // 选区操作面板
     private BottomSheetDialog rowColumnDialog; // 行列操作面板
-    private BottomSheetDialog sheetDialog; // 工作表管理面板
+    private PopupMenu sheetMenu; // 工作表标签菜单
     private NoSwipeViewPager sheetPager; // 工作表分页
     private SheetPagerAdapter sheetPagerAdapter; // 工作表分页适配器
     private final List<SheetPage> sheetPages = new ArrayList<>(); // 工作表页面
@@ -282,6 +283,19 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 root.size(-1, -1)
                 .vertical()
                 .backgroundColor(color(M_COLOR_SURFACE_CONTAINER_LOW));
+            root.add(Frame(HorizontalScrollView.class, tabs -> {
+                tabs.size(-1, -2)
+                .marginDp(12, 8, 12, 0);
+                sheetTabsScroll = tabs.ref();
+                sheetTabsScroll.setHorizontalScrollBarEnabled(false);
+                tabs.add(Linear(row -> {
+                    row.size(-2, -2)
+                    .paddingDp(0, 4, 0, 4)
+                    .gravity(Gravity.CENTER_VERTICAL)
+                    .horizontal();
+                    sheetTabs = row.ref();
+                }));
+            }));
             root.add(Linear(card -> {
                 root.weight(card, 1);
                 card.vertical()
@@ -289,19 +303,6 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 .background(panelBackground(color(M_COLOR_SURFACE_CONTAINER_LOWEST), 18, 1, color(M_COLOR_OUTLINE_VARIANT)));
                 card.ref().setClipToOutline(true);
                 card.ref().setElevation(dp2px(1));
-                card.add(Frame(HorizontalScrollView.class, tabs -> {
-                    tabs.size(-1, -2)
-                    .backgroundColor(color(M_COLOR_SURFACE_CONTAINER_LOW));
-                    sheetTabsScroll = tabs.ref();
-                    sheetTabsScroll.setHorizontalScrollBarEnabled(false);
-                    tabs.add(Linear(row -> {
-                        row.size(-2, -2)
-                        .paddingDp(12, 8, 12, 8)
-                        .gravity(Gravity.CENTER_VERTICAL)
-                        .horizontal();
-                        sheetTabs = row.ref();
-                    }));
-                }));
                 card.layout(NoSwipeViewPager.class, new LinearLayout.LayoutParams(-1, 0, 1), vp -> {
                     sheetPager = vp.ref();
                     sheetPagerAdapter = new SheetPagerAdapter();
@@ -469,9 +470,9 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             rowColumnDialog.dismiss();
             rowColumnDialog = null;
         }
-        if (sheetDialog != null) {
-            sheetDialog.dismiss();
-            sheetDialog = null;
+        if (sheetMenu != null) {
+            sheetMenu.dismiss();
+            sheetMenu = null;
         }
     }
 
@@ -509,19 +510,23 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             chip.setContentDescription("工作表 " + item.getName());
             var index = i;
             chip.setOnClickListener(v -> selectSheet(index));
+            chip.setOnLongClickListener(v -> {
+                showSheetTabMenu(v, index);
+                return true;
+            });
             var params = new LinearLayout.LayoutParams(-2, -2);
             params.setMarginEnd(dp2px(8));
             sheetTabs.addView(chip, params);
         }
         var add = new Chip(getActivity());
         add.setChipText("＋");
-        add.setContentDescription("工作表管理");
+        add.setContentDescription("新增工作表");
         add.setCheckable(false);
         add.setChipBackgroundColor(ColorStateList.valueOf(color(M_COLOR_SURFACE_CONTAINER_HIGH)));
         add.setChipStrokeColor(ColorStateList.valueOf(color(M_COLOR_OUTLINE_VARIANT)));
         add.setChipStrokeWidth(dp2px(1));
         add.setTextColor(color(M_COLOR_ON_SURFACE_VARIANT));
-        add.setOnClickListener(v -> showSheetPanel());
+        add.setOnClickListener(v -> addSheetWithDialog());
         var addParams = new LinearLayout.LayoutParams(-2, -2);
         addParams.setMarginEnd(dp2px(8));
         sheetTabs.addView(add, addParams);
@@ -534,69 +539,32 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
     }
 
-    private void showSheetPanel() {
-        if (sheetDialog != null) {
-            sheetDialog.dismiss();
+    private void showSheetTabMenu(View anchor, int index) {
+        if (index < 0 || index >= workbook.getSheets().size()) {
+            return;
         }
-        if (styleDialog != null) {
-            styleDialog.dismiss();
+        if (sheetMenu != null) {
+            sheetMenu.dismiss();
         }
-        if (selectionDialog != null) {
-            selectionDialog.dismiss();
-        }
-        if (rowColumnDialog != null) {
-            rowColumnDialog.dismiss();
-        }
-        cancelPendingEditMenu();
-        dismissEditMenu();
-        var dialog = new BottomSheetDialog(getActivity(),
-            com.ahheng.latt2d.demo.R.style.Theme_App_BottomSheetDialog);
-        dialog.setOnDismissListener(d -> {
-            if (sheetDialog == dialog) {
-                sheetDialog = null;
+        var menu = new PopupMenu(getActivity(), anchor, 0, X_POPUP_MENU_STYLE, 0);
+        menu.getMenu().add(0, 1, 0, "重命名工作表");
+        var delete = menu.getMenu().add(0, 2, 1, "删除工作表");
+        delete.setEnabled(workbook.getSheets().size() > 1);
+        menu.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == 1) {
+                renameSheet(index);
+            } else if (item.getItemId() == 2) {
+                deleteSheet(index);
+            }
+            return true;
+        });
+        sheetMenu = menu;
+        menu.setOnDismissListener(m -> {
+            if (sheetMenu == m) {
+                sheetMenu = null;
             }
         });
-        sheetDialog = dialog;
-        var content = Scroll(scroll -> {
-            scroll.size(-1, -2);
-            scroll.add(Linear(panel -> {
-                panel.size(-1, -2)
-                .paddingDp(16)
-                .vertical();
-                panel.add(Text(title -> {
-                    title.text("工作表")
-                    .textSizeDp(18)
-                    .textColor(color(M_COLOR_ON_SURFACE))
-                    .typeface(Typeface.BOLD);
-                }));
-                panel.add(Linear(line -> {
-                    line.size(-1, -2)
-                    .marginTopDp(8)
-                    .gravity(Gravity.CENTER_VERTICAL)
-                    .horizontal();
-                    line.add(actionChip("新增工作表", () -> {
-                        dialog.dismiss();
-                        addSheetWithDialog();
-                    }));
-                    line.add(actionChip("重命名当前", () -> {
-                        dialog.dismiss();
-                        renameCurrentSheet();
-                    }));
-                }));
-                panel.add(Linear(line -> {
-                    line.size(-1, -2)
-                    .marginTopDp(8)
-                    .gravity(Gravity.CENTER_VERTICAL)
-                    .horizontal();
-                    line.add(actionChip("删除当前", () -> {
-                        dialog.dismiss();
-                        deleteCurrentSheet();
-                    }));
-                }));
-            }));
-        }).get();
-        dialog.setContentView(content);
-        dialog.show();
+        menu.show();
     }
 
     private void addSheetWithDialog() {
@@ -623,13 +591,14 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         });
     }
 
-    private void renameCurrentSheet() {
-        if (sheet == null) {
+    private void renameSheet(int index) {
+        if (index < 0 || index >= workbook.getSheets().size()) {
             return;
         }
-        promptSheetName("重命名工作表", sheet.getName(), name -> {
+        var target = workbook.getSheets().get(index);
+        promptSheetName("重命名工作表", target.getName(), name -> {
             try {
-                workbook.renameSheet(workbook.getActiveSheetIndex(), name);
+                workbook.renameSheet(index, name);
                 refreshSheetTabs();
                 postText("已重命名");
                 return true;
@@ -640,21 +609,20 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         });
     }
 
-    private void deleteCurrentSheet() {
-        if (sheet == null) {
+    private void deleteSheet(int index) {
+        if (index < 0 || index >= workbook.getSheets().size()) {
             return;
         }
         if (sheetPages.size() <= 1) {
             postText("至少保留一个工作表");
             return;
         }
-        var name = sheet.getName();
+        var name = workbook.getSheets().get(index).getName();
         new MaterialAlertDialogBuilder(getActivity())
             .setTitle("删除工作表")
             .setMessage("确定删除“" + name + "”吗？")
             .setNegativeButton("取消", null)
             .setPositiveButton("删除", (d, which) -> {
-                var index = workbook.getActiveSheetIndex();
                 var removedPage = sheetPages.get(index);
                 if (removedPage.layoutListener != null) {
                     var em = removedPage.lattLayout.getServiceManager().get(EventListenerManager.KEY);
@@ -666,8 +634,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 sheetPages.remove(index);
                 workbook.removeSheet(index);
                 sheetPagerAdapter.notifyDataSetChanged();
-                var next = Math.min(index, sheetPages.size() - 1);
-                workbook.setActiveSheet(next);
+                var next = workbook.getActiveSheetIndex();
                 sheetPager.setCurrentItem(next, false);
                 activatePage(next);
                 refreshSheetTabs();
@@ -701,9 +668,11 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (input.getText() != null) {
             input.setSelection(input.getText().length());
         }
-        var box = new TextInputLayout(getActivity());
+        var box = new TextInputLayout(getActivity(), null,
+            com.google.android.material.R.attr.textInputOutlinedStyle);
         box.setHint("工作表名称");
-        box.addView(input);
+        box.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE);
+        box.addView(input, new LinearLayout.LayoutParams(-1, -2));
         var wrapper = new android.widget.FrameLayout(getActivity());
         var pad = dp2px(24);
         wrapper.setPadding(pad, dp2px(8), pad, 0);
@@ -837,9 +806,9 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             rowColumnDialog.dismiss();
             rowColumnDialog = null;
         }
-        if (sheetDialog != null) {
-            sheetDialog.dismiss();
-            sheetDialog = null;
+        if (sheetMenu != null) {
+            sheetMenu.dismiss();
+            sheetMenu = null;
         }
         super.onPause();
     }
@@ -860,17 +829,18 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             rowColumnDialog.dismiss();
             rowColumnDialog = null;
         }
-        if (sheetDialog != null) {
-            sheetDialog.dismiss();
-            sheetDialog = null;
+        if (sheetMenu != null) {
+            sheetMenu.dismiss();
+            sheetMenu = null;
         }
         super.onDestroy();
     }
 
     @Override
     protected boolean onBack() {
-        if (sheetDialog != null && sheetDialog.isShowing()) {
-            sheetDialog.dismiss();
+        if (sheetMenu != null) {
+            sheetMenu.dismiss();
+            sheetMenu = null;
             return true;
         }
         if (rowColumnDialog != null && rowColumnDialog.isShowing()) {
@@ -1007,9 +977,6 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
         if (rowColumnDialog != null) {
             rowColumnDialog.dismiss();
-        }
-        if (sheetDialog != null) {
-            sheetDialog.dismiss();
         }
         var dialog = new BottomSheetDialog(getActivity(),
             com.ahheng.latt2d.demo.R.style.Theme_App_BottomSheetDialog);
@@ -1435,9 +1402,6 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (rowColumnDialog != null) {
             rowColumnDialog.dismiss();
         }
-        if (sheetDialog != null) {
-            sheetDialog.dismiss();
-        }
         var dialog = new BottomSheetDialog(getActivity(),
             com.ahheng.latt2d.demo.R.style.Theme_App_BottomSheetDialog);
         dialog.setOnDismissListener(d -> {
@@ -1553,9 +1517,6 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
         if (rowColumnDialog != null) {
             rowColumnDialog.dismiss();
-        }
-        if (sheetDialog != null) {
-            sheetDialog.dismiss();
         }
         var current = new ExcelCellStyle[]{sheet.getStyle(row - 1, col - 1)};
         var fillColors = new int[]{
