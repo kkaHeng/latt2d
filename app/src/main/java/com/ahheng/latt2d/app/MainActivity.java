@@ -25,7 +25,12 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
     private static final long STAGE3_START_MS = 5000L; // 第三阶段起点(方块落定后停留片刻)
     private static final long TYPE_START_MS = 7500L; // 网格成型后打字机开始
     private static final long STAGE4_FADE_MS = 10000L; // 第四阶段:文字与细网格开始渐隐
-    private static final long TOTAL_MS = 14000L; // 当前动画总时长，之后继续往后接
+    private static final long STAGE5_START_MS = 14200L; // 第五阶段:中心出现 4:3 圆角矩形
+    private static final long STAGE6_LINE_FADE_MS = 19800L; // 第六阶段:两条主线和全屏网格渐隐
+    private static final long STAGE6_BOX_FADE_MS = 20600L; // 圆角矩形与眼睛接着渐隐
+    private static final long STAGE6_GO_HOME_MS = 21350L; // 矩形与眼睛消失后淡入主页
+    private static final long TOTAL_MS = 22000L; // 总时长兜底，正常会在跳主页时结束
+    private static final int TECH_BLUE = 0xFF1A8CFF; // 科技蓝(硬编码)
 
     private static final String[] DATA_POOL = {
         "17", "42", "86", "3", "128", "64", "9", "205", "31", "77", "0", "55",
@@ -38,6 +43,7 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
 
     private ValueAnimator animator;
     private float timeMs; // 当前时间轴位置(毫秒)
+    private boolean left; // 已跳转到主页
     private DropBlock[] dropBlocks; // 第二阶段要落下的方块，顺序和位置写死
     private String[][] cellTexts; // 每格预写的 3 条短数据
 
@@ -57,15 +63,31 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         animator.addUpdateListener(a -> {
             timeMs = (float) a.getAnimatedValue();
             animView.invalidate();
+            if (timeMs >= STAGE6_GO_HOME_MS) {
+                goHome(true);
+            }
         });
         animator.start();
     }
 
     private void goHome() {
-        if (isFinishing() || isDestroyed()) {
+        goHome(false);
+    }
+
+    private void goHome(boolean firstStart) {
+        if (left || isFinishing() || isDestroyed()) {
             return;
         }
-        startActivity(new Intent(this, HomeActivity.class));
+        left = true;
+        if (animator != null) {
+            animator.cancel();
+            animator = null;
+        }
+        var intent = new Intent(this, HomeActivity.class);
+        if (firstStart) {
+            intent.putExtra(HomeActivity.EXTRA_FIRST_START, true);
+        }
+        startActivity(intent);
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
         finish();
     }
@@ -173,20 +195,25 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         var rightFinal = lerp(right, w - cx0, back);
         var upFinal = lerp(up, cy0, back);
         var downFinal = lerp(down, h - cy0, back);
-        if (t >= 10800f) {
+        // 第六阶段:两条主线随网格一起渐隐
+        var mainLineAlpha = 1f - easeInOut(phase(t, STAGE6_LINE_FADE_MS, STAGE6_LINE_FADE_MS + 700f));
+        if (t >= 10800f && mainLineAlpha > 0f) {
             if (rightFinal + leftFinal > 0.5f || downFinal + upFinal > 0.5f) {
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeCap(Paint.Cap.ROUND);
                 paint.setStrokeWidth(lerp(dp2px(3f), dp2px(2f), shrink));
                 paint.setColor(color(M_COLOR_OUTLINE));
-                paint.setAlpha(255);
+                paint.setAlpha(Math.round(255f * mainLineAlpha));
                 canvas.drawLine(originX - leftFinal, originY, originX + rightFinal, originY, paint);
                 canvas.drawLine(originX, originY - upFinal, originX, originY + downFinal, paint);
             }
         }
 
-        // 第四阶段第三部分:正方形细网格从中心向四周生长，铺满全屏
-        drawFullScreenGrid(canvas, t, originX, originY, w, h);
+        // 第四阶段第三部分:正方形细网格铺满全屏(第六阶段随两条主线一起渐隐)
+        drawFullScreenGrid(canvas, t, originX, originY, w, h, mainLineAlpha);
+
+        // 第五阶段:中心 4:3 圆角矩形生长并对齐网格 → 弹出两只椭圆眼睛(第六阶段随后渐隐)
+        drawStage5(canvas, t, w, h, cx0, cy0);
 
         // 棋子画在线上面
         if (radius > 0.3f) {
@@ -384,8 +411,9 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
     }
 
     // 正方形细网格从中心十字向上下左右生长，铺满全屏(不超出屏幕边界)
-    private void drawFullScreenGrid(Canvas canvas, float t, float originX, float originY, int w, int h) {
-        if (t < 12000f) {
+    private void drawFullScreenGrid(Canvas canvas, float t, float originX, float originY, int w, int h,
+                                    float alpha) {
+        if (t < 12000f || alpha <= 0f) {
             return;
         }
         var cell = w * 0.06f; // 固定方格边长(占屏幕宽比例，全程不变)
@@ -395,7 +423,7 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         paint.setStrokeCap(Paint.Cap.BUTT);
         paint.setStrokeWidth(dp2px(1.2f));
         paint.setColor(color(M_COLOR_OUTLINE_VARIANT));
-        paint.setAlpha(255);
+        paint.setAlpha(Math.round(255f * alpha));
         var save = canvas.save();
         canvas.clipRect(0f, 0f, w, h);
 
@@ -426,6 +454,89 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         }
         canvas.restoreToCount(save);
         paint.setStrokeCap(Paint.Cap.ROUND);
+    }
+
+    // 第五阶段:矩形先按严格 4:3 从非网格位置放大到接近短边宽，再把四条边吸附到最近的网格线，最后弹出眼睛
+    private void drawStage5(Canvas canvas, float t, int w, int h, float cx0, float cy0) {
+        if (t < STAGE5_START_MS) {
+            return;
+        }
+        var stage6Alpha = 1f - easeInOut(phase(t, STAGE6_BOX_FADE_MS, STAGE6_BOX_FADE_MS + 700f));
+        if (stage6Alpha <= 0f) {
+            return;
+        }
+        var unit = (float) Math.min(w, h);
+        var cell = w * 0.06f; // 与第四阶段全屏网格格宽完全一致
+
+        // 提前算出对齐后的目标网格位置:宽度≈屏幕最小尺寸 80%，左右各跨 k 格、上下各跨 m 格对齐网格线
+        var halfCols = Math.max(1, Math.round(unit * 0.8f / (2f * cell)));
+        var halfRows = Math.max(1, Math.round(halfCols * 3f / 4f));
+        var snapLeft = cx0 - halfCols * cell;
+        var snapRight = cx0 + halfCols * cell;
+        var snapTop = cy0 - halfRows * cell;
+        var snapBottom = cy0 + halfRows * cell;
+
+        // 生长(中心固定在屏幕正中，比例严格 4:3，初始终点略错开网格后再吸附)
+        var grow = easeOut(phase(t, STAGE5_START_MS, STAGE5_START_MS + 1650f));
+        var freeW = unit * 0.86f * grow; // 终点比目标网格宽度略大一圈，吸附时退回网格线上
+        var freeH = freeW * 0.75f;
+        var left = cx0 - freeW * 0.5f;
+        var right = cx0 + freeW * 0.5f;
+        var top = cy0 - freeH * 0.5f;
+        var bottom = cy0 + freeH * 0.5f;
+
+        // 吸附网格:把四条边平滑拉到网格线上
+        var align = easeInOut(phase(t, STAGE5_START_MS + 1300f, STAGE5_START_MS + 2250f));
+        left = lerp(left, snapLeft, align);
+        right = lerp(right, snapRight, align);
+        top = lerp(top, snapTop, align);
+        bottom = lerp(bottom, snapBottom, align);
+
+        var rw = right - left;
+        var rh = bottom - top;
+        var radius = rh * 0.18f;
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setColor(TECH_BLUE);
+        paint.setAlpha(Math.round(255f * stage6Alpha));
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeWidth(Math.max(dp2px(2f), rh * 0.022f * grow));
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        if (rw > 0.5f && rh > 0.5f) {
+            canvas.drawRoundRect(left, top, right, bottom, radius, radius, paint);
+        }
+
+        // 对齐完成后:两只椭圆眼睛弹出，随后向右看 → 向左看 → 回到中间
+        var eyePop = easeOutBack(phase(t, STAGE5_START_MS + 2250f, STAGE5_START_MS + 2850f));
+        if (eyePop > 0f) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(TECH_BLUE);
+            paint.setAlpha(Math.round(255f * stage6Alpha));
+            var eyeRx = rw * 0.068f;
+            var eyeRy = rh * 0.145f;
+            var spacing = rw * 0.17f;
+            var eyeCy = top + rh * 0.5f;
+            // 眼球在眼眶内水平移动:右看(+1) → 回看中间(0) → 左看(-1) → 回到中间(0)
+            var rightLook = easeInOut(phase(t, STAGE5_START_MS + 2850f, STAGE5_START_MS + 3450f));
+            var leftLook = easeInOut(phase(t, STAGE5_START_MS + 3650f, STAGE5_START_MS + 4250f));
+            var backCenter = easeInOut(phase(t, STAGE5_START_MS + 4450f, STAGE5_START_MS + 5050f));
+            var lookX = rightLook * (1f - leftLook) - leftLook + backCenter * leftLook;
+            // 眼球朝侧边看时横向略微压扁一点，位置仍在眼眶内
+            var flatten = 1f - 0.18f * Math.abs(lookX);
+            var shiftX = lookX * rw * 0.042f;
+            var lx = cx0 - spacing + shiftX;
+            var rx = cx0 + spacing + shiftX;
+            canvas.drawOval(lx - eyeRx * flatten * eyePop, eyeCy - eyeRy * eyePop,
+                lx + eyeRx * flatten * eyePop, eyeCy + eyeRy * eyePop, paint);
+            canvas.drawOval(rx - eyeRx * flatten * eyePop, eyeCy - eyeRy * eyePop,
+                rx + eyeRx * flatten * eyePop, eyeCy + eyeRy * eyePop, paint);
+        }
+    }
+
+    private static float easeOutBack(float t) {
+        var c1 = 1.70158f;
+        var c3 = c1 + 1f;
+        var u = t - 1f;
+        return 1f + c3 * u * u * u + c1 * u * u;
     }
 
     private static float phase(float value, float from, float to) {

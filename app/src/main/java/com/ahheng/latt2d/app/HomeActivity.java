@@ -7,11 +7,14 @@ import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
@@ -51,6 +54,7 @@ import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
@@ -61,10 +65,19 @@ import eightbitlab.com.blurview.BlurView;
 // 主页:天方(磨砂玻璃风格，广度/深度分页)
 public class HomeActivity extends AppCompatActivity implements HDSL, UiMod, MResMod {
 
+    public static final String EXTRA_FIRST_START = "first_start"; // 首次启动:播放主页入场编排
+
     private ViewPager viewPager; // 分页器
     private BottomNavigationView navigation; // 底部导航
     private BlurTarget blurTarget; // 被模糊的内容(背景)
     private BackdropView backdrop; // 彩色方块物理背景
+    private View heroPanel; // 头部玻璃面板
+    private View navPanel; // 底部导航外层面板
+    private final List<View> breadthCards = new ArrayList<>(); // 广度页卡片
+    private final List<View> depthCards = new ArrayList<>(); // 深度页卡片
+    private final Handler introHandler = new Handler(Looper.getMainLooper());
+    private final List<Runnable> introTasks = new ArrayList<>();
+    private boolean introCancelled; // 页面销毁时取消入场动画
     private final Typeface mediumTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL);
 
     private final List<DemoInfo> breadthDemos = Arrays.asList(
@@ -120,7 +133,9 @@ public class HomeActivity extends AppCompatActivity implements HDSL, UiMod, MRes
                         dp2px(20) + bars.right, bars.bottom + dp2px(12));
                     return insets;
                 });
-                column.add(buildHero());
+                var hero = buildHero();
+                heroPanel = hero.ref();
+                column.add(hero);
                 column.layout(NoSwipeViewPager.class, new LinearLayout.LayoutParams(-1, 0, 1), pagerLayout -> {
                     var pager = pagerLayout.ref();
                     pager.setAdapter(new HomePagerAdapter());
@@ -134,12 +149,22 @@ public class HomeActivity extends AppCompatActivity implements HDSL, UiMod, MRes
                     });
                     viewPager = pager;
                 });
-                column.add(buildNavPanel());
+                var navBar = buildNavPanel();
+                navPanel = navBar.ref();
+                column.add(navBar);
             }), new FrameLayout.LayoutParams(-1, -1));
         }).get());
 
-        // 默认进入深度页
-        viewPager.setCurrentItem(1);
+        var firstStart = savedInstanceState == null
+            && getIntent().getBooleanExtra(EXTRA_FIRST_START, false);
+        if (firstStart) {
+            viewPager.setOffscreenPageLimit(2); // 广度、深度两页都先创建好
+            viewPager.setCurrentItem(0, false);
+            viewPager.post(this::startFirstStartIntro);
+        } else {
+            // 默认进入深度页
+            viewPager.setCurrentItem(1);
+        }
     }
 
     @Override
@@ -156,6 +181,13 @@ public class HomeActivity extends AppCompatActivity implements HDSL, UiMod, MRes
 
     @Override
     protected void onDestroy() {
+        introCancelled = true;
+        introHandler.removeCallbacksAndMessages(null);
+        for (var task : introTasks) {
+            // 任务列表里放的是取消视图动画的动作
+            task.run();
+        }
+        introTasks.clear();
         if (backdrop != null) {
             backdrop.pause();
             backdrop = null;
@@ -220,26 +252,134 @@ public class HomeActivity extends AppCompatActivity implements HDSL, UiMod, MRes
 
     // 广度页:入口卡片列表
     private View breadthPage() {
-        return demoList(breadthDemos);
+        return demoList(breadthDemos, breadthCards);
     }
 
     // 深度页:入口卡片列表
     private View depthPage() {
-        return demoList(depthDemos);
+        return demoList(depthDemos, depthCards);
     }
 
     // 入口卡片列表
-    private View demoList(List<DemoInfo> demos) {
+    private View demoList(List<DemoInfo> demos, List<View> outCards) {
+        outCards.clear();
         return Scroll(scroll -> {
             scroll.size(-1, -1).fill(true);
             scroll.ref().setClipToPadding(false);
             scroll.add(Linear(list -> {
                 list.size(-1, -2).vertical().paddingDp(0, 14, 0, 8);
                 for (var i = 0; i < demos.size(); i++) {
-                    list.add(demoCard(demos.get(i), i));
+                    var card = demoCard(demos.get(i), i);
+                    outCards.add(card.ref());
+                    list.add(card);
                 }
             }));
         }).get();
+    }
+
+    // 第七阶段入场:头部与广度页卡片 → 自动切深度页 → 深度页卡片 → 底部导航栏
+    private void startFirstStartIntro() {
+        if (introCancelled || isFinishing() || isDestroyed()) {
+            return;
+        }
+        var screenH = getWindow().getDecorView().getHeight();
+        if (screenH <= 0) {
+            screenH = getScreenHeight();
+        }
+        var marginPx = dp2px(24);
+
+        // 先把所有要入场的元素藏到屏幕底边以下，父容器临时放开裁剪，保证能从屏幕底部飞上来
+        // 临时放开所有父容器的裁剪，让卡片能从列表框外飞上来
+        setGroupClip(viewPager, false);
+        for (var i = 0; i < viewPager.getChildCount(); i++) {
+            setGroupClip(viewPager.getChildAt(i), false);
+            var child = viewPager.getChildAt(i);
+            if (child instanceof ViewGroup group) {
+                for (var j = 0; j < group.getChildCount(); j++) {
+                    setGroupClip(group.getChildAt(j), false);
+                }
+            }
+        }
+
+        var allViews = new ArrayList<View>();
+        if (heroPanel != null) allViews.add(heroPanel);
+        allViews.addAll(breadthCards);
+        allViews.addAll(depthCards);
+        if (navPanel != null) allViews.add(navPanel);
+
+        for (var v : allViews) {
+            var loc = new int[2];
+            v.getLocationOnScreen(loc);
+            // 让元素顶边刚好落在屏幕底边下方一点
+            var startOffset = screenH - loc[1] + marginPx;
+            v.setTranslationY(Math.max(marginPx, startOffset));
+            v.setAlpha(0f);
+        }
+
+        introTasks.add(() -> {
+            for (var v : allViews) {
+                v.animate().cancel();
+                v.setAlpha(1f);
+                v.setTranslationY(0f);
+            }
+        });
+
+        // 1. 头部玻璃面板与广度页卡片从底部依次就位
+        riseFromBottom(heroPanel, 0, 480);
+        for (var i = 0; i < breadthCards.size(); i++) {
+            riseFromBottom(breadthCards.get(i), 60 + i * 60L, 480);
+        }
+
+        // 2. 广度页就位后自动切到深度页，深度页卡片依次从底部就位
+        scheduleIntro(1250, () -> {
+            viewPager.setCurrentItem(1, true);
+            navigation.setSelectedItemId(1);
+        });
+        for (var i = 0; i < depthCards.size(); i++) {
+            riseFromBottom(depthCards.get(i), 1450 + i * 65L, 480);
+        }
+
+        // 3. 最后底部导航栏从底部就位，结束后恢复裁剪与预取设置
+        riseFromBottom(navPanel, 2450, 500);
+        scheduleIntro(3100, () -> {
+            setGroupClip(viewPager, true);
+            for (var i = 0; i < viewPager.getChildCount(); i++) {
+                setGroupClip(viewPager.getChildAt(i), true);
+                var child = viewPager.getChildAt(i);
+                if (child instanceof ViewGroup group) {
+                    for (var j = 0; j < group.getChildCount(); j++) {
+                        setGroupClip(group.getChildAt(j), true);
+                    }
+                }
+            }
+            viewPager.setOffscreenPageLimit(1);
+        });
+    }
+
+    private void setGroupClip(View v, boolean clip) {
+        if (v instanceof ViewGroup group) {
+            group.setClipChildren(clip);
+        }
+    }
+
+    private void riseFromBottom(View v, long delayMs, long durationMs) {
+        if (v == null) {
+            return;
+        }
+        scheduleIntro(delayMs, () -> v.animate()
+            .translationY(0f)
+            .alpha(1f)
+            .setDuration(durationMs)
+            .setInterpolator(new DecelerateInterpolator(2f))
+            .start());
+    }
+
+    private void scheduleIntro(long delayMs, Runnable action) {
+        introHandler.postDelayed(() -> {
+            if (!introCancelled && !isDestroyed()) {
+                action.run();
+            }
+        }, delayMs);
     }
 
     // 入口卡片(磨砂玻璃:背景模糊 + 细边框 + 序号徽标)
