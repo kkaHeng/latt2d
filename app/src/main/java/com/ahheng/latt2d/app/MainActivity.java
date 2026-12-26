@@ -24,7 +24,8 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
     private static final int COLS = 9; // 底部落块固定列数
     private static final long STAGE3_START_MS = 5000L; // 第三阶段起点(方块落定后停留片刻)
     private static final long TYPE_START_MS = 7500L; // 网格成型后打字机开始
-    private static final long TOTAL_MS = 9800L; // 当前动画总时长，之后继续往后接
+    private static final long STAGE4_FADE_MS = 10000L; // 第四阶段:文字与细网格开始渐隐
+    private static final long TOTAL_MS = 14000L; // 当前动画总时长，之后继续往后接
 
     private static final String[] DATA_POOL = {
         "17", "42", "86", "3", "128", "64", "9", "205", "31", "77", "0", "55",
@@ -143,7 +144,7 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         down = lerp(stageDown, finalDown, shrinkV);
         lineY = lerp(stageLineY, cy0 - finalDown * 0.5f, shrinkV);
 
-        if (right + left > 0.5f || down + up > 0.5f) {
+        if (t < 10800f && (right + left > 0.5f || down + up > 0.5f)) {
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeWidth(lerp(dp2px(3f), dp2px(2f), shrink));
@@ -157,10 +158,35 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         // 第三阶段第一部分:方块继续下坠，在纵线终点处裁剪掉出画面
         drawDropBlocks(canvas, t, lineX, right, lineY, lineY + down, restBottom, unit);
 
-        // 第三阶段第一部分:固定行高列宽的网格线从左上角两条起点向右/向下生长
-        drawGridLines(canvas, t, lineX, lineY, right, down);
-        // 第三阶段第二部分:网格成型后每个单元格打字机显示预写的随机数据
-        drawTypewriters(canvas, t, lineX, lineY, right, down);
+        // 第四阶段第一部分:全部单元格文字与第三阶段细网格渐隐消失，只留下最初两条线
+        var gridFade = 1f - easeInOut(phase(t, STAGE4_FADE_MS, STAGE4_FADE_MS + 700f));
+        if (gridFade > 0f) {
+            drawGridLines(canvas, t, lineX, lineY, right, down, gridFade);
+            drawTypewriters(canvas, t, lineX, lineY, right, down, gridFade);
+        }
+
+        // 第四阶段第二部分:直角交点移回屏幕正中并四向生长到全屏
+        var back = easeInOut(phase(t, 10800f, 12000f));
+        var originX = lerp(lineX, cx0, back);
+        var originY = lerp(lineY, cy0, back);
+        var leftFinal = lerp(left, cx0, back);
+        var rightFinal = lerp(right, w - cx0, back);
+        var upFinal = lerp(up, cy0, back);
+        var downFinal = lerp(down, h - cy0, back);
+        if (t >= 10800f) {
+            if (rightFinal + leftFinal > 0.5f || downFinal + upFinal > 0.5f) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                paint.setStrokeWidth(lerp(dp2px(3f), dp2px(2f), shrink));
+                paint.setColor(color(M_COLOR_OUTLINE));
+                paint.setAlpha(255);
+                canvas.drawLine(originX - leftFinal, originY, originX + rightFinal, originY, paint);
+                canvas.drawLine(originX, originY - upFinal, originX, originY + downFinal, paint);
+            }
+        }
+
+        // 第四阶段第三部分:正方形细网格从中心向四周生长，铺满全屏
+        drawFullScreenGrid(canvas, t, originX, originY, w, h);
 
         // 棋子画在线上面
         if (radius > 0.3f) {
@@ -245,8 +271,9 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
     }
 
     // 固定行高列宽，从左上角横竖线起点向右/向下生长，只画落在 4:3 区间内的网格线
-    private void drawGridLines(Canvas canvas, float t, float lineX, float lineY, float right, float down) {
-        if (t < 5350f) {
+    private void drawGridLines(Canvas canvas, float t, float lineX, float lineY, float right, float down,
+                               float alpha) {
+        if (t < 5350f || alpha <= 0f) {
             return;
         }
         var cellW = gridCellW(right);
@@ -256,7 +283,7 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         paint.setStrokeCap(Paint.Cap.BUTT);
         paint.setStrokeWidth(dp2px(1.2f)); // 比主横竖线(2dp)细
         paint.setColor(color(M_COLOR_OUTLINE_VARIANT));
-        paint.setAlpha(255);
+        paint.setAlpha(Math.round(255f * alpha));
         var save = canvas.save(); // 网格线不超出纵线当前终点
         canvas.clipRect(lineX, lineY, lineX + right, lineY + down);
 
@@ -287,8 +314,9 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         }
     }
 
-    private void drawTypewriters(Canvas canvas, float t, float lineX, float lineY, float right, float down) {
-        if (t < TYPE_START_MS) {
+    private void drawTypewriters(Canvas canvas, float t, float lineX, float lineY, float right, float down,
+                                 float alpha) {
+        if (t < TYPE_START_MS || alpha <= 0f) {
             return;
         }
         var cellW = gridCellW(right);
@@ -297,7 +325,7 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         paint.setColor(color(M_COLOR_ON_SURFACE_VARIANT));
         paint.setTextAlign(Paint.Align.CENTER);
         paint.setTextSize(cellH * 0.44f);
-        paint.setAlpha(255);
+        paint.setAlpha(Math.round(255f * alpha));
         var baselineOffset = -(paint.descent() + paint.ascent()) * 0.5f;
 
         for (var row = 0; (row + 0.5f) * cellH < down - cellH * 0.1f; row++) {
@@ -353,6 +381,51 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
             this.color = color;
             this.points = points;
         }
+    }
+
+    // 正方形细网格从中心十字向上下左右生长，铺满全屏(不超出屏幕边界)
+    private void drawFullScreenGrid(Canvas canvas, float t, float originX, float originY, int w, int h) {
+        if (t < 12000f) {
+            return;
+        }
+        var cell = w * 0.06f; // 固定方格边长(占屏幕宽比例，全程不变)
+        var maxHalfX = Math.max(originX, w - originX);
+        var maxHalfY = Math.max(originY, h - originY);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.BUTT);
+        paint.setStrokeWidth(dp2px(1.2f));
+        paint.setColor(color(M_COLOR_OUTLINE_VARIANT));
+        paint.setAlpha(255);
+        var save = canvas.save();
+        canvas.clipRect(0f, 0f, w, h);
+
+        // 竖向细线:以中心 x 为基准按 k*cell 向左右排开，从中心上下方向同时伸长
+        for (var k = 1; k * cell <= maxHalfX + cell; k++) {
+            var p = easeOut(phase(t, 12000f + (k - 1) * 75f, 12750f + (k - 1) * 75f));
+            if (p <= 0f) {
+                continue;
+            }
+            var reachY = maxHalfY * p;
+            for (var dir = -1; dir <= 1; dir += 2) {
+                var x = originX + dir * k * cell;
+                canvas.drawLine(x, originY - reachY, x, originY + reachY, paint);
+            }
+        }
+
+        // 横向细线:以中心 y 为基准按 k*cell 向上下排开，从中心左右方向同时伸长
+        for (var k = 1; k * cell <= maxHalfY + cell; k++) {
+            var p = easeOut(phase(t, 12000f + (k - 1) * 65f, 12750f + (k - 1) * 65f));
+            if (p <= 0f) {
+                continue;
+            }
+            var reachX = maxHalfX * p;
+            for (var dir = -1; dir <= 1; dir += 2) {
+                var y = originY + dir * k * cell;
+                canvas.drawLine(originX - reachX, y, originX + reachX, y, paint);
+            }
+        }
+        canvas.restoreToCount(save);
+        paint.setStrokeCap(Paint.Cap.ROUND);
     }
 
     private static float phase(float value, float from, float to) {
