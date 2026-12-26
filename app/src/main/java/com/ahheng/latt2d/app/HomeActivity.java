@@ -18,6 +18,7 @@ import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -66,6 +67,7 @@ import eightbitlab.com.blurview.BlurView;
 public class HomeActivity extends AppCompatActivity implements HDSL, UiMod, MResMod {
 
     public static final String EXTRA_FIRST_START = "first_start"; // 首次启动:播放主页入场编排
+    private static final long DOUBLE_BACK_EXIT_MS = 2000L; // 双击返回退出有效间隔
 
     private ViewPager viewPager; // 分页器
     private BottomNavigationView navigation; // 底部导航
@@ -77,7 +79,9 @@ public class HomeActivity extends AppCompatActivity implements HDSL, UiMod, MRes
     private final List<View> depthCards = new ArrayList<>(); // 深度页卡片
     private final Handler introHandler = new Handler(Looper.getMainLooper());
     private final List<Runnable> introTasks = new ArrayList<>();
-    private boolean introCancelled; // 页面销毁时取消入场动画
+    private boolean introCancelled; // 页面销毁或进入后台时取消入场动画
+    private boolean introRunning; // 入场编排是否仍在进行
+    private long lastBackPressTime; // 上次按返回的时间，用于双击退出
     private final Typeface mediumTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL);
 
     private final List<DemoInfo> breadthDemos = Arrays.asList(
@@ -107,6 +111,22 @@ public class HomeActivity extends AppCompatActivity implements HDSL, UiMod, MRes
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 短时间连按两次返回才退出主页
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                var now = SystemClock.elapsedRealtime();
+                if (now - lastBackPressTime <= DOUBLE_BACK_EXIT_MS) {
+                    setEnabled(false);
+                    finishAffinity(); // 清空并关闭整个任务栈的页面
+                    android.os.Process.killProcess(android.os.Process.myPid()); // 彻底结束进程，不只退回桌面
+                    System.exit(0);
+                } else {
+                    lastBackPressTime = now;
+                    postText("再按一次退出应用");
+                }
+            }
+        });
         // 内容延伸到系统栏后面，状态栏图标明暗由主题的 windowLightStatusBar 负责
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
 
@@ -175,19 +195,25 @@ public class HomeActivity extends AppCompatActivity implements HDSL, UiMod, MRes
 
     @Override
     protected void onPause() {
+        // 打开 Demo 时主页保留实例不销毁，只暂停背景物理动画和入场动画，停止后台性能消耗
         if (backdrop != null) backdrop.pause();
+        if (introRunning) finishIntroImmediately();
         super.onPause();
+    }
+
+    private void finishIntroImmediately() {
+        introCancelled = true;
+        introRunning = false;
+        introHandler.removeCallbacksAndMessages(null);
+        for (var task : introTasks) {
+            task.run(); // 取消视图动画并复位到最终位置
+        }
+        introTasks.clear();
     }
 
     @Override
     protected void onDestroy() {
-        introCancelled = true;
-        introHandler.removeCallbacksAndMessages(null);
-        for (var task : introTasks) {
-            // 任务列表里放的是取消视图动画的动作
-            task.run();
-        }
-        introTasks.clear();
+        finishIntroImmediately();
         if (backdrop != null) {
             backdrop.pause();
             backdrop = null;
@@ -279,9 +305,10 @@ public class HomeActivity extends AppCompatActivity implements HDSL, UiMod, MRes
 
     // 第七阶段入场:头部与广度页卡片 → 自动切深度页 → 深度页卡片 → 底部导航栏
     private void startFirstStartIntro() {
-        if (introCancelled || isFinishing() || isDestroyed()) {
+        if (introCancelled || introRunning || isFinishing() || isDestroyed()) {
             return;
         }
+        introRunning = true;
         var screenH = getWindow().getDecorView().getHeight();
         if (screenH <= 0) {
             screenH = getScreenHeight();
@@ -322,6 +349,7 @@ public class HomeActivity extends AppCompatActivity implements HDSL, UiMod, MRes
                 v.setAlpha(1f);
                 v.setTranslationY(0f);
             }
+            viewPager.setOffscreenPageLimit(1);
         });
 
         // 1. 头部玻璃面板与广度页卡片从底部依次就位
@@ -342,6 +370,7 @@ public class HomeActivity extends AppCompatActivity implements HDSL, UiMod, MRes
         // 3. 最后底部导航栏从底部就位，结束后恢复裁剪与预取设置
         riseFromBottom(navPanel, 2450, 500);
         scheduleIntro(3100, () -> {
+            introRunning = false;
             setGroupClip(viewPager, true);
             for (var i = 0; i < viewPager.getChildCount(); i++) {
                 setGroupClip(viewPager.getChildAt(i), true);
@@ -353,6 +382,7 @@ public class HomeActivity extends AppCompatActivity implements HDSL, UiMod, MRes
                 }
             }
             viewPager.setOffscreenPageLimit(1);
+            introTasks.clear();
         });
     }
 

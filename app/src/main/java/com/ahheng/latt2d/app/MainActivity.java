@@ -10,27 +10,125 @@ import android.os.Bundle;
 import android.view.View;
 import android.view.animation.LinearInterpolator;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.view.WindowCompat;
 
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
 
-// 启动页:开屏动画结束后停在当前画面，点击屏幕进入主页
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+
+// 启动页:整条动画由一条线性总时钟 timeMs(毫秒) 驱动，各阶段按时间点切出局部进度绘制。
+// 几何尺寸统一以屏幕最小边 unit = min(w, h) 为基准按比例计算，不使用 dp 物理尺寸，保证不同屏幕上比例一致。
+//
+// ===================== 完整动画序列 =====================
+// 第一阶段（0 ~ 2160ms，之后停留到 2400ms）—— 五子棋十字与直角：
+//   0 ~ 960ms     : 屏幕正中心的五子棋半径从 0.16*unit 缩小到 0.045*unit。
+//   240 ~ 1008ms  : 以棋子为中心的横竖十字线对称生长，最终臂长为 0.3*unit（总长 0.6*unit）。
+//   960 ~ 2160ms  : 横线只做垂直平移、竖线只做水平平移，移向左上方目标点 (0.12*unit, 屏幕高度*0.2)。
+//   1080 ~ 2160ms : 交点在线段上的位置从中点(0)逐渐移到左端/顶端(1)，交点始终与棋子中心重合；
+//                   终点时左臂、上臂归零，形成以棋子中心为顶点、向右下开口的直角。
+//
+// 第二阶段第一部分（2400 ~ 3200ms）—— 棋子消失与框线伸长：
+//   2400 ~ 3050ms : 棋子从当前半径缩小到 0 并消失。
+//   2400 ~ 3200ms : 横线左端不动、向右生长至右边距等于左边距；竖线顶端不动、向下生长至下边距等于上边距。
+//
+// 第二阶段第二部分（3400 ~ 4700ms）—— 俄罗斯方块下落：
+//   9 列固定列宽均分横线长度；三个不同颜色、只画边框的方块依次从横线下方探出（裁掉横线以上部分），
+//   各自落在不同列区间（T 形 6~8 列、I 横条 0~3 列、O 方块 4~5 列），最后底边全部对齐纵线终点铺满最后一行。
+//
+// 第三阶段第一部分（5000 ~ 7000ms）—— 掉出画面与 4:3 网格：
+//   5000ms 起     : 三块方块从落点加速下坠，在纵线当前终点处裁剪消失，像掉出屏幕。
+//   5200 ~ 7000ms : 纵线缩短至横线的 3/4，区域达到横:纵 = 4:3；同时整体垂直中心始终保持在屏幕中心。
+//   5350 ~ 7150ms : 细网格线（宽 1.2 比例、比主线细）从左上角横竖线起点向右、向下逐行逐列生长，
+//                   行高为基准方格的 1.2 倍、列宽为行高的 2 倍，最终填满 4:3 区间且不超出。
+//
+// 第三阶段第二部分（7500ms 起，约 9200ms 全部完成）—— 打字机数据：
+//   网格成型后，每个可见单元格按预写的固定索引表依次打出 3 条短数据（带错峰启动），
+//   前两条各停留片刻后替换，第 3 条常驻显示，不画光标。
+//
+// 第四阶段（10000 ~ 13500ms）—— 全屏网格与中心十字：
+//   10000 ~ 10700ms: 所有单元格文字和 4:3 细网格一起渐隐消失，只留下最初两条主线。
+//   10800 ~ 12000ms: 两条主线交点移回屏幕正中，并四向延伸至屏幕四边（形成贯穿全屏的正中心十字）。
+//   12000 ~ 13500ms: 以屏幕最小边 6% 为固定格宽的正方形细网格从中心十字向上下左右波浪式生长，铺满全屏。
+//
+// 第五阶段（14200 ~ 19250ms）—— 科技蓝圆角矩形与眼睛：
+//   14200 ~ 15850ms: 科技蓝描边圆角矩形在屏幕正中心从无到有按 4:3 放大（中心不偏移）。
+//   15500 ~ 16450ms: 四条边吸附到附近的网格线上，最终宽度约为屏幕最小尺寸的 80%（对齐网格整数格）。
+//   16450 ~ 17050ms: 矩形内部弹出两只同色实心椭圆眼睛。
+//   17050 ~ 19250ms: 两只眼睛向右看 → 向左看 → 回到中间。
+//
+// 第六阶段（19800 ~ 21350ms）—— 过场淡出并切换主页：
+//   19800 ~ 20500ms: 两条主线和全屏细网格一起渐隐消失。
+//   20600 ~ 21300ms: 圆角矩形和两只眼睛一起渐隐消失。
+//   21350ms        : 携带 EXTRA_FIRST_START=true 消息跳转到 HomeActivity，并关闭启动页(finish)。
+//
+// 启动判断（私有目录 launch_state.json 中的 first_start 数据项）：
+//   首次打开时 first_start 为 true，立即落盘改为 false 后完整播放开屏动画，结束后带首次标记进主页。
+//   后续打开 first_start 已为 false，不加载动画视图，立即进入 HomeActivity（不带首次标记）并关闭启动页。
+//   动画播放途中不支持点击跳过。
+//
+// 第七阶段（在 HomeActivity 中执行，共约 3100ms）—— 主页 UI 入场编排：
+//   首次启动收到消息时，先将头部面板、各页列表卡片和底部导航栏放到屏幕底边以下隐藏。
+//   0 ~ 1250ms     : 先展示“广度”页，头部面板与广度列表项依次从屏幕底部上升归位。
+//   1250ms         : 自动切换到“深度”页（底部导航高亮同步切换）。
+//   1450 ~ 2250ms  : 深度页列表项依次从屏幕底部上升归位。
+//   2450 ~ 2950ms  : 底部导航栏最后从屏幕底部上升归位。
+//   3100ms         : 恢复容器裁剪和 ViewPager 预取设置，整套动画序列完全结束。
+// ========================================================
+
 public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
 
-    private static final float TARGET_ARM = 0.3f; // 直角两条边的臂长(占短边比例)
-    private static final long STAGE2_START_MS = 2400L; // 第二阶段起点(第一阶段 2160ms 成形后稍作停留)
-    private static final int COLS = 9; // 底部落块固定列数
-    private static final long STAGE3_START_MS = 5000L; // 第三阶段起点(方块落定后停留片刻)
-    private static final long TYPE_START_MS = 7500L; // 网格成型后打字机开始
-    private static final long STAGE4_FADE_MS = 10000L; // 第四阶段:文字与细网格开始渐隐
-    private static final long STAGE5_START_MS = 14200L; // 第五阶段:中心出现 4:3 圆角矩形
-    private static final long STAGE6_LINE_FADE_MS = 19800L; // 第六阶段:两条主线和全屏网格渐隐
-    private static final long STAGE6_BOX_FADE_MS = 20600L; // 圆角矩形与眼睛接着渐隐
-    private static final long STAGE6_GO_HOME_MS = 21350L; // 矩形与眼睛消失后淡入主页
-    private static final long TOTAL_MS = 22000L; // 总时长兜底，正常会在跳主页时结束
     private static final int TECH_BLUE = 0xFF1A8CFF; // 科技蓝(硬编码)
+
+    // 线宽占屏幕最小边的比例(按原 dp 线宽在参考机上的视觉宽度标定)
+    private static final float STROKE_MAIN_START = 0.0076f; // 主线初始粗细比例(原 3dp)
+    private static final float STROKE_MAIN_END = 0.0051f; // 主线最终粗细比例(原 2dp)
+    private static final float STROKE_BLOCK = 0.0076f; // 方块描边粗细比例(原 3dp)
+    private static final float STROKE_GRID = 0.003f; // 细网格线粗细比例(原 1.2dp)
+
+    private static final int DROP_COLS = 9; // 落下方块的固定列数
+    private static final float TARGET_ARM = 0.3f; // 第一阶段十字臂长(占短边比例)
+
+    // 第一阶段时间点
+    private static final float S1_SHRINK_END = 960f;
+    private static final float S1_GROW_START = 240f;
+    private static final float S1_GROW_END = 1008f;
+    private static final float S1_SLIDE_START = 960f;
+    private static final float S1_SHIFT_START = 1080f;
+    private static final float S1_SLIDE_END = 2160f;
+
+    // 第二阶段时间点
+    private static final float STAGE2_START_MS = 2400f; // 棋子消失与框线伸长起点
+    private static final float S2_VANISH_END = 3050f;
+    private static final float S2_EXTEND_END = 3200f;
+    private static final float[] DROP_LAND_MS = {3400f, 3620f, 3840f}; // 三块依次落下的起点
+
+    // 第三阶段时间点
+    private static final float STAGE3_START_MS = 5000f; // 方块继续下坠起点
+    private static final float S3_SHRINK_START = 5200f;
+    private static final float S3_SHRINK_END = 7000f;
+    private static final float S3_GRID_START = 5350f;
+
+    // 第四~六阶段时间点
+    private static final float TYPE_START_MS = 7500f; // 网格成型后打字机开始
+    private static final float STAGE4_FADE_MS = 10000f; // 4:3 文字与细网格开始渐隐
+    private static final float S4_CROSS_START = 10800f; // 主线回到中心并四向伸长起点
+    private static final float S4_CROSS_END = 12000f;
+    private static final float S4_FULL_GRID_START = 12000f; // 全屏细网格生长起点
+    private static final float STAGE5_START_MS = 14200f; // 中心出现 4:3 圆角矩形
+    private static final float STAGE6_LINE_FADE_MS = 19800f; // 两条主线和全屏网格渐隐
+    private static final float STAGE6_BOX_FADE_MS = 20600f; // 圆角矩形与眼睛接着渐隐
+    private static final float STAGE6_GO_HOME_MS = 21350f; // 矩形与眼睛消失后进入主页
+    private static final long TOTAL_MS = 22000L; // 总时钟兜底，正常在跳主页时结束
+
+    private static final float FULL_GRID_CELL_RATIO = 0.06f; // 全屏正方形网格边长占屏幕最小边的比例
 
     private static final String[] DATA_POOL = {
         "17", "42", "86", "3", "128", "64", "9", "205", "31", "77", "0", "55",
@@ -41,6 +139,15 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         "101", "42", "73", "18", "90", "36", "61", "27", "84", "12", "58", "47"
     };
 
+    private static final int TYPE_WORD_POOL = 64; // 预写数据索引池大小
+    private static final int TYPE_COL_STRIDE = 8; // 相邻列取词步长，错开相邻格的文本组合
+
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path blockPath = new Path();
+
+    private static final String LAUNCH_STATE_FILE = "launch_state.json"; // 私有目录持久化文件
+    private static final String KEY_FIRST_START = "first_start"; // 是否首次启动数据项
+
     private ValueAnimator animator;
     private float timeMs; // 当前时间轴位置(毫秒)
     private boolean left; // 已跳转到主页
@@ -50,10 +157,19 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (!consumeFirstStart()) {
+            goHome(false); // 非首次启动:不播动画直接进主页，不带动画入场标记
+            return;
+        }
+        // 启动页拦截一切返回键/返回手势，避免开屏动画中途被退出
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+            }
+        });
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         var animView = new AnimView(this);
         setContentView(animView);
-        animView.setOnClickListener(v -> goHome());
         initDropBlocks();
         initCellTexts();
 
@@ -70,8 +186,32 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         animator.start();
     }
 
-    private void goHome() {
-        goHome(false);
+    // 读取私有目录的 first_start:首次返回 true 并立即写入 false，后续启动返回 false
+    private boolean consumeFirstStart() {
+        var file = new File(getFilesDir(), LAUNCH_STATE_FILE);
+        var firstStart = true;
+        try {
+            if (file.exists()) {
+                var bytes = new byte[(int) file.length()];
+                try (var in = new FileInputStream(file)) {
+                    var read = in.read(bytes);
+                    if (read > 0) {
+                        firstStart = new JSONObject(new String(bytes, 0, read, StandardCharsets.UTF_8))
+                            .optBoolean(KEY_FIRST_START, true);
+                    }
+                }
+            }
+            if (firstStart) {
+                var out = new JSONObject().put(KEY_FIRST_START, false);
+                try (var fos = new FileOutputStream(file)) {
+                    fos.write(out.toString().getBytes(StandardCharsets.UTF_8));
+                    fos.getFD().sync(); // 立即刷盘，避免中途退出后下次又当首次
+                }
+            }
+        } catch (Exception ignored) {
+            // 读写异常时按首次播放兜底，不影响进入应用
+        }
+        return firstStart;
     }
 
     private void goHome(boolean firstStart) {
@@ -121,21 +261,18 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         var unit = (float) Math.min(w, h);
         var cx0 = w / 2f;
         var cy0 = h / 2f;
-        var targetX = unit * 0.12f; // 终点直角顶点 x
-        var targetY = cy0 - cy0 * (3f / 5f); // 从初始中心 y 减去它的 3/5，剩屏幕高度的 1/5
+        var targetX = unit * 0.12f; // 直角顶点目标 x
+        var targetY = cy0 - cy0 * (3f / 5f); // 直角顶点目标 y(屏幕高度 1/5 处)
 
-        // 第一阶段(0~2160ms，之后停留):
-        // 屏幕中间的棋子变小并长出十字 → 移向左上角 → 收成以棋子为中心的直角
-        var shrink = easeOut(phase(t, 0f, 960f));
+        // 第一阶段:棋子变小并长出对称十字，随后平移收成直角
+        var shrink = easeOut(phase(t, 0f, S1_SHRINK_END));
         var radius = lerp(unit * 0.16f, unit * 0.045f, shrink);
+        var length = unit * TARGET_ARM * 2f * easeOut(phase(t, S1_GROW_START, S1_GROW_END));
 
-        var grow = easeOut(phase(t, 240f, 1008f));
-        var length = unit * TARGET_ARM * 2f * grow;
-
-        var slide = easeInOut(phase(t, 960f, 2160f));
-        var shift = easeInOut(phase(t, 1080f, 2160f)); // 交点在线段上的偏移比例: 0=中点, 1=左端/顶端
-        var lineY = lerp(cy0, targetY, slide); // 横线高度
-        var lineX = lerp(cx0, targetX, slide); // 竖线横坐标
+        var slide = easeInOut(phase(t, S1_SLIDE_START, S1_SLIDE_END));
+        var shift = easeInOut(phase(t, S1_SHIFT_START, S1_SLIDE_END)); // 交点偏移: 0=线中心, 1=线左端/顶端
+        var lineY = lerp(cy0, targetY, slide);
+        var lineX = lerp(cx0, targetX, slide);
 
         var half = length * 0.5f;
         var left = half * (1f - shift);
@@ -143,87 +280,69 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         var up = half * (1f - shift);
         var down = length - up;
 
-        // 第二阶段第一部分(2400~3200ms):棋子缩小消失，两线同时生长到两侧边距相等
-        var vanish = easeIn(phase(t, STAGE2_START_MS, 3050f));
-        radius *= 1f - vanish;
-        var extend = easeInOut(phase(t, STAGE2_START_MS, 3200f));
-        // 横线左端不动(距左边距 lineX - left)，右端伸到 w - 左边距
+        // 第二阶段第一部分:棋子缩小消失，横竖线各自向远侧伸长至两侧边距相等
+        radius *= 1f - easeIn(phase(t, STAGE2_START_MS, S2_VANISH_END));
+        var extend = easeInOut(phase(t, STAGE2_START_MS, S2_EXTEND_END));
         var leftMargin = lineX - left;
         var rightTarget = (w - leftMargin) - lineX;
         right = lerp(right, rightTarget, extend);
-        // 竖线顶端不动(距上边距 lineY - up)，下端伸到 h - 上边距
         var topMargin = lineY - up;
         var downTarget = (h - topMargin) - lineY;
         down = lerp(down, downTarget, extend);
 
-        // 第三阶段第一部分:纵线长度缩小到与横线成 4:3(纵线是横线的 3/4)，同时整体保持垂直居中
-        // 注意只在 shrinkV 从 0→1 的过程中移动，第一阶段和第二阶段 lineY 完全不受影响
-        var restBottom = lineY + downTarget; // 第二阶段方块的落点高度，供第三阶段继续下落起步用
-        var shrinkV = easeInOut(phase(t, 5200f, 7000f));
-        var stageLineY = lineY; // 第一、二阶段原本的横线和竖线长度，t<=5200 时原样保留
-        var stageDown = down;
+        // 第三阶段第一部分:纵线缩短至与横线成 4:3，同时整体保持垂直居中
+        var restBottom = lineY + downTarget; // 第二阶段方块的静止落点高度
+        var shrinkV = easeInOut(phase(t, S3_SHRINK_START, S3_SHRINK_END));
         var finalDown = right * 3f / 4f;
-        down = lerp(stageDown, finalDown, shrinkV);
-        lineY = lerp(stageLineY, cy0 - finalDown * 0.5f, shrinkV);
+        down = lerp(down, finalDown, shrinkV);
+        lineY = lerp(lineY, cy0 - finalDown * 0.5f, shrinkV);
 
-        if (t < 10800f && (right + left > 0.5f || down + up > 0.5f)) {
+        // 主线在第四阶段回到中心十字时，统一从这里取交点和四臂长度
+        var back = easeInOut(phase(t, S4_CROSS_START, S4_CROSS_END));
+        var crossX = lerp(lineX, cx0, back);
+        var crossY = lerp(lineY, cy0, back);
+        var leftArm = lerp(left, cx0, back);
+        var rightArm = lerp(right, w - cx0, back);
+        var upArm = lerp(up, cy0, back);
+        var downArm = lerp(down, h - cy0, back);
+        var mainLineAlpha = 1f - easeInOut(phase(t, STAGE6_LINE_FADE_MS, STAGE6_LINE_FADE_MS + 700f));
+
+        if (mainLineAlpha > 0f && (leftArm + rightArm > 0.5f || upArm + downArm > 0.5f)) {
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeWidth(lerp(dp2px(3f), dp2px(2f), shrink));
+            paint.setStrokeWidth(unit * lerp(STROKE_MAIN_START, STROKE_MAIN_END, shrink));
             paint.setColor(color(M_COLOR_OUTLINE));
-            paint.setAlpha(255);
-            canvas.drawLine(lineX - left, lineY, lineX + right, lineY, paint);
-            canvas.drawLine(lineX, lineY - up, lineX, lineY + down, paint);
+            paint.setAlpha(Math.round(255f * mainLineAlpha));
+            canvas.drawLine(crossX - leftArm, crossY, crossX + rightArm, crossY, paint);
+            canvas.drawLine(crossX, crossY - upArm, crossX, crossY + downArm, paint);
         }
 
-        // 第二阶段第二部分:方块依次落下，底行刚好铺满横线与纵线终点之间
-        // 第三阶段第一部分:方块继续下坠，在纵线终点处裁剪掉出画面
-        drawDropBlocks(canvas, t, lineX, right, lineY, lineY + down, restBottom, unit);
+        // 第二阶段第二部分:方块从横线下方落向纵线终点；第三阶段第一部分继续下坠并在纵线终点裁剪消失
+        drawDropBlocks(canvas, t, unit, crossX - leftArm, rightArm, lineY, lineY + down, restBottom);
 
-        // 第四阶段第一部分:全部单元格文字与第三阶段细网格渐隐消失，只留下最初两条线
+        // 第三阶段的 4:3 细网格与打字机(第四阶段渐隐)
         var gridFade = 1f - easeInOut(phase(t, STAGE4_FADE_MS, STAGE4_FADE_MS + 700f));
         if (gridFade > 0f) {
-            drawGridLines(canvas, t, lineX, lineY, right, down, gridFade);
+            drawGridLines(canvas, t, unit, lineX, lineY, right, down, gridFade);
             drawTypewriters(canvas, t, lineX, lineY, right, down, gridFade);
         }
 
-        // 第四阶段第二部分:直角交点移回屏幕正中并四向生长到全屏
-        var back = easeInOut(phase(t, 10800f, 12000f));
-        var originX = lerp(lineX, cx0, back);
-        var originY = lerp(lineY, cy0, back);
-        var leftFinal = lerp(left, cx0, back);
-        var rightFinal = lerp(right, w - cx0, back);
-        var upFinal = lerp(up, cy0, back);
-        var downFinal = lerp(down, h - cy0, back);
-        // 第六阶段:两条主线随网格一起渐隐
-        var mainLineAlpha = 1f - easeInOut(phase(t, STAGE6_LINE_FADE_MS, STAGE6_LINE_FADE_MS + 700f));
-        if (t >= 10800f && mainLineAlpha > 0f) {
-            if (rightFinal + leftFinal > 0.5f || downFinal + upFinal > 0.5f) {
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeCap(Paint.Cap.ROUND);
-                paint.setStrokeWidth(lerp(dp2px(3f), dp2px(2f), shrink));
-                paint.setColor(color(M_COLOR_OUTLINE));
-                paint.setAlpha(Math.round(255f * mainLineAlpha));
-                canvas.drawLine(originX - leftFinal, originY, originX + rightFinal, originY, paint);
-                canvas.drawLine(originX, originY - upFinal, originX, originY + downFinal, paint);
-            }
-        }
+        // 第四阶段第三部分:铺满全屏的正方形细网格
+        drawFullScreenGrid(canvas, t, unit, crossX, crossY, w, h, mainLineAlpha);
 
-        // 第四阶段第三部分:正方形细网格铺满全屏(第六阶段随两条主线一起渐隐)
-        drawFullScreenGrid(canvas, t, originX, originY, w, h, mainLineAlpha);
+        // 第五、六阶段:圆角矩形、眼睛动作与过场渐隐
+        drawRobotFace(canvas, t, unit, w, h, cx0, cy0);
 
-        // 第五阶段:中心 4:3 圆角矩形生长并对齐网格 → 弹出两只椭圆眼睛(第六阶段随后渐隐)
-        drawStage5(canvas, t, w, h, cx0, cy0);
-
-        // 棋子画在线上面
+        // 第一阶段棋子画在最上层
         if (radius > 0.3f) {
+            paint.setAlpha(255);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(color(M_COLOR_ON_SURFACE));
-            canvas.drawCircle(lineX, lineY, radius, paint);
+            canvas.drawCircle(crossX, crossY, radius, paint);
             paint.setStyle(Paint.Style.STROKE);
             paint.setColor(color(M_COLOR_ON_SURFACE_VARIANT));
-            paint.setStrokeWidth(Math.max(1f, radius * 0.12f));
-            canvas.drawCircle(lineX, lineY, radius, paint);
+            paint.setStrokeWidth(Math.max(unit * STROKE_GRID * 0.4f, radius * 0.12f));
+            canvas.drawCircle(crossX, crossY, radius, paint);
         }
     }
 
@@ -231,32 +350,33 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
     private void initDropBlocks() {
         dropBlocks = new DropBlock[]{
             // T 形(宽3高2，底行3格)，先落在第 6 列
-            new DropBlock(6, 3400f, 4250f, color(M_COLOR_TERTIARY), new float[]{
+            new DropBlock(6, DROP_LAND_MS[0], 4250f, color(M_COLOR_TERTIARY), new float[]{
                 0, 0, 3, 0, 3, 1, 2, 1, 2, 2, 1, 2, 1, 1, 0, 1
             }),
             // I 横条(宽4高1)，再落在第 0 列
-            new DropBlock(0, 3620f, 4480f, color(X_COLOR_PRIMARY), new float[]{
+            new DropBlock(0, DROP_LAND_MS[1], 4480f, color(X_COLOR_PRIMARY), new float[]{
                 0, 0, 4, 0, 4, 1, 0, 1
             }),
             // O 方块(宽2高2)，最后落在第 4 列
-            new DropBlock(4, 3840f, 4700f, color(M_COLOR_SECONDARY), new float[]{
+            new DropBlock(4, DROP_LAND_MS[2], 4700f, color(M_COLOR_SECONDARY), new float[]{
                 0, 0, 2, 0, 2, 2, 0, 2
             })
         };
     }
 
-    private void drawDropBlocks(Canvas canvas, float t, float frameLeft, float frameWidth,
-                                float lineY, float bottomY, float restBottom, float unit) {
-        var cell = frameWidth / COLS;
+    private void drawDropBlocks(Canvas canvas, float t, float unit, float frameLeft, float frameWidth,
+                                float lineY, float bottomY, float restBottom) {
+        var cell = frameWidth / DROP_COLS;
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeJoin(Paint.Join.ROUND);
         paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeWidth(dp2px(3f));
-        var save = canvas.save(); // 裁剪在横线与纵线当前终点之间，方块不会越过横线或纵线终点
+        paint.setStrokeWidth(unit * STROKE_BLOCK);
+        paint.setAlpha(255);
+        var save = canvas.save(); // 临时裁剪在横线与纵线当前终点之间
         canvas.clipRect(0f, lineY, canvas.getWidth(), bottomY);
         for (var i = 0; i < dropBlocks.length; i++) {
             var block = dropBlocks[i];
-            var bottomNow = 0f;
+            float bottomNow;
             if (t >= STAGE3_START_MS) {
                 // 从静止位置继续加速下坠，掉出纵线终点裁剪区
                 var fallStart = STAGE3_START_MS + i * 110f;
@@ -288,19 +408,19 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         canvas.restoreToCount(save);
     }
 
-    // 固定网格尺寸:行高在原 9 列方格高度(right/9)基础上增加 20%，列宽始终为行高的 2 倍
+    // 行高在原 9 列方格高度基础上增加 20%，列宽为行高的 2 倍
     private float gridCellH(float right) {
-        return (right / 9f) * 1.2f;
+        return (right / DROP_COLS) * 1.2f;
     }
 
     private float gridCellW(float right) {
         return gridCellH(right) * 2f;
     }
 
-    // 固定行高列宽，从左上角横竖线起点向右/向下生长，只画落在 4:3 区间内的网格线
-    private void drawGridLines(Canvas canvas, float t, float lineX, float lineY, float right, float down,
-                               float alpha) {
-        if (t < 5350f || alpha <= 0f) {
+    // 固定行高列宽，从左上角横竖线起点向右/向下生长，不超出 4:3 区间
+    private void drawGridLines(Canvas canvas, float t, float unit, float lineX, float lineY,
+                               float right, float down, float alpha) {
+        if (t < S3_GRID_START || alpha <= 0f) {
             return;
         }
         var cellW = gridCellW(right);
@@ -308,23 +428,21 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         var finalDown = right * 3f / 4f;
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.BUTT);
-        paint.setStrokeWidth(dp2px(1.2f)); // 比主横竖线(2dp)细
+        paint.setStrokeWidth(unit * STROKE_GRID);
         paint.setColor(color(M_COLOR_OUTLINE_VARIANT));
         paint.setAlpha(Math.round(255f * alpha));
-        var save = canvas.save(); // 网格线不超出纵线当前终点
+        var save = canvas.save();
         canvas.clipRect(lineX, lineY, lineX + right, lineY + down);
 
-        // 横向网格线:从左边竖线向右生长
         for (var row = 1; row * cellH < finalDown - 0.5f; row++) {
             var y = lineY + row * cellH;
-            var p = easeOut(phase(t, 5350f + (row - 1) * 65f, 6750f + (row - 1) * 65f));
+            var p = easeOut(phase(t, S3_GRID_START + (row - 1) * 65f, S3_GRID_START + 1400f + (row - 1) * 65f));
             canvas.drawLine(lineX, y, lineX + right * p, y, paint);
         }
 
-        // 竖向网格线:从顶边横线向下生长，长度不超过当前纵线终点
         for (var col = 1; col * cellW < right - 0.5f; col++) {
             var x = lineX + col * cellW;
-            var p = easeOut(phase(t, 5350f + (col - 1) * 45f, 6750f + (col - 1) * 45f));
+            var p = easeOut(phase(t, S3_GRID_START + (col - 1) * 45f, S3_GRID_START + 1400f + (col - 1) * 45f));
             canvas.drawLine(x, lineY, x, lineY + finalDown * p, paint);
         }
         canvas.restoreToCount(save);
@@ -333,7 +451,7 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
 
     // 预写每格要显示的 3 条短数据，固定索引表挑取，每次运行结果完全一致
     private void initCellTexts() {
-        cellTexts = new String[64][3];
+        cellTexts = new String[TYPE_WORD_POOL][3];
         for (var i = 0; i < cellTexts.length; i++) {
             cellTexts[i][0] = DATA_POOL[(i * 37 + 11) % DATA_POOL.length];
             cellTexts[i][1] = DATA_POOL[(i * 53 + 29) % DATA_POOL.length];
@@ -357,7 +475,7 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
 
         for (var row = 0; (row + 0.5f) * cellH < down - cellH * 0.1f; row++) {
             for (var col = 0; (col + 0.5f) * cellW < right - cellW * 0.1f; col++) {
-                var idx = (row * 8 + col) % cellTexts.length;
+                var idx = (row * TYPE_COL_STRIDE + col) % cellTexts.length;
                 var stagger = ((row * 37 + col * 19) % 31) * 19f;
                 var local = t - (TYPE_START_MS + stagger);
                 if (local < 0f) {
@@ -392,8 +510,6 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         }
     }
 
-    private final Path blockPath = new Path();
-
     private static class DropBlock {
         final int col;
         final float startMs;
@@ -410,26 +526,26 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         }
     }
 
-    // 正方形细网格从中心十字向上下左右生长，铺满全屏(不超出屏幕边界)
-    private void drawFullScreenGrid(Canvas canvas, float t, float originX, float originY, int w, int h,
-                                    float alpha) {
-        if (t < 12000f || alpha <= 0f) {
+    // 正方形细网格从中心十字向上下左右生长，铺满全屏
+    private void drawFullScreenGrid(Canvas canvas, float t, float unit, float originX, float originY,
+                                    int w, int h, float alpha) {
+        if (t < S4_FULL_GRID_START || alpha <= 0f) {
             return;
         }
-        var cell = w * 0.06f; // 固定方格边长(占屏幕宽比例，全程不变)
+        var cell = unit * FULL_GRID_CELL_RATIO;
         var maxHalfX = Math.max(originX, w - originX);
         var maxHalfY = Math.max(originY, h - originY);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.BUTT);
-        paint.setStrokeWidth(dp2px(1.2f));
+        paint.setStrokeWidth(unit * STROKE_GRID);
         paint.setColor(color(M_COLOR_OUTLINE_VARIANT));
         paint.setAlpha(Math.round(255f * alpha));
         var save = canvas.save();
         canvas.clipRect(0f, 0f, w, h);
 
-        // 竖向细线:以中心 x 为基准按 k*cell 向左右排开，从中心上下方向同时伸长
         for (var k = 1; k * cell <= maxHalfX + cell; k++) {
-            var p = easeOut(phase(t, 12000f + (k - 1) * 75f, 12750f + (k - 1) * 75f));
+            var p = easeOut(phase(t, S4_FULL_GRID_START + (k - 1) * 75f,
+                S4_FULL_GRID_START + 750f + (k - 1) * 75f));
             if (p <= 0f) {
                 continue;
             }
@@ -440,9 +556,9 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
             }
         }
 
-        // 横向细线:以中心 y 为基准按 k*cell 向上下排开，从中心左右方向同时伸长
         for (var k = 1; k * cell <= maxHalfY + cell; k++) {
-            var p = easeOut(phase(t, 12000f + (k - 1) * 65f, 12750f + (k - 1) * 65f));
+            var p = easeOut(phase(t, S4_FULL_GRID_START + (k - 1) * 65f,
+                S4_FULL_GRID_START + 750f + (k - 1) * 65f));
             if (p <= 0f) {
                 continue;
             }
@@ -456,19 +572,19 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         paint.setStrokeCap(Paint.Cap.ROUND);
     }
 
-    // 第五阶段:矩形先按严格 4:3 从非网格位置放大到接近短边宽，再把四条边吸附到最近的网格线，最后弹出眼睛
-    private void drawStage5(Canvas canvas, float t, int w, int h, float cx0, float cy0) {
+    // 第五、六阶段:矩形从屏幕中心按 4:3 放大 → 四边吸附到网格线 → 弹出眼睛看右看左回中 → 一起渐隐
+    private void drawRobotFace(Canvas canvas, float t, float unit, int w, int h, float cx0, float cy0) {
         if (t < STAGE5_START_MS) {
             return;
         }
-        var stage6Alpha = 1f - easeInOut(phase(t, STAGE6_BOX_FADE_MS, STAGE6_BOX_FADE_MS + 700f));
-        if (stage6Alpha <= 0f) {
+        var alpha = 1f - easeInOut(phase(t, STAGE6_BOX_FADE_MS, STAGE6_BOX_FADE_MS + 700f));
+        if (alpha <= 0f) {
             return;
         }
-        var unit = (float) Math.min(w, h);
-        var cell = w * 0.06f; // 与第四阶段全屏网格格宽完全一致
+        var s5 = STAGE5_START_MS;
+        var cell = unit * FULL_GRID_CELL_RATIO; // 与全屏网格格宽一致
 
-        // 提前算出对齐后的目标网格位置:宽度≈屏幕最小尺寸 80%，左右各跨 k 格、上下各跨 m 格对齐网格线
+        // 目标四条边对齐网格线:宽度约为屏幕最小尺寸 80%，上下跨格数接近 4:3
         var halfCols = Math.max(1, Math.round(unit * 0.8f / (2f * cell)));
         var halfRows = Math.max(1, Math.round(halfCols * 3f / 4f));
         var snapLeft = cx0 - halfCols * cell;
@@ -476,52 +592,43 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
         var snapTop = cy0 - halfRows * cell;
         var snapBottom = cy0 + halfRows * cell;
 
-        // 生长(中心固定在屏幕正中，比例严格 4:3，初始终点略错开网格后再吸附)
-        var grow = easeOut(phase(t, STAGE5_START_MS, STAGE5_START_MS + 1650f));
-        var freeW = unit * 0.86f * grow; // 终点比目标网格宽度略大一圈，吸附时退回网格线上
+        var grow = easeOut(phase(t, s5, s5 + 1650f));
+        var freeW = unit * 0.86f * grow; // 初始终点比目标网格略大一圈，再缩回到网格线上
         var freeH = freeW * 0.75f;
-        var left = cx0 - freeW * 0.5f;
-        var right = cx0 + freeW * 0.5f;
-        var top = cy0 - freeH * 0.5f;
-        var bottom = cy0 + freeH * 0.5f;
-
-        // 吸附网格:把四条边平滑拉到网格线上
-        var align = easeInOut(phase(t, STAGE5_START_MS + 1300f, STAGE5_START_MS + 2250f));
-        left = lerp(left, snapLeft, align);
-        right = lerp(right, snapRight, align);
-        top = lerp(top, snapTop, align);
-        bottom = lerp(bottom, snapBottom, align);
+        var align = easeInOut(phase(t, s5 + 1300f, s5 + 2250f));
+        var left = lerp(cx0 - freeW * 0.5f, snapLeft, align);
+        var right = lerp(cx0 + freeW * 0.5f, snapRight, align);
+        var top = lerp(cy0 - freeH * 0.5f, snapTop, align);
+        var bottom = lerp(cy0 + freeH * 0.5f, snapBottom, align);
 
         var rw = right - left;
         var rh = bottom - top;
         var radius = rh * 0.18f;
         paint.setStyle(Paint.Style.STROKE);
         paint.setColor(TECH_BLUE);
-        paint.setAlpha(Math.round(255f * stage6Alpha));
+        paint.setAlpha(Math.round(255f * alpha));
         paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeWidth(Math.max(dp2px(2f), rh * 0.022f * grow));
+        paint.setStrokeWidth(Math.max(unit * STROKE_MAIN_END, rh * 0.022f * grow));
         paint.setStrokeJoin(Paint.Join.ROUND);
         if (rw > 0.5f && rh > 0.5f) {
             canvas.drawRoundRect(left, top, right, bottom, radius, radius, paint);
         }
 
-        // 对齐完成后:两只椭圆眼睛弹出，随后向右看 → 向左看 → 回到中间
-        var eyePop = easeOutBack(phase(t, STAGE5_START_MS + 2250f, STAGE5_START_MS + 2850f));
+        var eyePop = easeOutBack(phase(t, s5 + 2250f, s5 + 2850f));
         if (eyePop > 0f) {
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(TECH_BLUE);
-            paint.setAlpha(Math.round(255f * stage6Alpha));
+            paint.setAlpha(Math.round(255f * alpha));
             var eyeRx = rw * 0.068f;
             var eyeRy = rh * 0.145f;
             var spacing = rw * 0.17f;
             var eyeCy = top + rh * 0.5f;
-            // 眼球在眼眶内水平移动:右看(+1) → 回看中间(0) → 左看(-1) → 回到中间(0)
-            var rightLook = easeInOut(phase(t, STAGE5_START_MS + 2850f, STAGE5_START_MS + 3450f));
-            var leftLook = easeInOut(phase(t, STAGE5_START_MS + 3650f, STAGE5_START_MS + 4250f));
-            var backCenter = easeInOut(phase(t, STAGE5_START_MS + 4450f, STAGE5_START_MS + 5050f));
+            // 眼球在眼眶内水平移动: 右看(+1) → 回看中间(0) → 左看(-1) → 回到中间(0)
+            var rightLook = easeInOut(phase(t, s5 + 2850f, s5 + 3450f));
+            var leftLook = easeInOut(phase(t, s5 + 3650f, s5 + 4250f));
+            var backCenter = easeInOut(phase(t, s5 + 4450f, s5 + 5050f));
             var lookX = rightLook * (1f - leftLook) - leftLook + backCenter * leftLook;
-            // 眼球朝侧边看时横向略微压扁一点，位置仍在眼眶内
-            var flatten = 1f - 0.18f * Math.abs(lookX);
+            var flatten = 1f - 0.18f * Math.abs(lookX); // 朝侧边看时略微横向压扁
             var shiftX = lookX * rw * 0.042f;
             var lx = cx0 - spacing + shiftX;
             var rx = cx0 + spacing + shiftX;
@@ -559,8 +666,6 @@ public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
     private static float easeIn(float t) {
         return t * t * t;
     }
-
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private class AnimView extends View {
 
