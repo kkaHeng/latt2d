@@ -1,619 +1,394 @@
 package com.ahheng.latt2d.app;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.Path;
 import android.os.Bundle;
-import android.os.SystemClock;
-import android.util.TypedValue;
-import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
-import android.view.ViewOutlineProvider;
-import android.widget.FrameLayout;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
+import android.view.animation.LinearInterpolator;
 
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
-import androidx.core.view.WindowInsetsCompat;
-import androidx.viewpager.widget.PagerAdapter;
-import androidx.viewpager.widget.ViewPager;
 
-import com.ahheng.latt2d.demo.DemoInfo;
-import com.ahheng.latt2d.demo.ProxyActivity;
-import com.ahheng.latt2d.demo.basic.BenchmarkDemo;
-import com.ahheng.latt2d.demo.grid.BaseGridDemo;
-import com.ahheng.latt2d.demo.grid.FreeScrollGridDemo;
-import com.ahheng.latt2d.demo.grid.FreezeGridDemo;
-import com.ahheng.latt2d.demo.grid.GridEditor;
-import com.ahheng.latt2d.demo.grid.excel.ExcelGridDemo;
-import com.ahheng.latt2d.demo.grid.MergeGridDemo;
-import com.ahheng.latt2d.demo.grid.MultiTypeGridDemo;
-import com.ahheng.latt2d.demo.grid.PaintGridDemo;
-import com.ahheng.latt2d.demo.grid.SizeGridDemo;
-import com.ahheng.latt2d.demo.grid.TouchGridDemo;
-import com.ahheng.latt2d.demo.grid.UpdateGridDemo;
-import com.ahheng.latt2d.demo.game.QuoridorDemo;
-import com.ahheng.latt2d.demo.game.SnakeDemo;
-import com.ahheng.latt2d.demo.game.TetrisDemo;
-import com.ahheng.latt2d.demo.game.gomoku.GomokuDemo;
-import com.ahheng.latt2d.demo.game.minesweeper.MinesweeperDemo;
-import com.ahheng.latt2d.demo.game.world.WorldDemo;
 import com.ahheng.latt2d.demo.mod.android.MResMod;
 import com.ahheng.latt2d.demo.mod.android.UiMod;
-import com.google.android.material.bottomnavigation.BottomNavigationView;
 
-import java.util.Arrays;
-import java.util.List;
-import java.util.Random;
+// 启动页:开屏动画结束后停在当前画面，点击屏幕进入主页
+public class MainActivity extends AppCompatActivity implements MResMod, UiMod {
 
-import eightbitlab.com.blurview.BlurTarget;
-import eightbitlab.com.blurview.BlurView;
+    private static final float TARGET_ARM = 0.3f; // 直角两条边的臂长(占短边比例)
+    private static final long STAGE2_START_MS = 2400L; // 第二阶段起点(第一阶段 2160ms 成形后稍作停留)
+    private static final int COLS = 9; // 底部落块固定列数
+    private static final long STAGE3_START_MS = 5000L; // 第三阶段起点(方块落定后停留片刻)
+    private static final long TYPE_START_MS = 7500L; // 网格成型后打字机开始
+    private static final long TOTAL_MS = 9800L; // 当前动画总时长，之后继续往后接
 
-// 主页:天方(磨砂玻璃风格，广度/深度分页)
-public class MainActivity extends AppCompatActivity implements UiMod, MResMod {
+    private static final String[] DATA_POOL = {
+        "17", "42", "86", "3", "128", "64", "9", "205", "31", "77", "0", "55",
+        "3F", "A7", "0C", "E9", "5B", "D2", "8A", "1E", "B4", "6D", "F0", "29",
+        "92%", "38%", "64%", "7%", "81%", "50%", "16%", "99%", "43%", "25%",
+        "0.8", "3.5", "7.2", "1.9", "5.0", "2.4", "9.1", "4.6", "8.3", "6.7",
+        "+12", "-05", "+08", "-21", "+34", "-09", "+16", "-02", "+45", "-11",
+        "101", "42", "73", "18", "90", "36", "61", "27", "84", "12", "58", "47"
+    };
 
-    private ViewPager viewPager; // 分页器
-    private BottomNavigationView navigation; // 底部导航
-    private BlurTarget blurTarget; // 被模糊的内容(背景)
-    private BackdropView backdrop; // 彩色方块物理背景
-
-    private final List<DemoInfo> breadthDemos = Arrays.asList(
-        new DemoInfo("基础渲染", "网格摆放样式化文本：自动测量换行、底色与描边", "广度", BaseGridDemo.class),
-        new DemoInfo("自由滚动", "在大画布上拖动与甩动，体验惯性滚动与边缘回弹", "广度", FreeScrollGridDemo.class),
-        new DemoInfo("尺寸变化", "调节行列尺寸，观察单元格布局随尺寸变化", "广度", SizeGridDemo.class),
-        new DemoInfo("触摸事件", "点击与长按单元格，体验水波纹等触摸反馈", "广度", TouchGridDemo.class),
-        new DemoInfo("多类型单元格", "多种颜色的单元格按柏林噪声分布，同色自然成片", "广度", MultiTypeGridDemo.class),
-        new DemoInfo("绘画白板", "在网格画布上自由涂鸦，笔迹随时间缓缓淡出", "广度", PaintGridDemo.class),
-        new DemoInfo("数据更新", "单元格内容定时变化，可按格子/行/列/区域单独刷新", "广度", UpdateGridDemo.class),
-        new DemoInfo("合并单元格", "严格矩形合并：虚格共享主格实例，跨块滑动不重建，支持随机合并与 Int32 全域", "广度", MergeGridDemo.class),
-        new DemoInfo("冻结窗格", "预置表格：冻结顶部行与左侧列、长按选择合并拆分、随机尺寸、快速旅行与 Int32 扩展", "广度", FreezeGridDemo.class),
-        new DemoInfo("基准测试", "引擎性能基准：滚动吞吐、索引查找与数据一致性", "广度", BenchmarkDemo.class)
-    );
-
-    private final List<DemoInfo> depthDemos = Arrays.asList(
-        new DemoInfo("表格编辑", "网格电子表格：CSV/TSV 导入导出、单元格编辑与行列增删排序", "深度", GridEditor.class),
-        new DemoInfo("Excel 表格", "电子表格编辑器", "深度", ExcelGridDemo.class),
-        new DemoInfo("步步为营", "经典桌游 Quoridor：移动棋子或放挡板拦路，先抵达对边者胜", "深度", QuoridorDemo.class),
-        new DemoInfo("贪吃蛇", "经典贪吃蛇：吃苹果成长提速，撞墙撞身即败，支持双操控方式，菜单可开 AI 托管代玩", "深度", SnakeDemo.class),
-        new DemoInfo("五子棋", "五子连线即胜：人机/机机对战，四档 AI 难度，支持大棋盘", "深度", GomokuDemo.class),
-        new DemoInfo("俄罗斯方块", "经典俄罗斯方块：拼满整行即消，软硬降与踢墙旋转，菜单可开 AI 托管代玩", "深度", TetrisDemo.class),
-        new DemoInfo("扫雷", "经典扫雷：数字提示周围雷数，长按插旗、点数字快速展开，支持展开 Int32 无限盘，全部模式可开 AI 托管代玩", "深度", MinesweeperDemo.class),
-        new DemoInfo("大世界", "固定 Int32 无限大陆：16×16 原始区块合成为 256dp 渲染单元格，后台线程生成俯视地形", "深度", WorldDemo.class)
-    );
+    private ValueAnimator animator;
+    private float timeMs; // 当前时间轴位置(毫秒)
+    private DropBlock[] dropBlocks; // 第二阶段要落下的方块，顺序和位置写死
+    private String[][] cellTexts; // 每格预写的 3 条短数据
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // 内容延伸到系统栏后面，状态栏图标明暗由主题的 windowLightStatusBar 负责
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        var animView = new AnimView(this);
+        setContentView(animView);
+        animView.setOnClickListener(v -> goHome());
+        initDropBlocks();
+        initCellTexts();
 
-        // 根容器:被模糊的背景 + 玻璃面板列
-        var root = new FrameLayout(this);
-        blurTarget = new BlurTarget(this);
-        backdrop = new BackdropView(this, color(M_COLOR_SURFACE),
-            0xFFFF8A3D, // 橙
-            0xFF3D7BFF, // 蓝
-            0xFF9B5CFF, // 紫
-            0xFF2FC4C9, // 青
-            0xFFFF5C8A, // 粉
-            0xFF4CD964, // 绿
-            0xFFFFC93D); // 黄
-        blurTarget.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
-        root.addView(blurTarget, new FrameLayout.LayoutParams(-1, -1));
-        var column = new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-        root.addView(column, new FrameLayout.LayoutParams(-1, -1));
-        // 系统栏内边距由 insets 回调填充，兼容刘海/横屏/手势导航
-        ViewCompat.setOnApplyWindowInsetsListener(column, (v, insets) -> {
-            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-            v.setPadding(dp2px(20) + bars.left, bars.top + dp2px(8), dp2px(20) + bars.right, bars.bottom + dp2px(12));
-            return insets;
+        animator = ValueAnimator.ofFloat(0f, TOTAL_MS);
+        animator.setDuration(TOTAL_MS);
+        animator.setInterpolator(new LinearInterpolator()); // 总时钟保持线性，快慢由各段自己的插值决定
+        animator.addUpdateListener(a -> {
+            timeMs = (float) a.getAnimatedValue();
+            animView.invalidate();
         });
-        setContentView(root);
+        animator.start();
+    }
 
-        // 头部玻璃面板
-        column.addView(buildHero(), new LinearLayout.LayoutParams(-1, -2));
+    private void goHome() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        startActivity(new Intent(this, HomeActivity.class));
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+        finish();
+    }
 
-        // 分页器(换页只走底部导航栏)
-        var pager = new NoSwipeViewPager(this);
-        pager.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1));
-        pager.setAdapter(new HomePagerAdapter());
-        pager.addOnPageChangeListener(new ViewPager.SimpleOnPageChangeListener() {
-            @Override
-            public void onPageSelected(int position) {
-                navigation.setSelectedItemId(position);
-            }
-        });
-        viewPager = pager;
-        column.addView(pager);
-
-        // 底部导航(玻璃面板内)
-        var navPanel = blurPanel(28, 18);
-        var navLp = new LinearLayout.LayoutParams(-1, -2);
-        navLp.topMargin = dp2px(8);
-        navPanel.setLayoutParams(navLp);
-        var nav = new BottomNavigationView(this);
-        nav.setBackgroundColor(Color.TRANSPARENT);
-        nav.getMenu().add(0, 0, 0, "广度").setIcon(R.drawable.ic_breadth);
-        nav.getMenu().add(0, 1, 1, "深度").setIcon(R.drawable.ic_depth);
-        nav.setOnItemSelectedListener(item -> {
-            pager.setCurrentItem(item.getItemId());
-            return true;
-        });
-        navPanel.addView(nav, new FrameLayout.LayoutParams(-1, -2));
-        navigation = nav;
-        column.addView(navPanel);
-
-        // 默认进入深度页
-        pager.setCurrentItem(1);
+    @Override
+    protected void onPause() {
+        if (animator != null) {
+            animator.pause();
+        }
+        super.onPause();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        if (backdrop != null) backdrop.resume();
-    }
-
-    @Override
-    protected void onPause() {
-        if (backdrop != null) backdrop.pause();
-        super.onPause();
+        if (animator != null) {
+            animator.resume();
+        }
     }
 
     @Override
     protected void onDestroy() {
-        if (backdrop != null) {
-            backdrop.pause();
-            backdrop = null;
+        if (animator != null) {
+            animator.cancel();
+            animator = null;
         }
-        blurTarget = null;
         super.onDestroy();
     }
 
-    // 头部:标签 + 标题 + 标语
-    private View buildHero() {
-        var hero = blurPanel(28, 20);
-        var heroLp = new LinearLayout.LayoutParams(-1, -2);
-        heroLp.topMargin = dp2px(4);
-        hero.setLayoutParams(heroLp);
-        var content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp2px(22), dp2px(20), dp2px(22), dp2px(20));
-        hero.addView(content, new FrameLayout.LayoutParams(-1, -2));
+    private void drawStage(Canvas canvas, float t, int w, int h) {
+        var unit = (float) Math.min(w, h);
+        var cx0 = w / 2f;
+        var cy0 = h / 2f;
+        var targetX = unit * 0.12f; // 终点直角顶点 x
+        var targetY = cy0 - cy0 * (3f / 5f); // 从初始中心 y 减去它的 3/5，剩屏幕高度的 1/5
 
-        var kicker = new TextView(this);
-        kicker.setText("LATT2D · 二维网格引擎");
-        kicker.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        kicker.setLetterSpacing(0.18f);
-        kicker.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        kicker.setTextColor(color(X_COLOR_PRIMARY));
-        content.addView(kicker);
+        // 第一阶段(0~2160ms，之后停留):
+        // 屏幕中间的棋子变小并长出十字 → 移向左上角 → 收成以棋子为中心的直角
+        var shrink = easeOut(phase(t, 0f, 960f));
+        var radius = lerp(unit * 0.16f, unit * 0.045f, shrink);
 
-        var title = new TextView(this);
-        title.setText("天方");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 36);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        title.setTextColor(color(M_COLOR_ON_SURFACE));
-        var titleLp = new LinearLayout.LayoutParams(-2, -2);
-        titleLp.topMargin = dp2px(6);
-        title.setLayoutParams(titleLp);
-        content.addView(title);
+        var grow = easeOut(phase(t, 240f, 1008f));
+        var length = unit * TARGET_ARM * 2f * grow;
 
-        var intro = new TextView(this);
-        intro.setText("支持 Int32 全域索引的二维虚拟化网格容器，提供画布与布局双渲染端。\n"
-            + "广度：横向展示引擎的单项能力。\n"
-            + "深度：在完整应用里综合运用多项能力。");
-        intro.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        intro.setTextColor(color(M_COLOR_ON_SURFACE_VARIANT));
-        intro.setLineSpacing(dp2px(4), 1f);
-        var introLp = new LinearLayout.LayoutParams(-2, -2);
-        introLp.topMargin = dp2px(8);
-        intro.setLayoutParams(introLp);
-        content.addView(intro);
-        return hero;
-    }
+        var slide = easeInOut(phase(t, 960f, 2160f));
+        var shift = easeInOut(phase(t, 1080f, 2160f)); // 交点在线段上的偏移比例: 0=中点, 1=左端/顶端
+        var lineY = lerp(cy0, targetY, slide); // 横线高度
+        var lineX = lerp(cx0, targetX, slide); // 竖线横坐标
 
-    // 磨砂玻璃面板(圆角 + 轮廓裁剪 + 背景模糊)
-    private BlurView blurPanel(float radiusDp, float blurDp) {
-        var panel = new BlurView(this);
-        // 透明圆角背景只用来提供轮廓，避免遮挡模糊内容
-        var shape = new GradientDrawable();
-        shape.setColor(Color.TRANSPARENT);
-        shape.setCornerRadius(dp2px(radiusDp));
-        shape.setStroke(dp2px(1), withAlpha(color(M_COLOR_ON_SURFACE), 0x1A));
-        panel.setBackground(shape);
-        panel.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
-        panel.setClipToOutline(true);
-        panel.setupWith(blurTarget)
-            .setBlurRadius(dp2px(blurDp))
-            .setOverlayColor(withAlpha(color(M_COLOR_SURFACE), 0x4D));
-        return panel;
-    }
+        var half = length * 0.5f;
+        var left = half * (1f - shift);
+        var right = length - left;
+        var up = half * (1f - shift);
+        var down = length - up;
 
-    // 叠加透明度(保留 RGB)
-    private int withAlpha(int color, int alpha) {
-        return (color & 0x00FFFFFF) | (alpha << 24);
-    }
+        // 第二阶段第一部分(2400~3200ms):棋子缩小消失，两线同时生长到两侧边距相等
+        var vanish = easeIn(phase(t, STAGE2_START_MS, 3050f));
+        radius *= 1f - vanish;
+        var extend = easeInOut(phase(t, STAGE2_START_MS, 3200f));
+        // 横线左端不动(距左边距 lineX - left)，右端伸到 w - 左边距
+        var leftMargin = lineX - left;
+        var rightTarget = (w - leftMargin) - lineX;
+        right = lerp(right, rightTarget, extend);
+        // 竖线顶端不动(距上边距 lineY - up)，下端伸到 h - 上边距
+        var topMargin = lineY - up;
+        var downTarget = (h - topMargin) - lineY;
+        down = lerp(down, downTarget, extend);
 
-    // 广度页:入口卡片列表
-    private View breadthPage() {
-        return demoList(breadthDemos);
-    }
+        // 第三阶段第一部分:纵线长度缩小到与横线成 4:3(纵线是横线的 3/4)，同时整体保持垂直居中
+        // 注意只在 shrinkV 从 0→1 的过程中移动，第一阶段和第二阶段 lineY 完全不受影响
+        var restBottom = lineY + downTarget; // 第二阶段方块的落点高度，供第三阶段继续下落起步用
+        var shrinkV = easeInOut(phase(t, 5200f, 7000f));
+        var stageLineY = lineY; // 第一、二阶段原本的横线和竖线长度，t<=5200 时原样保留
+        var stageDown = down;
+        var finalDown = right * 3f / 4f;
+        down = lerp(stageDown, finalDown, shrinkV);
+        lineY = lerp(stageLineY, cy0 - finalDown * 0.5f, shrinkV);
 
-    // 深度页:入口卡片列表
-    private View depthPage() {
-        return demoList(depthDemos);
-    }
-
-    // 入口卡片列表
-    private View demoList(List<DemoInfo> demos) {
-        var scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setClipToPadding(false);
-        var list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(0, dp2px(14), 0, dp2px(8));
-        scroll.addView(list);
-        int index = 0;
-        for (DemoInfo info : demos) {
-            list.addView(demoCard(info, index++));
-        }
-        return scroll;
-    }
-
-    // 入口卡片(磨砂玻璃:背景模糊 + 细边框 + 序号徽标)
-    private View demoCard(DemoInfo info, int index) {
-        var card = blurPanel(22, 12);
-        card.setClickable(true);
-        card.setFocusable(true);
-        card.setOnClickListener(v -> startActivity(ProxyActivity.createIntent(this, info.pageClass())));
-        var cardLp = new LinearLayout.LayoutParams(-1, -2);
-        cardLp.setMargins(0, 0, 0, dp2px(10));
-        card.setLayoutParams(cardLp);
-
-        var row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp2px(16), dp2px(16), dp2px(16), dp2px(16));
-        card.addView(row, new FrameLayout.LayoutParams(-1, -2));
-
-        // 序号徽标
-        var badge = new TextView(this);
-        badge.setText(String.format("%02d", index + 1));
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        badge.setGravity(Gravity.CENTER);
-        badge.setTextColor(color(X_COLOR_PRIMARY));
-        var badgeShape = new GradientDrawable();
-        badgeShape.setColor(withAlpha(color(X_COLOR_PRIMARY), 0x26));
-        badgeShape.setCornerRadius(dp2px(12));
-        badgeShape.setStroke(dp2px(1), withAlpha(color(X_COLOR_PRIMARY), 0x33));
-        badge.setBackground(badgeShape);
-        var badgeLp = new LinearLayout.LayoutParams(dp2px(38), dp2px(38));
-        badge.setLayoutParams(badgeLp);
-        row.addView(badge);
-
-        // 标题与描述
-        var texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        var textsLp = new LinearLayout.LayoutParams(0, -2, 1);
-        textsLp.leftMargin = dp2px(14);
-        texts.setLayoutParams(textsLp);
-        row.addView(texts);
-
-        var title = new TextView(this);
-        title.setText(info.title());
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        title.setTextColor(color(M_COLOR_ON_SURFACE));
-        texts.addView(title);
-
-        var desc = new TextView(this);
-        desc.setText(info.description());
-        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        desc.setTextColor(color(M_COLOR_ON_SURFACE_VARIANT));
-        desc.setLineSpacing(dp2px(3), 1f);
-        var descLp = new LinearLayout.LayoutParams(-2, -2);
-        descLp.topMargin = dp2px(4);
-        desc.setLayoutParams(descLp);
-        texts.addView(desc);
-        return card;
-    }
-
-    // 背景:多块彩色正方形在屏幕内碰撞、移动、旋转
-    private static class BackdropView extends View {
-
-        private final static float DIAGONAL = (float) Math.sqrt(2);
-
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Random random = new Random();
-        private final int base; // 底色
-        private final Body[] bodies;
-        private boolean running; // 是否在动画中
-        private long lastStep;
-
-        private static class Body {
-            float x, y; // 中心
-            float vx, vy; // 线速度
-            float angle, angularVelocity; // 旋转
-            float half, invMass, cos, sin;
-            int color;
-
-            void updateAxes() {
-                cos = (float) Math.cos(angle);
-                sin = (float) Math.sin(angle);
-            }
+        if (right + left > 0.5f || down + up > 0.5f) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeWidth(lerp(dp2px(3f), dp2px(2f), shrink));
+            paint.setColor(color(M_COLOR_OUTLINE));
+            paint.setAlpha(255);
+            canvas.drawLine(lineX - left, lineY, lineX + right, lineY, paint);
+            canvas.drawLine(lineX, lineY - up, lineX, lineY + down, paint);
         }
 
-        private final Runnable frame = new Runnable() {
-            @Override
-            public void run() {
-                step();
-                invalidate();
-                if (running) postOnAnimation(this);
-            }
+        // 第二阶段第二部分:方块依次落下，底行刚好铺满横线与纵线终点之间
+        // 第三阶段第一部分:方块继续下坠，在纵线终点处裁剪掉出画面
+        drawDropBlocks(canvas, t, lineX, right, lineY, lineY + down, restBottom, unit);
+
+        // 第三阶段第一部分:固定行高列宽的网格线从左上角两条起点向右/向下生长
+        drawGridLines(canvas, t, lineX, lineY, right, down);
+        // 第三阶段第二部分:网格成型后每个单元格打字机显示预写的随机数据
+        drawTypewriters(canvas, t, lineX, lineY, right, down);
+
+        // 棋子画在线上面
+        if (radius > 0.3f) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(color(M_COLOR_ON_SURFACE));
+            canvas.drawCircle(lineX, lineY, radius, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setColor(color(M_COLOR_ON_SURFACE_VARIANT));
+            paint.setStrokeWidth(Math.max(1f, radius * 0.12f));
+            canvas.drawCircle(lineX, lineY, radius, paint);
+        }
+    }
+
+    // 预置落下方块:固定 9 列，底行依次占 4+3+2=9 列刚好铺满；落点列互不重叠，顺序非按列排序
+    private void initDropBlocks() {
+        dropBlocks = new DropBlock[]{
+            // T 形(宽3高2，底行3格)，先落在第 6 列
+            new DropBlock(6, 3400f, 4250f, color(M_COLOR_TERTIARY), new float[]{
+                0, 0, 3, 0, 3, 1, 2, 1, 2, 2, 1, 2, 1, 1, 0, 1
+            }),
+            // I 横条(宽4高1)，再落在第 0 列
+            new DropBlock(0, 3620f, 4480f, color(X_COLOR_PRIMARY), new float[]{
+                0, 0, 4, 0, 4, 1, 0, 1
+            }),
+            // O 方块(宽2高2)，最后落在第 4 列
+            new DropBlock(4, 3840f, 4700f, color(M_COLOR_SECONDARY), new float[]{
+                0, 0, 2, 0, 2, 2, 0, 2
+            })
         };
+    }
 
-        BackdropView(Context context, int base, int... colors) {
-            super(context);
-            this.base = base;
-            bodies = new Body[colors.length];
-            for (var i = 0; i < colors.length; i++) {
-                bodies[i] = new Body();
-                bodies[i].color = colors[i];
+    private void drawDropBlocks(Canvas canvas, float t, float frameLeft, float frameWidth,
+                                float lineY, float bottomY, float restBottom, float unit) {
+        var cell = frameWidth / COLS;
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeWidth(dp2px(3f));
+        var save = canvas.save(); // 裁剪在横线与纵线当前终点之间，方块不会越过横线或纵线终点
+        canvas.clipRect(0f, lineY, canvas.getWidth(), bottomY);
+        for (var i = 0; i < dropBlocks.length; i++) {
+            var block = dropBlocks[i];
+            var bottomNow = 0f;
+            if (t >= STAGE3_START_MS) {
+                // 从静止位置继续加速下坠，掉出纵线终点裁剪区
+                var fallStart = STAGE3_START_MS + i * 110f;
+                var q = phase(t, fallStart, fallStart + 820f);
+                bottomNow = restBottom + unit * 1.2f * q * q;
+            } else {
+                var p = phase(t, block.startMs, block.endMs);
+                if (p <= 0f) {
+                    continue;
+                }
+                // 底边从横线高度开始加速下落，上半截被裁剪住，像从横线下探出来
+                bottomNow = lerp(lineY, restBottom, p * p);
             }
+            var baseX = frameLeft + block.col * cell;
+            blockPath.reset();
+            for (var j = 0; j < block.points.length; j += 2) {
+                var x = baseX + block.points[j] * cell;
+                var y = bottomNow - block.points[j + 1] * cell;
+                if (j == 0) {
+                    blockPath.moveTo(x, y);
+                } else {
+                    blockPath.lineTo(x, y);
+                }
+            }
+            blockPath.close();
+            paint.setColor(block.color);
+            canvas.drawPath(blockPath, paint);
+        }
+        canvas.restoreToCount(save);
+    }
+
+    // 固定网格尺寸:行高在原 9 列方格高度(right/9)基础上增加 20%，列宽始终为行高的 2 倍
+    private float gridCellH(float right) {
+        return (right / 9f) * 1.2f;
+    }
+
+    private float gridCellW(float right) {
+        return gridCellH(right) * 2f;
+    }
+
+    // 固定行高列宽，从左上角横竖线起点向右/向下生长，只画落在 4:3 区间内的网格线
+    private void drawGridLines(Canvas canvas, float t, float lineX, float lineY, float right, float down) {
+        if (t < 5350f) {
+            return;
+        }
+        var cellW = gridCellW(right);
+        var cellH = gridCellH(right);
+        var finalDown = right * 3f / 4f;
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.BUTT);
+        paint.setStrokeWidth(dp2px(1.2f)); // 比主横竖线(2dp)细
+        paint.setColor(color(M_COLOR_OUTLINE_VARIANT));
+        paint.setAlpha(255);
+        var save = canvas.save(); // 网格线不超出纵线当前终点
+        canvas.clipRect(lineX, lineY, lineX + right, lineY + down);
+
+        // 横向网格线:从左边竖线向右生长
+        for (var row = 1; row * cellH < finalDown - 0.5f; row++) {
+            var y = lineY + row * cellH;
+            var p = easeOut(phase(t, 5350f + (row - 1) * 65f, 6750f + (row - 1) * 65f));
+            canvas.drawLine(lineX, y, lineX + right * p, y, paint);
         }
 
-        @Override
-        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-            super.onSizeChanged(w, h, oldw, oldh);
-            initBodies(w, h);
-            lastStep = 0;
+        // 竖向网格线:从顶边横线向下生长，长度不超过当前纵线终点
+        for (var col = 1; col * cellW < right - 0.5f; col++) {
+            var x = lineX + col * cellW;
+            var p = easeOut(phase(t, 5350f + (col - 1) * 45f, 6750f + (col - 1) * 45f));
+            canvas.drawLine(x, lineY, x, lineY + finalDown * p, paint);
         }
+        canvas.restoreToCount(save);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+    }
 
-        // 初始位置互不重叠，避免开局挤在一起
-        private void initBodies(int w, int h) {
-            var unit = Math.min(w, h);
-            for (var i = 0; i < bodies.length; i++) {
-                var body = bodies[i];
-                var size = unit * (0.13f + random.nextFloat() * 0.09f);
-                body.half = size / 2f;
-                body.invMass = 1f / (size * size);
-                body.angle = random.nextFloat() * (float) (Math.PI * 2);
-                body.angularVelocity = (random.nextBoolean() ? 1f : -1f)
-                    * (0.45f + random.nextFloat() * 0.85f);
-                body.updateAxes();
-                var radius = body.half * DIAGONAL;
-                var x = radius;
-                var y = radius;
-                for (var attempt = 0; attempt < 40; attempt++) {
-                    var nextX = radius + random.nextFloat() * Math.max(1f, w - radius * 2);
-                    var nextY = radius + random.nextFloat() * Math.max(1f, h - radius * 2);
-                    if (!overlaps(nextX, nextY, radius, i)) {
-                        x = nextX;
-                        y = nextY;
+    // 预写每格要显示的 3 条短数据，固定索引表挑取，每次运行结果完全一致
+    private void initCellTexts() {
+        cellTexts = new String[64][3];
+        for (var i = 0; i < cellTexts.length; i++) {
+            cellTexts[i][0] = DATA_POOL[(i * 37 + 11) % DATA_POOL.length];
+            cellTexts[i][1] = DATA_POOL[(i * 53 + 29) % DATA_POOL.length];
+            cellTexts[i][2] = DATA_POOL[(i * 71 + 7) % DATA_POOL.length];
+        }
+    }
+
+    private void drawTypewriters(Canvas canvas, float t, float lineX, float lineY, float right, float down) {
+        if (t < TYPE_START_MS) {
+            return;
+        }
+        var cellW = gridCellW(right);
+        var cellH = gridCellH(right);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(color(M_COLOR_ON_SURFACE_VARIANT));
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTextSize(cellH * 0.44f);
+        paint.setAlpha(255);
+        var baselineOffset = -(paint.descent() + paint.ascent()) * 0.5f;
+
+        for (var row = 0; (row + 0.5f) * cellH < down - cellH * 0.1f; row++) {
+            for (var col = 0; (col + 0.5f) * cellW < right - cellW * 0.1f; col++) {
+                var idx = (row * 8 + col) % cellTexts.length;
+                var stagger = ((row * 37 + col * 19) % 31) * 19f;
+                var local = t - (TYPE_START_MS + stagger);
+                if (local < 0f) {
+                    continue;
+                }
+                var shown = "";
+                for (var k = 0; k < 3; k++) {
+                    var text = cellTexts[idx][k];
+                    var typeMs = text.length() * 58f;
+                    if (local < typeMs) {
+                        var chars = Math.min(text.length(), (int) (local / 58f) + 1);
+                        shown = text.substring(0, chars);
+                        local = -1f;
                         break;
                     }
-                }
-                body.x = x;
-                body.y = y;
-                var speed = unit * (0.14f + random.nextFloat() * 0.10f);
-                var direction = random.nextFloat() * (float) (Math.PI * 2);
-                body.vx = (float) Math.cos(direction) * speed;
-                body.vy = (float) Math.sin(direction) * speed;
-            }
-        }
-
-        private boolean overlaps(float x, float y, float radius, int count) {
-            for (var i = 0; i < count; i++) {
-                var other = bodies[i];
-                var dx = x - other.x;
-                var dy = y - other.y;
-                var reach = radius + other.half * DIAGONAL;
-                if (dx * dx + dy * dy < reach * reach) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        // 每帧推进一步:移动、旋转、碰撞
-        private void step() {
-            var w = getWidth();
-            var h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            var now = SystemClock.uptimeMillis();
-            var dt = lastStep == 0 ? 1f / 60f : Math.min(0.05f, (now - lastStep) / 1000f);
-            lastStep = now;
-            for (var body : bodies) {
-                body.x += body.vx * dt;
-                body.y += body.vy * dt;
-                body.angle += body.angularVelocity * dt;
-                body.updateAxes();
-            }
-            for (var pass = 0; pass < 2; pass++) {
-                for (var i = 0; i < bodies.length; i++) {
-                    for (var j = i + 1; j < bodies.length; j++) {
-                        collidePair(bodies[i], bodies[j]);
+                    local -= typeMs;
+                    var holdMs = k < 2 ? 230f : Float.MAX_VALUE; // 最后一条打完常驻
+                    if (local < holdMs) {
+                        shown = text;
+                        local = -1f;
+                        break;
                     }
+                    local -= holdMs;
                 }
-                for (var body : bodies) {
-                    collideWalls(body, w, h);
+                if (shown.isEmpty()) {
+                    continue;
                 }
+                var cx = lineX + (col + 0.5f) * cellW;
+                var baseline = lineY + (row + 0.5f) * cellH + baselineOffset;
+                canvas.drawText(shown, cx, baseline, paint);
             }
         }
+    }
 
-        // 旋转正方形与屏幕边界的碰撞
-        private void collideWalls(Body body, int w, int h) {
-            var extent = body.half * (Math.abs(body.cos) + Math.abs(body.sin));
-            if (body.x - extent < 0) {
-                body.x = extent;
-                body.vx = Math.abs(body.vx);
-            } else if (body.x + extent > w) {
-                body.x = w - extent;
-                body.vx = -Math.abs(body.vx);
-            }
-            if (body.y - extent < 0) {
-                body.y = extent;
-                body.vy = Math.abs(body.vy);
-            } else if (body.y + extent > h) {
-                body.y = h - extent;
-                body.vy = -Math.abs(body.vy);
-            }
+    private final Path blockPath = new Path();
+
+    private static class DropBlock {
+        final int col;
+        final float startMs;
+        final float endMs;
+        final int color;
+        final float[] points; // 外轮廓顶点，单位是格(以块底边为 y=0)
+
+        DropBlock(int col, float startMs, float endMs, int color, float[] points) {
+            this.col = col;
+            this.startMs = startMs;
+            this.endMs = endMs;
+            this.color = color;
+            this.points = points;
         }
+    }
 
-        // 分离轴判定两个旋转正方形，取最小重叠轴做弹性碰撞
-        private void collidePair(Body a, Body b) {
-            var dx = b.x - a.x;
-            var dy = b.y - a.y;
-            var axes = new float[]{
-                a.cos, a.sin, -a.sin, a.cos,
-                b.cos, b.sin, -b.sin, b.cos
-            };
-            var bestOverlap = Float.MAX_VALUE;
-            var nx = 0f;
-            var ny = 0f;
-            for (var i = 0; i < 8; i += 2) {
-                var ax = axes[i];
-                var ay = axes[i + 1];
-                var overlap = projectionRadius(a, ax, ay) + projectionRadius(b, ax, ay)
-                    - Math.abs(dx * ax + dy * ay);
-                if (overlap <= 0) return;
-                if (overlap < bestOverlap) {
-                    bestOverlap = overlap;
-                    if (dx * ax + dy * ay < 0) {
-                        nx = -ax;
-                        ny = -ay;
-                    } else {
-                        nx = ax;
-                        ny = ay;
-                    }
-                }
-            }
-            var inverseMass = a.invMass + b.invMass;
-            if (inverseMass <= 0) return;
-            var push = bestOverlap / inverseMass;
-            a.x -= nx * push * a.invMass;
-            a.y -= ny * push * a.invMass;
-            b.x += nx * push * b.invMass;
-            b.y += ny * push * b.invMass;
-            var relativeX = b.vx - a.vx;
-            var relativeY = b.vy - a.vy;
-            var alongNormal = relativeX * nx + relativeY * ny;
-            if (alongNormal > 0) return;
-            var impulse = -2f * alongNormal / inverseMass;
-            a.vx -= nx * impulse * a.invMass;
-            a.vy -= ny * impulse * a.invMass;
-            b.vx += nx * impulse * b.invMass;
-            b.vy += ny * impulse * b.invMass;
-        }
+    private static float phase(float value, float from, float to) {
+        return Math.max(0f, Math.min(1f, (value - from) / (to - from)));
+    }
 
-        private float projectionRadius(Body body, float ax, float ay) {
-            return body.half * (Math.abs(ax * body.cos + ay * body.sin)
-                + Math.abs(-ax * body.sin + ay * body.cos));
+    private static float lerp(float from, float to, float t) {
+        return from + (to - from) * t;
+    }
+
+    private static float easeOut(float t) {
+        var inv = 1f - t;
+        return 1f - inv * inv * inv;
+    }
+
+    private static float easeInOut(float t) {
+        return t < 0.5f ? 4f * t * t * t : 1f - (float) Math.pow(-2f * t + 2f, 3) / 2f;
+    }
+
+    private static float easeIn(float t) {
+        return t * t * t;
+    }
+
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    private class AnimView extends View {
+
+        AnimView(Context ctx) {
+            super(ctx);
+            setBackgroundColor(color(M_COLOR_SURFACE));
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
-            canvas.drawColor(base);
-            for (var body : bodies) {
-                paint.setColor(body.color);
-                canvas.save();
-                canvas.translate(body.x, body.y);
-                canvas.rotate((float) Math.toDegrees(body.angle));
-                canvas.drawRect(-body.half, -body.half, body.half, body.half, paint);
-                canvas.restore();
-            }
-        }
-
-        @Override
-        protected void onAttachedToWindow() {
-            super.onAttachedToWindow();
-            if (!running) {
-                running = true;
-                lastStep = 0;
-                postOnAnimation(frame);
-            }
-        }
-
-        @Override
-        protected void onDetachedFromWindow() {
-            pause();
-            super.onDetachedFromWindow();
-        }
-
-        // 暂停动画(页面不可见时调用)
-        void pause() {
-            running = false;
-            lastStep = 0;
-            removeCallbacks(frame);
-        }
-
-        // 恢复动画(页面回到前台时调用)
-        void resume() {
-            if (running || !isAttachedToWindow()) return;
-            running = true;
-            lastStep = 0;
-            postOnAnimation(frame);
-        }
-
-    }
-
-    // 分页适配器(页面构建一次复用)
-    private class HomePagerAdapter extends PagerAdapter {
-
-        private final View[] pages = new View[2];
-
-        @Override
-        public int getCount() {
-            return pages.length;
-        }
-
-        @Override
-        public boolean isViewFromObject(View view, Object object) {
-            return view == object;
-        }
-
-        @Override
-        public Object instantiateItem(ViewGroup container, int position) {
-            if (pages[position] == null) {
-                pages[position] = position == 0 ? breadthPage() : depthPage();
-            }
-            container.addView(pages[position]);
-            return pages[position];
-        }
-
-        @Override
-        public void destroyItem(ViewGroup container, int position, Object object) {
-            container.removeView((View) object); // 页面对象保留复用
-        }
-
-    }
-
-    // 禁止滑动换页的分页器(换页只走底部导航栏)
-    private static class NoSwipeViewPager extends ViewPager {
-
-        NoSwipeViewPager(Context context) {
-            super(context);
-        }
-
-        @Override
-        public boolean onInterceptTouchEvent(MotionEvent ev) {
-            return false;
-        }
-
-        @Override
-        public boolean onTouchEvent(MotionEvent ev) {
-            return false;
+            super.onDraw(canvas);
+            drawStage(canvas, timeMs, getWidth(), getHeight());
         }
 
     }
