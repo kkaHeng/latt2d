@@ -23,6 +23,22 @@ public class ExcelWorkbook {
         return styles.get(styleId);
     }
 
+    public void mergeStylesFrom(ExcelWorkbook other) {
+        for (var style : other.styles) {
+            addStyle(style);
+        }
+    }
+
+    public ExcelWorkbook copy() {
+        var copy = new ExcelWorkbook();
+        copy.styles.addAll(styles);
+        copy.activeSheetIndex = activeSheetIndex;
+        for (var sheet : sheets) {
+            copy.sheets.add(sheet.copy(copy));
+        }
+        return copy;
+    }
+
     public ExcelSheet addSheet(String name, int defaultStyleId) {
         validateSheetName(name, null);
         var sheet = new ExcelSheet(this, name.trim(), defaultStyleId);

@@ -447,6 +447,10 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
                     if (callback != null) {
                         callback.onEndSelect();
                     }
+                } else if (dragMode == DRAG_COL_WIDTH || dragMode == DRAG_ROW_HEIGHT) {
+                    if (callback != null) {
+                        callback.onResizeEnd();
+                    }
                 }
                 dragMode = DRAG_NONE;
                 if (getParent() != null) {
@@ -503,6 +507,9 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
         dragY = y;
         dragStartWidth = renderer.getColWidth(colStart);
         dragStartHeight = renderer.getRowHeight(rowStart);
+        if (callback != null) {
+            callback.onResizeStart();
+        }
         if (getParent() != null) {
             getParent().requestDisallowInterceptTouchEvent(true);
         }
@@ -686,6 +693,14 @@ public class ExcelSelector extends View implements MResMod, UiMod, Choreographer
 
         // 行高变化(坐标含导航栏)
         void onRowHeightChanged(int row, int height);
+
+        // 开始拖动行列尺寸
+        default void onResizeStart() {
+        }
+
+        // 结束拖动行列尺寸
+        default void onResizeEnd() {
+        }
 
     }
 

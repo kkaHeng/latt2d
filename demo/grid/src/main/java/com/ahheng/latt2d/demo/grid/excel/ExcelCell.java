@@ -132,6 +132,14 @@ public class ExcelCell {
         return styleId;
     }
 
+    public ExcelCell copy() {
+        var copy = new ExcelCell(type, styleId);
+        copy.text = text;
+        copy.number = number;
+        copy.bool = bool;
+        return copy;
+    }
+
     public void setStyleId(int styleId) {
         this.styleId = styleId;
     }

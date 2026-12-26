@@ -15,6 +15,7 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -47,6 +48,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -58,6 +60,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private final static int LATT_TYPE_NAV = 1; // 导航栏
     private final static int STYLE_TYPE_BASE = 100; // 单元格样式持有者类型起点
     private final static long DOUBLE_TAP_TIMEOUT = 200; // 双击判定时长(毫秒)
+    private final static int HISTORY_LIMIT = 50; // 历史快照上限
     private final static float[] STYLE_TEXT_SIZES = {12f, 14f, 18f, 24f}; // 可选字号
     private final static String[] STYLE_FONT_FAMILIES = {"sans-serif", "serif", "monospace"}; // 可选字体
     private final static String[] STYLE_FONT_LABELS = {"无衬线", "衬线", "等宽"};
@@ -87,6 +90,11 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private LinearLayout sheetTabs; // 工作表标签
     private HorizontalScrollView sheetTabsScroll; // 工作表标签滚动
     private SheetClipboard clipboard; // 内部剪贴板
+    private final ArrayDeque<ExcelWorkbook> undoHistory = new ArrayDeque<>(); // 撤销历史
+    private final ArrayDeque<ExcelWorkbook> redoHistory = new ArrayDeque<>(); // 重做历史
+    private MenuItem undoMenuItem; // 撤销菜单项
+    private MenuItem redoMenuItem; // 重做菜单项
+    private boolean resizeHistoryPending; // 尺寸拖动是否已准备历史
     private Runnable pendingEditMenu; // 等待双击判定的菜单
     private boolean editorShowing; // 输入层是否显示
     private boolean batchEditing; // 是否批量编辑选区
@@ -206,6 +214,10 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
                     @Override
                     public void onColumnWidthChanged(int col, int width) {
+                        if (page == activePage && resizeHistoryPending) {
+                            saveHistory();
+                            resizeHistoryPending = false;
+                        }
                         if (col >= 1) {
                             target.setColumnWidthDp(col - 1, pxToDp(width));
                         }
@@ -213,8 +225,26 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
 
                     @Override
                     public void onRowHeightChanged(int row, int height) {
+                        if (page == activePage && resizeHistoryPending) {
+                            saveHistory();
+                            resizeHistoryPending = false;
+                        }
                         if (row >= 1) {
                             target.setRowHeightDp(row - 1, pxToDp(height));
+                        }
+                    }
+
+                    @Override
+                    public void onResizeStart() {
+                        if (page == activePage) {
+                            resizeHistoryPending = true;
+                        }
+                    }
+
+                    @Override
+                    public void onResizeEnd() {
+                        if (page == activePage) {
+                            resizeHistoryPending = false;
                         }
                     }
                 });
@@ -570,8 +600,10 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
     private void addSheetWithDialog() {
         promptSheetName("新增工作表", nextSheetName(), name -> {
             try {
+                var before = workbook.copy();
                 var defaultStyleId = sheet.getDefaultStyleId();
                 var newSheet = workbook.addSheet(name, defaultStyleId);
+                pushHistory(before);
                 var page = createSheetPage(newSheet);
                 sheetPages.add(page);
                 sheetPagerAdapter.notifyDataSetChanged();
@@ -598,7 +630,9 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         var target = workbook.getSheets().get(index);
         promptSheetName("重命名工作表", target.getName(), name -> {
             try {
+                var before = workbook.copy();
                 workbook.renameSheet(index, name);
+                pushHistory(before);
                 refreshSheetTabs();
                 postText("已重命名");
                 return true;
@@ -623,6 +657,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             .setMessage("确定删除“" + name + "”吗？")
             .setNegativeButton("取消", null)
             .setPositiveButton("删除", (d, which) -> {
+                saveHistory();
                 var removedPage = sheetPages.get(index);
                 if (removedPage.layoutListener != null) {
                     var em = removedPage.lattLayout.getServiceManager().get(EventListenerManager.KEY);
@@ -699,6 +734,98 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         boolean apply(String name);
     }
 
+    @Override
+    protected void onCreateMenuItems() {
+        undoMenuItem = addMenuItem("撤销");
+        undoMenuItem.setOnMenuItemClickListener(item -> {
+            undo();
+            return true;
+        });
+        redoMenuItem = addMenuItem("重做");
+        redoMenuItem.setOnMenuItemClickListener(item -> {
+            redo();
+            return true;
+        });
+        updateHistoryMenu();
+    }
+
+    private void saveHistory() {
+        pushHistory(workbook.copy());
+    }
+
+    private void pushHistory(ExcelWorkbook snapshot) {
+        undoHistory.push(snapshot);
+        while (undoHistory.size() > HISTORY_LIMIT) {
+            undoHistory.removeLast();
+        }
+        redoHistory.clear();
+        updateHistoryMenu();
+    }
+
+    private void updateHistoryMenu() {
+        if (undoMenuItem != null) {
+            undoMenuItem.setEnabled(!undoHistory.isEmpty());
+        }
+        if (redoMenuItem != null) {
+            redoMenuItem.setEnabled(!redoHistory.isEmpty());
+        }
+    }
+
+    private void undo() {
+        if (undoHistory.isEmpty()) {
+            return;
+        }
+        redoHistory.push(workbook.copy());
+        restoreWorkbook(undoHistory.pop());
+        updateHistoryMenu();
+        postText("已撤销");
+    }
+
+    private void redo() {
+        if (redoHistory.isEmpty()) {
+            return;
+        }
+        undoHistory.push(workbook.copy());
+        restoreWorkbook(redoHistory.pop());
+        updateHistoryMenu();
+        postText("已重做");
+    }
+
+    // 用历史快照替换工作簿，并重建各工作表页面
+    private void restoreWorkbook(ExcelWorkbook snapshot) {
+        closeOverlaysForSheetSwitch();
+        if (sheetPager == null) {
+            return;
+        }
+        if (sheetPagerAdapter != null) {
+            sheetPager.setAdapter(null);
+        }
+        for (var page : sheetPages) {
+            if (page.layoutListener != null) {
+                var em = page.lattLayout.getServiceManager().get(EventListenerManager.KEY);
+                if (em != null) {
+                    em.unsubscribe(LayoutScope.LayoutEventListener.KEY, page.layoutListener);
+                }
+            }
+        }
+        sheetPages.clear();
+        activePage = null;
+        resizeHistoryPending = false;
+        snapshot.mergeStylesFrom(workbook);
+        workbook = snapshot;
+        for (var target : workbook.getSheets()) {
+            sheetPages.add(createSheetPage(target));
+        }
+        sheetPagerAdapter = new SheetPagerAdapter();
+        sheetPager.setAdapter(sheetPagerAdapter);
+        var active = workbook.getActiveSheetIndex();
+        sheetPager.setCurrentItem(active, false);
+        if (activePage == null) {
+            activatePage(active);
+        }
+        refreshSheetTabs();
+    }
+
     // 同步输入栏到当前选中单元格
     private void syncInput() {
         if (selector == null || inputLayout == null || inputEdit == null || confirmButton == null) {
@@ -733,6 +860,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             return;
         }
         var text = inputEdit.getText() == null ? "" : inputEdit.getText().toString();
+        saveHistory();
         if (batchEditing && selector != null) {
             commitBatchInput(text);
             return;
@@ -1118,6 +1246,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
         var count = range[1] - range[0] + 1;
         var at = above ? range[0] - 1 : range[1];
+        saveHistory();
         try {
             sheet.insertRows(at, count);
         } catch (IllegalArgumentException e) {
@@ -1136,6 +1265,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             return;
         }
         var count = range[1] - range[0] + 1;
+        saveHistory();
         try {
             sheet.deleteRows(range[0] - 1, count);
         } catch (IllegalArgumentException e) {
@@ -1158,6 +1288,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             postText("含合并单元格的行暂不支持隐藏");
             return;
         }
+        saveHistory();
         for (var row = rowStart; row <= rowEnd; row++) {
             sheet.setRowHidden(row, true);
             lattLayout.setUserHeight(row + 1, 0, LattLayout.DIMEN_GRAVITY_START);
@@ -1187,6 +1318,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             postText("没有隐藏的行");
             return;
         }
+        saveHistory();
         for (var row : hidden) {
             sheet.setRowHidden(row, false);
             lattLayout.setUserHeight(row + 1, dp2px(sheet.getRowHeightDp(row)),
@@ -1203,6 +1335,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
         var count = range[1] - range[0] + 1;
         var at = left ? range[0] - 1 : range[1];
+        saveHistory();
         try {
             sheet.insertColumns(at, count);
         } catch (IllegalArgumentException e) {
@@ -1221,6 +1354,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             return;
         }
         var count = range[1] - range[0] + 1;
+        saveHistory();
         try {
             sheet.deleteColumns(range[0] - 1, count);
         } catch (IllegalArgumentException e) {
@@ -1243,6 +1377,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             postText("含合并单元格的列暂不支持隐藏");
             return;
         }
+        saveHistory();
         for (var col = colStart; col <= colEnd; col++) {
             sheet.setColumnHidden(col, true);
             lattLayout.setUserWidth(col + 1, 0, LattLayout.DIMEN_GRAVITY_START);
@@ -1272,6 +1407,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             postText("没有隐藏的列");
             return;
         }
+        saveHistory();
         for (var col : hidden) {
             sheet.setColumnHidden(col, false);
             lattLayout.setUserWidth(col + 1, dp2px(sheet.getColumnWidthDp(col)),
@@ -1690,6 +1826,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (colStart < 1 || rowStart < 1) {
             return;
         }
+        saveHistory();
         var styleId = workbook.addStyle(style);
         for (var row = rowStart - 1; row <= rowEnd - 1; row++) {
             for (var col = colStart - 1; col <= colEnd - 1; col++) {
@@ -1805,6 +1942,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (range == null || !captureClipboard(range)) {
             return;
         }
+        saveHistory();
         var sheetRowStart = range[1] - 1;
         var sheetColStart = range[0] - 1;
         var sheetRowEnd = range[3] - 1;
@@ -1831,6 +1969,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
         var sheetColStart = range[0] - 1;
         var sheetRowEnd = range[3] - 1;
         var sheetColEnd = range[2] - 1;
+        saveHistory();
         sheet.clearContents(sheetRowStart, sheetColStart, sheetRowEnd, sheetColEnd);
         lattLayout.updateRange(range[0], range[1], range[2], range[3]);
         selector.invalidate();
@@ -1854,6 +1993,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             postText("选区包含合并单元格，暂不支持填充");
             return;
         }
+        saveHistory();
         var sources = snapshotCells(sheetRowStart, sheetColStart, sheetRowStart, sheetColEnd,
             sheetRowStart, sheetColStart);
         sheet.clearRange(sheetRowStart + 1, sheetColStart, sheetRowEnd, sheetColEnd);
@@ -1884,6 +2024,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             postText("选区包含合并单元格，暂不支持填充");
             return;
         }
+        saveHistory();
         var sources = snapshotCells(sheetRowStart, sheetColStart, sheetRowEnd, sheetColStart,
             sheetRowStart, sheetColStart);
         sheet.clearRange(sheetRowStart, sheetColStart + 1, sheetRowEnd, sheetColEnd);
@@ -1947,6 +2088,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
                 return;
             }
         }
+        saveHistory();
         for (var merge : targetMerges) {
             if (!lattLayout.unmergeMaster(merge.colStart() + 1, merge.rowStart() + 1)) {
                 postText("粘贴失败");
@@ -2062,6 +2204,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             postText(e.getMessage());
             return;
         }
+        saveHistory();
         var oldMerges = sheet.getContainedMerges(sheetRowStart, sheetColStart, sheetRowEnd, sheetColEnd);
         for (var oldMerge : oldMerges) {
             if (!lattLayout.unmergeMaster(oldMerge.colStart() + 1, oldMerge.rowStart() + 1)) {
@@ -2113,6 +2256,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             postText("取消合并失败");
             return;
         }
+        saveHistory();
         try {
             sheet.unmerge(merge.rowStart(), merge.colStart());
         } catch (IllegalArgumentException e) {
@@ -2191,6 +2335,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             maxWidth[0] = Math.max(maxWidth[0], measureHolder.getMeasuredWidth());
         });
         if (maxWidth[0] > 0) {
+            saveHistory();
             sheet.setColumnWidthDp(col, pxToDp(maxWidth[0]));
             lattLayout.setUserWidth(col + 1, maxWidth[0], LattLayout.DIMEN_GRAVITY_START);
             selector.invalidate();
@@ -2214,6 +2359,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             maxHeight[0] = Math.max(maxHeight[0], measureHolder.getMeasuredHeight());
         });
         if (maxHeight[0] > 0) {
+            saveHistory();
             sheet.setRowHeightDp(row, pxToDp(maxHeight[0]));
             lattLayout.setUserHeight(row + 1, maxHeight[0], LattLayout.DIMEN_GRAVITY_START);
             selector.invalidate();
@@ -2235,6 +2381,7 @@ public class ExcelGridDemo extends UiPage implements HDSL, UiMod, MResMod {
             postText("冻结窗格不能切开合并单元格");
             return;
         }
+        saveHistory();
         sheet.setFrozenColumns(frozenColumns);
         sheet.setFrozenRows(frozenRows);
         lattLayout.setFreezeCols(1 + frozenColumns);

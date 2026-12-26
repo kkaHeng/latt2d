@@ -39,6 +39,23 @@ public class ExcelSheet {
         return name;
     }
 
+    public ExcelSheet copy(ExcelWorkbook owner) {
+        var copy = new ExcelSheet(owner, name, defaultStyleId);
+        for (var entry : cells.entrySet()) {
+            copy.cells.put(entry.getKey(), entry.getValue().copy());
+        }
+        copy.merges.addAll(merges);
+        copy.columnWidthsDp.putAll(columnWidthsDp);
+        copy.rowHeightsDp.putAll(rowHeightsDp);
+        copy.hiddenRows.addAll(hiddenRows);
+        copy.hiddenColumns.addAll(hiddenColumns);
+        copy.defaultColumnWidthDp = defaultColumnWidthDp;
+        copy.defaultRowHeightDp = defaultRowHeightDp;
+        copy.frozenRows = frozenRows;
+        copy.frozenColumns = frozenColumns;
+        return copy;
+    }
+
     public void setName(String name) {
         this.name = name;
     }
