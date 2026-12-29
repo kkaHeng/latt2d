@@ -36,7 +36,6 @@ dependencies {
     implementation libs.material
     implementation libs.hdsl
     implementation libs.viewpager
-    implementation libs.blurview
     implementation project(":latt2d")
     implementation project(":demo:basic")
     implementation project(":demo:grid")
