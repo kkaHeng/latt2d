@@ -76,7 +76,9 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     private static final int P_BOOM = 12;
     private static final int P_FLAG_WRONG = 13; // 终局插错的旗
 
-    private static final int DENSITY_PERMILLE = 156; // 展开盘雷密度:156‰
+    private static final int DENSITY_DEFAULT = 16; // 默认布雷密度 16%(约标准中级扫雷密度)
+    private int densityPercent = DENSITY_DEFAULT; // 设置页布雷密度(%):有限盘布雷时生效,Int32 仅新存档时写入
+    private int int32DensityPermille = DENSITY_DEFAULT * 10; // 当前展开盘存档实际使用的布雷密度(‰)
     private static final int CHUNK_BITS = 5; // 区块边长 32,与 MineStore 一致
     private static final int CHUNK_SIZE = 1 << CHUNK_BITS;
     private static final int MIN_CHUNK = Integer.MIN_VALUE >> CHUNK_BITS;
@@ -92,10 +94,13 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     };
 
     // 局面(有限盘走数组,展开盘走 MineStore;雷的判定统一走 mineAt)
+    private static final int FIRST_COLS = 9; // 第一档列数(全部档位共用第一档的适配格宽)
+    private static final int FIRST_ROWS = 9; // 第一档行数
     private boolean int32Mode; // 是否展开 Int32
-    private int cols = 9;
-    private int rows = 9;
-    private int mineTotal = 10;
+    private boolean scrollBoard; // 当前档位是否支持拖动棋盘(第一档不滚动,其余档位均可滚动)
+    private int cols = FIRST_COLS;
+    private int rows = FIRST_ROWS;
+    private int mineTotal = Math.max(1, Math.round(FIRST_COLS * FIRST_ROWS * DENSITY_DEFAULT / 100f));
     private long seed; // 局种子(有限盘布雷/展开盘哈希定雷共用)
     private byte[][] cells; // 有限盘逐格状态(位布局同 MineStore)
     private boolean[][] mines; // 有限盘雷区(首点后布雷)
@@ -244,6 +249,8 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         loadSettings();
         settingsPage = new SettingsPage(this)
             .reset(this::resetSettings)
+            .slider("布雷密度", 5, 99, "%", () -> densityPercent,
+                v -> { densityPercent = v; saveSettings(); })
             .choice("AI 最小思考时间", AI_THINK_NAMES, () -> aiThinkIndex,
                 v -> { aiThinkIndex = v; saveSettings(); });
         homePage = buildHomePage();
@@ -324,9 +331,9 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         if (flagChip != null) {
             flagChip.setChecked(false); // 进对局默认翻格,不沿用上次的插旗状态
         }
-        cols = config.getInt("cols", 9);
-        rows = config.getInt("rows", 9);
-        mineTotal = config.getInt("mines", 10);
+        cols = config.getInt("cols", FIRST_COLS);
+        rows = config.getInt("rows", FIRST_ROWS);
+        scrollBoard = config.getInt("scroll", 1) != 0;
         applyPreset(config.has("int32"));
         applyFlagChipEnabled();
         if (int32Mode && store != null && store.hasSave()) {
@@ -354,9 +361,6 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             }
         }
         if (lattView != null) {
-            applyBoardLayout();
-            lattView.setHorizontalScrollEnabled(int32); // 展开盘要能拖动视窗
-            lattView.setVerticalScrollEnabled(int32);
             remeasureBoard();
         }
     }
@@ -400,10 +404,10 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         syncKeepScreenOn();
     }
 
-    // 托管中关掉松手惯性,免得抢镜头;关托管时恢复
+    // 托管仅在 Int32 模式关掉松手惯性免得抢镜头;其他档位托管依旧保留惯性滚动
     private void syncFlingEnabled() {
         if (lattView != null) {
-            lattView.setFlingEnabled(!aiOn);
+            lattView.setFlingEnabled(!(int32Mode && aiOn));
         }
     }
 
@@ -604,7 +608,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
                     window[r][c] = (byte) store.get(aiWinX0 + c, aiWinY0 + r);
                 }
             }
-            var move = LocalMineAi.choose(aiWinW, aiWinH, DENSITY_PERMILLE / 1000.0, window);
+            var move = LocalMineAi.choose(aiWinW, aiWinH, int32DensityPermille / 1000.0, window);
             if (move == null) {
                 if (!jumpToRandomOuterChunk()) {
                     return null;
@@ -791,11 +795,11 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
                 : (frameTimeNanos - followLastFrameNanos) / 1_000_000f;
             dt = Math.max(1f, Math.min(dt, 50f));
             followLastFrameNanos = frameTimeNanos;
-            float k = 1f - (float) Math.exp(-dt / 75f);
+            float k = 1f - (float) Math.exp(-dt / 38f);
             float stepX = dx * k;
             float stepY = dy * k;
             float stepLen = (float) Math.hypot(stepX, stepY);
-            float maxStep = dp2px(2200f) / 1000f * dt;
+            float maxStep = dp2px(4200f) / 1000f * dt;
             if (stepLen > maxStep) {
                 float scale = maxStep / stepLen;
                 stepX *= scale;
@@ -900,6 +904,11 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         minesPlaced = false;
         mines = null;
         cells = int32Mode ? null : new byte[rows][cols];
+        // 有限盘按当前设置密度计算雷数;Int32 新存档把当前密度记进存档
+        mineTotal = Math.max(1, Math.round(cols * rows * densityPercent / 100f));
+        if (int32Mode) {
+            int32DensityPermille = densityPercent * 10;
+        }
         flagCount = 0;
         openCount = 0;
         seed = new Random().nextLong();
@@ -914,6 +923,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             store.setSeed(seed);
             store.setGameOver(false);
             store.setFirstCell(-1, -1);
+            store.setDensityPermille(int32DensityPermille);
         }
         updateHud();
         updateAll();
@@ -922,6 +932,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     // 续档:局面与状态全从存档来(seed/保护格不在,雷就换了一盘),活局接着计时,结束局只读
     private void resumeGame() {
         seed = store.seed();
+        int32DensityPermille = store.densityPermille(); // 续档沿用该存档的布雷密度,不受当前设置改动影响
         gameOver = store.gameOver();
         firstX = store.firstCol();
         firstY = store.firstRow();
@@ -1167,7 +1178,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         h ^= h >>> 33;
         h *= 0xC4CEB9FE1A85EC53L;
         h ^= h >>> 33;
-        return (h >>> 48) < 65536 * DENSITY_PERMILLE / 1000;
+        return (h >>> 48) < 65536L * int32DensityPermille / 1000;
     }
 
     // 周围雷数
@@ -1352,6 +1363,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         var root = new JSONObject();
         try {
             root.put("aiThink", aiThinkIndex);
+            root.put("density", densityPercent);
             root.put("viewCol", savedViewCol);
             root.put("viewRow", savedViewRow);
             try (var out = new FileWriter(settingsFile())) {
@@ -1378,6 +1390,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             var root = new JSONObject(buffer.toString());
             aiThinkIndex = Math.max(0, Math.min(AI_THINK_MILLIS.length - 1,
                 root.optInt("aiThink", aiThinkIndex)));
+            densityPercent = Math.max(5, Math.min(99, root.optInt("density", densityPercent)));
             savedViewCol = root.optInt("viewCol", savedViewCol);
             savedViewRow = root.optInt("viewRow", savedViewRow);
         } catch (Exception e) {
@@ -1388,6 +1401,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
     // 恢复默认设置(页面刷新回显由设置页负责)
     private void resetSettings() {
         aiThinkIndex = AI_THINK_DEFAULT;
+        densityPercent = DENSITY_DEFAULT;
         saveSettings();
     }
 
@@ -1455,9 +1469,9 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             }), -2, -2);
             // 开始按钮:每个按钮一种档位
             for (var config : new GameConfig[]{
-                new GameConfig("初级 9×9").put("cols", 9).put("rows", 9).put("mines", 10),
-                new GameConfig("中级 16×16").put("cols", 16).put("rows", 16).put("mines", 40),
-                new GameConfig("高级 30×30").put("cols", 30).put("rows", 30).put("mines", 180),
+                new GameConfig("初级 9×9").put("cols", FIRST_COLS).put("rows", FIRST_ROWS).put("scroll", 0),
+                new GameConfig("中级 16×16").put("cols", 16).put("rows", 16),
+                new GameConfig("高级 30×30").put("cols", 30).put("rows", 30),
                 new GameConfig("Int32").put("int32", 1),
             }) {
                 final var preset = config;
@@ -1547,7 +1561,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     }
 
-    // 棋盘(有限模式完全显示在屏幕内、距边缘 8dp、整体居中;展开盘铺满)
+    // 棋盘(全部档位共用同一格宽:第一档初级不滚动居中显示,其余档位支持滚动)
     private void buildBoard(RefFrame<FrameLayout, ?> host) {
         // 自己 new:HDSL 反射创建够不着私有内嵌类
         host.view(new GameBoard(myContext()), latt -> {
@@ -1555,8 +1569,6 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             lattView.store = store;
             lattView.setAdapter(new Adapter());
             lattView.setDebugPanelEnabled(debugMenuItem.isChecked());
-            lattView.setHorizontalScrollEnabled(int32Mode);
-            lattView.setVerticalScrollEnabled(int32Mode);
             remeasureBoard();
         });
     }
@@ -1575,49 +1587,56 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             if (lattView == null) {
                 return; // 页面已销毁,回调作废
             }
-            syncFlingEnabled(); // 托管中开局就关惯性
-            if (int32Mode) {
-                cellSize = dp2px(40); // 展开盘格子定宽,靠拖动看世界
-            } else {
-                // 可用空间要扣掉外边距(16dp)与描边带,不然棋盘会比父容器宽、边距被挤出屏幕
-                int inset = boardPad * 2 + dp2px(16);
-                int cell = Math.min((lattView.getWidth() - inset) / cols,
-                    (lattView.getHeight() - inset) / rows);
-                if (cell <= 0) {
-                    return;
-                }
-                cellSize = cell;
+            syncFlingEnabled(); // Int32 托管中关惯性,其他档位保持惯性
+            // 公共格宽只按第一档 9×9 适配一次,其余档位(含 Int32)都复用同一格宽
+            int inset = boardPad * 2 + dp2px(16);
+            int cell = Math.min((lattView.getWidth() - inset) / FIRST_COLS,
+                (lattView.getHeight() - inset) / FIRST_ROWS);
+            if (cell <= 0) {
+                return;
             }
-            initPictures(); // 素材按格子尺寸录制
+            if (cellSize != cell) {
+                cellSize = cell;
+                initPictures(); // 格宽没变就不重复录制素材
+            }
             lattView.setDefaultWidth(cellSize);
             lattView.setDefaultHeight(cellSize);
-            applyBoardLayout(); // 有限模式收缩到棋盘尺寸(居中生效),展开盘保持铺满
-            restoreHomeView(); // 展开盘回到上次视窗
+            // post 之后父容器已测量完毕,直接取父容器宽高扣除外边距作为各轴可用上限
+            var host = (android.view.View) lattView.getParent();
+            int maxW = host.getWidth() - dp2px(16);
+            int maxH = host.getHeight() - dp2px(16);
+            applyBoardLayout(maxW, maxH);
+            restoreHomeView(); // 回到当前模式起始视窗(展开盘回上次位置,有限盘回左上角)
             updateAll(); // 几何落定后按当前局面全量重刷,清掉旧局残留
         });
     }
 
-    // 棋盘占位:有限模式固定尺寸居中留边,展开盘铺满全屏
-    private void applyBoardLayout() {
+    // 棋盘占位:逐轴比较棋盘尺寸与可用上限(由 post 后传入),装得下的轴收缩居中并关滚动,装不下的轴铺满并开滚动
+    private void applyBoardLayout(int maxW, int maxH) {
         if (lattView == null) {
             return;
         }
         var params = (FrameLayout.LayoutParams) lattView.getLayoutParams();
+        int boardW = cellSize * cols + boardPad * 2;
+        int boardH = cellSize * rows + boardPad * 2;
+        boolean canScrollH = scrollBoard && (int32Mode || boardW > maxW);
+        boolean canScrollV = scrollBoard && (int32Mode || boardH > maxH);
+        lattView.setHorizontalScrollEnabled(canScrollH);
+        lattView.setVerticalScrollEnabled(canScrollV);
+
+        params.setMargins(dp2px(8), dp2px(8), dp2px(8), dp2px(8));
+        params.width = canScrollH ? -1 : boardW;
+        params.height = canScrollV ? -1 : boardH;
+        int gravityX = canScrollH ? Gravity.NO_GRAVITY : Gravity.CENTER_HORIZONTAL;
+        int gravityY = canScrollV ? Gravity.NO_GRAVITY : Gravity.CENTER_VERTICAL;
+        params.gravity = gravityX | gravityY;
         if (int32Mode) {
-            params.width = -1;
-            params.height = -1;
-            params.gravity = Gravity.NO_GRAVITY;
-            params.setMargins(dp2px(8), dp2px(8), dp2px(8), dp2px(8)); // 大盘也留外边距
             lattView.setPadding(0, 0, 0, 0);
-            lattView.setBackground(null); // 无边框
+            lattView.setBackground(null); // Int32 无边框
         } else {
             // 内边距让格子区与描边带隔开,不然格子底色会把贴边的描边盖掉
-            params.width = (cellSize * cols) + boardPad * 2;
-            params.height = (cellSize * rows) + boardPad * 2;
-            params.gravity = Gravity.CENTER;
-            params.setMargins(dp2px(8), dp2px(8), dp2px(8), dp2px(8));
             lattView.setPadding(boardPad, boardPad, boardPad, boardPad);
-            lattView.setBackground(new BoardBorderDrawable(myContext())); // 边框即棋盘边界
+            lattView.setBackground(new BoardBorderDrawable(myContext()));
         }
         lattView.setLayoutParams(params);
     }

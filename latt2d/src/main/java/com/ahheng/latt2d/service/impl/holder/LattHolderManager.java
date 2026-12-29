@@ -440,7 +440,6 @@ public class LattHolderManager extends BaseService implements HolderManager {
         BaseLattAdapter adp = getService(BaseLattAdapter.KEY);
         MergeManager mm = getService(MergeManager.KEY);
         SizeManager sm = getService(SizeManager.KEY);
-        Viewport vp = getService(Viewport.KEY);
         if (adp == null || sm == null) return;
 
         MergeRect rect = mm != null ? mm.getMergeAt(col, row) : null;
@@ -455,14 +454,47 @@ public class LattHolderManager extends BaseService implements HolderManager {
             } else {
                 rebindHolderNow(active, mc, mr, masterKey); // 原地重绑
             }
+        } else if (inVisibleWindow(mc, mr)) {
+            // 视窗内原本稀疏(未建实例)的坐标现在有了内容:走正常入职创建实例
+            enter(mc, mr);
         } else {
+            // 视窗外坐标不强行入职塞活跃池,只淘汰缓存池里的旧实例
             DyingHolderManager dhm = getService(DyingHolderManager.KEY);
+            BaseLattHolder dying = dhm != null ? dhm.pull(masterKey) : null;
+            if (dying != null) {
+                recycle(dying); // 濒死区旧实例回收,滑进视窗时自然重新创建绑定
+            }
             PrefetchHolderManager phm = getService(PrefetchHolderManager.KEY);
-            boolean inPool = (dhm != null && dhm.peek(masterKey) != null) || (phm != null && phm.peek(masterKey) != null);
-            if (inPool) rebuild(mc, mr);
+            if (phm != null && phm.peek(masterKey) != null) {
+                rebuild(mc, mr); // 预取区实例拉出回收并重新入队,按新数据重新预取
+            }
         }
         // 合并块覆盖到的虚格坐标也一并记入(避免同块后续坐标重复触发主格刷新)
         markCovered(col, row, visited);
+    }
+
+    // 坐标是否落在当前可见窗格(主视窗或冻结副窗格)的逻辑范围内
+    private boolean inVisibleWindow(int col, int row) {
+        LayoutEngine le = getService(LayoutEngine.KEY);
+        if (le != null) {
+            LayoutModel m = le.getLayoutModel();
+            if (m != null && col >= m.colStart && col <= m.colEnd
+                && row >= m.rowStart && row <= m.rowEnd) {
+                return true;
+            }
+        }
+        FreezePanes fp = getService(FreezePanes.KEY);
+        if (fp != null && (fp.getFreezeCols() > 0 || fp.getFreezeRows() > 0)) {
+            LayoutModel[] models = {fp.getFirstLayoutModel(), fp.getTopLayoutModel(), fp.getLeftLayoutModel()};
+            for (LayoutModel m : models) {
+                if (m != null && !m.isEmpty()
+                    && col >= m.colStart && col <= m.colEnd
+                    && row >= m.rowStart && row <= m.rowEnd) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private void rebindHolderNow(BaseLattHolder active, int mc, int mr, long masterKey) {

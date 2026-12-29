@@ -73,7 +73,9 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
     private static final int B_WHITE_MARK = 5;
 
     // 对局状态
-    private int size = 15; // 场地边长(有限模式,由开始的档位决定)
+    private static final int FIRST_SIZE = 9; // 第一档边长(全部档位共用这一档的适配格宽)
+    private int size = FIRST_SIZE; // 场地边长(有限模式,由开始的档位决定)
+    private boolean scrollBoard; // 当前档位是否允许滚动(某轴实际能不能滚还要比该轴棋盘尺寸与可用空间)
     private int[][] board; // [row-1][col-1](resetMatch 按边长分配)
     private int currentPlayer; // 当前回合:0 黑,1 白(黑先)
     private boolean gameOver;
@@ -301,34 +303,36 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
         lastAiMode = null; // 档位变了,旧 AI 配置作废
         lastAiValues = null;
         if (lattView != null) {
-            applyBoardLayout();
-            lattView.setHorizontalScrollEnabled(int32); // Int32 大盘要能拖动视窗
-            lattView.setVerticalScrollEnabled(int32);
             remeasureBoard();
         }
     }
 
-    // 棋盘占位:有限模式固定尺寸居中留边,Int32 大盘铺满全屏
-    private void applyBoardLayout() {
+    // 棋盘占位:逐轴比较棋盘尺寸与可用上限(由 post 后传入),装得下的轴收缩居中并关滚动,装不下的轴铺满并开滚动
+    private void applyBoardLayout(int maxW, int maxH) {
         if (lattView == null) {
             return;
         }
         var params = (FrameLayout.LayoutParams) lattView.getLayoutParams();
+        int boardW = cellSize * size + boardPad * 2;
+        int boardH = cellSize * size + boardPad * 2;
+        boolean canScrollH = scrollBoard && (int32Mode || boardW > maxW);
+        boolean canScrollV = scrollBoard && (int32Mode || boardH > maxH);
+        lattView.setHorizontalScrollEnabled(canScrollH);
+        lattView.setVerticalScrollEnabled(canScrollV);
+
+        params.setMargins(dp2px(8), dp2px(8), dp2px(8), dp2px(8));
+        params.width = canScrollH ? -1 : boardW;
+        params.height = canScrollV ? -1 : boardH;
+        int gravityX = canScrollH ? Gravity.NO_GRAVITY : Gravity.CENTER_HORIZONTAL;
+        int gravityY = canScrollV ? Gravity.NO_GRAVITY : Gravity.CENTER_VERTICAL;
+        params.gravity = gravityX | gravityY;
         if (int32Mode) {
-            params.width = -1;
-            params.height = -1;
-            params.gravity = Gravity.NO_GRAVITY;
-            params.setMargins(dp2px(8), dp2px(8), dp2px(8), dp2px(8)); // 大盘也留外边距
             lattView.setPadding(0, 0, 0, 0);
-            lattView.setBackground(null); // 无边框
+            lattView.setBackground(null); // Int32 无边框
         } else {
             // 内边距让格子区与描边带隔开,不然格子底色会把贴边的描边盖掉
-            params.width = (cellSize * size) + boardPad * 2;
-            params.height = (cellSize * size) + boardPad * 2;
-            params.gravity = Gravity.CENTER;
-            params.setMargins(dp2px(8), dp2px(8), dp2px(8), dp2px(8));
             lattView.setPadding(boardPad, boardPad, boardPad, boardPad);
-            lattView.setBackground(new BoardBorderDrawable(myContext())); // 边框即棋盘边界
+            lattView.setBackground(new BoardBorderDrawable(myContext()));
         }
         lattView.setLayoutParams(params);
     }
@@ -400,7 +404,8 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
             return;
         }
         pendingConfig = null;
-        size = config.getInt("size", 15);
+        size = config.getInt("size", FIRST_SIZE);
+        scrollBoard = config.getInt("scroll", 1) != 0;
         applyPreset(config.has("int32"));
         var meta = int32Mode && store != null ? store.readMeta() : null;
         if (meta != null) {
@@ -792,7 +797,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
             }), -2, -2);
             // 开始按钮:每个按钮一种档位
             for (var config : new GameConfig[]{
-                new GameConfig("9路").put("size", 9),
+                new GameConfig("9路").put("size", FIRST_SIZE).put("scroll", 0),
                 new GameConfig("13路").put("size", 13),
                 new GameConfig("15路").put("size", 15),
                 new GameConfig("19路").put("size", 19),
@@ -861,7 +866,7 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     }
 
-    // 棋盘(有限模式完全显示在屏幕内、距边缘 8dp、整体居中;Int32 大盘铺满)
+    // 棋盘(全部档位共用同一格宽:第一档 9 路不滚动居中显示,其余档位支持滚动)
     private void buildBoard(RefFrame<FrameLayout, ?> host) {
         // 自己 new:HDSL 反射创建够不着私有内嵌类
         host.view(new GameBoard(myContext()), latt -> {
@@ -889,19 +894,25 @@ public class GomokuDemo extends UiPage implements HDSL, UiMod, MResMod {
             if (lattView == null) {
                 return; // 页面已销毁,回调作废
             }
-            // 可用空间要扣掉外边距(16dp)与描边带,不然棋盘会比父容器宽、边距被挤出屏幕
+            // 公共格宽只按第一档 FIRST_SIZE 适配一次,其余档位(含 Int32)都复用同一格宽
             int inset = boardPad * 2 + dp2px(16);
-            int cell = Math.min((lattView.getWidth() - inset) / size,
-                    (lattView.getHeight() - inset) / size);
+            int cell = Math.min((lattView.getWidth() - inset) / FIRST_SIZE,
+                    (lattView.getHeight() - inset) / FIRST_SIZE);
             if (cell <= 0) {
                 return;
             }
-            cellSize = cell;
-            initPictures(); // 素材按格子尺寸录制
+            if (cellSize != cell) {
+                cellSize = cell;
+                initPictures(); // 格宽没变就不重复录制素材
+            }
             lattView.setDefaultWidth(cellSize);
             lattView.setDefaultHeight(cellSize);
-            applyBoardLayout(); // 有限模式收缩到棋盘尺寸(居中生效),Int32 保持铺满
-            lattView.seek(int32Mode ? 0 : 1, int32Mode ? 0 : 1); // Int32 大盘以原点为中心
+            // post 之后父容器已测量完毕,直接取父容器宽高扣除外边距作为各轴可用上限
+            var host = (android.view.View) lattView.getParent();
+            int maxW = host.getWidth() - dp2px(16);
+            int maxH = host.getHeight() - dp2px(16);
+            applyBoardLayout(maxW, maxH);
+            lattView.seek(int32Mode ? 0 : 1, int32Mode ? 0 : 1); // Int32 大盘以原点为中心,有限盘回左上角
         });
     }
 

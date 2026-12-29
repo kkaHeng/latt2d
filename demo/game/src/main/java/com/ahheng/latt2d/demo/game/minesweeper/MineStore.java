@@ -99,6 +99,7 @@ public class MineStore {
     private int firstCol = -1;
     private int firstRow = -1;
     private long savedElapsed;
+    private int densityPermille = 156; // 本局布雷密度(‰),新存档时写入,续档从存档读回
 
     public MineStore(File dir) {
         this.dir = dir;
@@ -146,6 +147,15 @@ public class MineStore {
     public void setFirstCell(int col, int row) {
         firstCol = col;
         firstRow = row;
+        statsDirty = true;
+    }
+
+    public int densityPermille() {
+        return densityPermille;
+    }
+
+    public void setDensityPermille(int densityPermille) {
+        this.densityPermille = Math.max(1, densityPermille);
         statsDirty = true;
     }
 
@@ -232,6 +242,7 @@ public class MineStore {
         firstCol = -1;
         firstRow = -1;
         savedElapsed = 0;
+        densityPermille = 156;
         statsDirty = false;
         var files = dir.listFiles();
         if (files != null) {
@@ -334,6 +345,12 @@ public class MineStore {
             firstCol = in.readInt();
             firstRow = in.readInt();
             savedElapsed = in.readLong();
+            if (in.available() >= 4) {
+                int d = in.readInt();
+                if (d > 0 && d < 1000) {
+                    densityPermille = d;
+                }
+            }
         } catch (IOException | NumberFormatException e) {
             // 读不出来当没有,不中断对局
         }
@@ -351,6 +368,7 @@ public class MineStore {
             out.writeInt(firstCol);
             out.writeInt(firstRow);
             out.writeLong(savedElapsed);
+            out.writeInt(densityPermille);
             statsDirty = false;
         } catch (IOException e) {
             // 写失败留着下次 flush 再试
