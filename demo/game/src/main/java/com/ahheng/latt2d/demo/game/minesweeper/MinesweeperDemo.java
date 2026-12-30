@@ -838,6 +838,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             }
             updateAll();
             updateHud();
+            autoSave();
             setAiFocus(move.col, move.row);
             if (int32Mode) {
                 followTo(move.col, move.row);
@@ -927,6 +928,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         }
         updateHud();
         updateAll();
+        autoSave(); // 新局状态立即落盘,后续可续
     }
 
     // 续档:局面与状态全从存档来(seed/保护格不在,雷就换了一盘),活局接着计时,结束局只读
@@ -983,6 +985,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         stateSet(x, y, MineStore.flagged(st) ? 0 : MineStore.BIT_FLAGGED);
         updateAll();
         updateHud();
+        autoSave();
     }
 
     // 和弦:数字格周围旗数=数字时,展开周围未插旗的盖格(旗插错就踩雷)
@@ -1093,6 +1096,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             postText("踩雷了,游戏结束");
         }
         updateAll();
+        autoSave(); // 踩雷终局立即落盘
     }
 
     // 开完安全格后的收尾:刷新 + 胜利判定
@@ -1100,6 +1104,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         updateAll();
         updateHud();
         checkWin();
+        autoSave();
     }
 
     // 有限盘:开完所有安全格即胜(旗不用都对),剩雷自动插旗
@@ -1261,6 +1266,15 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         updateTimeText();
     }
 
+    // 立即把当前对局落盘(不打断计时);每次动作后和页面暂停时都用它保持存档最新
+    private void autoSave() {
+        if (!int32Mode || store == null) {
+            return;
+        }
+        store.setElapsedMs(elapsedMillis());
+        store.flush();
+    }
+
     // 挂起:计时定格进档,脏数据落盘(退对局页/切后台共用)
     private void suspendSave() {
         if (timerRunning) {
@@ -1269,10 +1283,7 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
             ui.removeCallbacks(tick);
             updateTimeText();
         }
-        if (store != null) {
-            store.setElapsedMs(elapsedMs);
-            store.flush();
-        }
+        autoSave();
     }
 
     private long elapsedMillis() {
@@ -1426,6 +1437,12 @@ public class MinesweeperDemo extends UiPage implements HDSL, UiMod, MResMod {
         suspendSave(); // 后台:计时定格进档,落盘
         syncKeepScreenOn(); // 离开页面立刻熄常亮
         super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        suspendSave(); // 页面完全不可见时再兜底落盘一次
+        super.onStop();
     }
 
     @Override

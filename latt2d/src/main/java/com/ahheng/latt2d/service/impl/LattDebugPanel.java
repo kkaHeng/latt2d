@@ -29,11 +29,12 @@ import java.util.Arrays;
 import java.util.Locale;
 
 // 调试面板
-// 悬浮球/面板两种形态,位置和拖动自理,触摸由渲染端优先分发;数据每秒结算,不逐帧强刷
+// 悬浮球/面板两种形态,位置和拖动自理,触摸由渲染端优先分发;帧率与折线每秒结算,数值文本 80ms 实时刷新
 public class LattDebugPanel extends BaseService implements DebugPanel, Choreographer.FrameCallback {
 
     private static final int HISTORY = 30; // 最近 30 秒
     private static final long SAMPLE_NS = 1_000_000_000L; // 采样间隔
+    private static final long TEXT_REFRESH_NS = 80_000_000L; // 数值文本刷新间隔(约12.5次/秒)
     private static final int MAX_SLOTS = 32; // 对齐槽位上限
     private static final float BALL_DP = 43.2f; // 悬浮球直径
     private static final float PANEL_MIN_W_DP = 260f; // 面板最小宽度(左右两张折线图)
@@ -76,6 +77,7 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
     private Runnable redraw; // 重绘动作
 
     private long windowStart; // 统计窗口起点
+    private long textRefreshTime; // 上次数值文本刷新时间
     private int frameCount; // 窗口内帧计数
     private int fps; // 帧率快照
     private final float[] fpsHistory = new float[HISTORY]; // 最近30秒实际帧率
@@ -201,8 +203,15 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
         ballLabelPaint.setTextAlign(Paint.Align.CENTER);
         ballLabelPaint.setTextSize(6.5f * density);
 
+        resetPanelSize();
+    }
+
+    // 重置面板尺寸与对齐槽位宽度(View 尺寸变化时重新按当前内容计算)
+    private void resetPanelSize() {
         panelWidth = PANEL_MIN_W_DP * density;
         panelHeight = 220 * density;
+        Arrays.fill(widths, 0);
+        dirty = true;
     }
 
     // 记录一次准备耗时(由渲染端在最外层事务收尾时调用)
@@ -233,6 +242,7 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
         if (started) return;
         started = true;
         windowStart = 0;
+        textRefreshTime = 0;
         frameCount = 0;
         dirty = true;
         scheduleFrame();
@@ -305,13 +315,18 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
         }
     }
 
-    // 帧回调:帧计数与窗口结算
+    // 帧回调:帧计数,窗口结算或文本刷新到点则请求重绘
     @Override
     public void doFrame(long frameTimeNanos) {
         scheduled = false;
         if (!started) return;
         frameCount++;
         boolean updated = tick(frameTimeNanos);
+        if (expanded && frameTimeNanos - textRefreshTime >= TEXT_REFRESH_NS) {
+            textRefreshTime = frameTimeNanos;
+            dirty = true;
+            updated = true;
+        }
         scheduleFrame();
         if (updated) {
             requestRedraw();
@@ -365,7 +380,6 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
             fpsHistoryHead = (fpsHistoryHead + 1) % HISTORY;
         }
         frameCount = 0;
-        Arrays.fill(widths, 0);
         windowStart = now;
         dirty = true;
         return true;
@@ -394,7 +408,7 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
         slot = 0;
         lineCount = 0;
         lines[lineCount++] = "帧率 " + num(fps) + " 理论帧率 " + num(Math.round(theoryFps)) + " Hz";
-        lines[lineCount++] = "准备 最近 " + alignText(ms(prepLastShown)) + " 均值 " + alignText(ms(prepAvg)) + " 峰值 " + alignText(ms(prepMaxShown));
+        lines[lineCount++] = "准备 最近 " + alignText(ms(prepLast)) + " 均值 " + alignText(ms(prepAvg)) + " 峰值 " + alignText(ms(prepMaxShown));
         lines[lineCount++] = "绘制 最近 " + alignText(ms(drawLastShown)) + " 均值 " + alignText(ms(drawAvg)) + " 峰值 " + alignText(ms(drawMaxShown));
         lines[lineCount++] = "活跃 " + num(hm.getActiveCount()) + " 濒死 " + num(dhm != null ? dhm.getDyingCount() : 0)
                 + " 预取 " + num(phm != null ? phm.getPrefetchCount() : 0) + " 回收 " + num(hm.getRecycledCount());
@@ -412,14 +426,15 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
             float tw = textPaint.measureText(lines[i]);
             if (tw > textW) textW = tw;
         }
-        panelWidth = Math.max(PANEL_MIN_W_DP * density, textW + padding * 2);
+        // max 语义只增不减,只有 View 尺寸变化时才重置
+        panelWidth = Math.max(panelWidth, Math.max(PANEL_MIN_W_DP * density, textW + padding * 2));
         float titleH = titlePaint.getFontSpacing();
         float textH = textPaint.getFontSpacing();
         float hintH = hintPaint.getFontSpacing();
         float labelH = legendActualPaint.getFontMetrics().descent - legendActualPaint.getFontMetrics().ascent;
         float gap = density * 4;
-        panelHeight = padding * 2 + titleH + gap + lineCount * textH + gap + hintH + gap * 0.5f
-                + labelH + density * 7 + chartHeight;
+        panelHeight = Math.max(panelHeight, padding * 2 + titleH + gap + lineCount * textH + gap + hintH + gap * 0.5f
+                + labelH + density * 7 + chartHeight);
         dirty = false;
     }
 
@@ -781,10 +796,16 @@ public class LattDebugPanel extends BaseService implements DebugPanel, Choreogra
         }
     }
 
-    // 首次摆放到左上角,之后只做边界约束
+    // 首次摆放到左上角;View 尺寸变化时重置面板尺寸,其余时候只做边界约束
     private void ensurePosition(int vw, int vh) {
-        viewWidth = vw;
-        viewHeight = vh;
+        if (vw > 0 && vh > 0 && (vw != viewWidth || vh != viewHeight)) {
+            viewWidth = vw;
+            viewHeight = vh;
+            resetPanelSize();
+        } else if (vw > 0 && vh > 0) {
+            viewWidth = vw;
+            viewHeight = vh;
+        }
         if (!positioned) {
             x = 0;
             y = 0;

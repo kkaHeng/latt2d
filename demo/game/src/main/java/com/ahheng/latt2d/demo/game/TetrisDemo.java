@@ -470,6 +470,11 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
         pieceX = SPAWN_X;
         pieceY = 1;
         if (!canPlace(pieceType, pieceRot, pieceX, pieceY)) {
+            // 顶部放不下:不画悬着的未落定件,把受影响的出生格刷回落定区现状
+            pieceType = -1;
+            for (var cell : SHAPES[nextType][0]) {
+                update(SPAWN_X + cell[0], 1 + cell[1]);
+            }
             gameOver();
             return;
         }
@@ -552,7 +557,7 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // 刷新下落件占用的格子
     private void updatePieceCells(int x, int y, int rot) {
-        if (lattView == null) {
+        if (lattView == null || pieceType < 0) {
             return;
         }
         for (var cell : SHAPES[pieceType][rot]) {
@@ -1131,14 +1136,14 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
 
     // ===== 单元格与适配器 =====
 
-    // 单元格:按格子现状画色块(空格稀疏不建实例)
+    // 单元格:画绑定时带过来的颜色(空格稀疏不建实例,绘制期不读棋盘数据)
     private class CellHolder extends LattView.LattHolder {
 
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int color; // 绑定时的格子颜色
 
         @Override
         public void onDraw(Canvas canvas) {
-            int color = cellContent(getCol(), getRow());
             if (color == 0) {
                 return;
             }
@@ -1169,7 +1174,7 @@ public class TetrisDemo extends UiPage implements HDSL, UiMod, MResMod {
 
         @Override
         public void onBindLattHolder(LattView.LattHolder holder, int col, int row) {
-            // 单元格直接读格子现状,无需绑定数据
+            ((CellHolder) holder).color = cellContent(col, row); // 数据只在绑定时读入
         }
 
         @Override
