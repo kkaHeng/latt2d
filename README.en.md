@@ -44,7 +44,7 @@ dependencyResolutionManagement {
 
 ```gradle
 dependencies {
-    implementation 'com.github.kkaHeng:latt2d:26.12.2'
+    implementation 'com.github.kkaHeng:latt2d:26.12.3'
 }
 ```
 
@@ -54,7 +54,7 @@ Declare it first:
 
 ```toml
 [versions]
-latt2d = "26.12.2"
+latt2d = "26.12.3"
 
 [libraries]
 latt2d = { group = "com.github.kkaHeng", name = "latt2d", version.ref = "latt2d" }
